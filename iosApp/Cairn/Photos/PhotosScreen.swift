@@ -30,8 +30,7 @@ struct PhotosScreen: View {
     @State private var frames = TileFrames()
     @State private var drag: SelectDrag?
     /// Build 15 (Owner): a drag to select reaching the top or bottom of the screen scrolls the grid on.
-    @State private var scroll = ScrollPosition(edge: .top)
-    @State private var geometry: ScrollGeometry?
+    @State private var scroller = GridScroller()
     @State private var lastPoint: CGPoint = .zero
     @Namespace private var zoom
 
@@ -74,22 +73,20 @@ struct PhotosScreen: View {
                 Color.clear.frame(height: 80)
             }
             .coordinateSpace(.named(photosGridSpace))
-            .gesture(SelectPan(enabled: selecting, space: photosGridSpace) { point, state in dragSelect(point, state) })
+            .gesture(SelectPan(enabled: selecting, space: photosGridSpace, scroller: scroller) { point, state in dragSelect(point, state) })
         }
         .scrollDismissesKeyboard(.immediately)
-        .scrollPosition($scroll)
-        .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { old, new in
-            geometry = new
-            // The grid moved under a held finger: the finger now points at the tiles that came under it.
-            let moved: CGFloat = new.contentOffset.y - old.contentOffset.y
-            if drag != nil, abs(moved) > 0.1 {
-                dragSelect(CGPoint(x: lastPoint.x, y: lastPoint.y + moved), .changed)
-            }
-        }
         .task(id: drag != nil) {
             guard drag != nil else { return }
+            var moving = false
             while !Task.isCancelled, drag != nil {
-                edgeScroll()
+                // The grid moved under a held finger: the finger now points at the tiles that came under it. Asked once
+                // more after the last step, when the new tiles have their places.
+                let moved: CGFloat = scroller.step()
+                if moved != 0 || moving {
+                    dragSelect(CGPoint(x: lastPoint.x, y: lastPoint.y + moved), .changed)
+                }
+                moving = moved != 0
                 try? await Task.sleep(for: .milliseconds(16))
             }
         }
@@ -196,30 +193,6 @@ struct PhotosScreen: View {
         default:
             drag = nil
         }
-    }
-
-    /// While a drag to select holds near the top or bottom edge, scrolls the grid (faster nearer the edge) and selects
-    /// on through the tiles that come under the still finger (the scroll geometry's change does that part).
-    private func edgeScroll() {
-        guard let geometry else { return }
-        let zone: CGFloat = 80
-        let fastest: CGFloat = 14
-        let top: CGFloat = geometry.visibleRect.minY + geometry.contentInsets.top
-        let bottom: CGFloat = geometry.visibleRect.maxY - geometry.contentInsets.bottom
-        let y: CGFloat = lastPoint.y
-        var step: CGFloat = 0
-        if y < top + zone {
-            step = -fastest * min(1, (top + zone - y) / zone)
-        } else if y > bottom - zone {
-            step = fastest * min(1, (y - (bottom - zone)) / zone)
-        }
-        guard step != 0 else { return }
-        let lowest: CGFloat = -geometry.contentInsets.top
-        let highest: CGFloat = max(lowest, geometry.contentSize.height - geometry.containerSize.height + geometry.contentInsets.bottom)
-        let offset: CGFloat = geometry.contentOffset.y
-        let target: CGFloat = min(max(offset + step, lowest), highest)
-        guard abs(target - offset) > 0.5 else { return }
-        scroll.scrollTo(y: target)
     }
 
     /// The viewer's model is made before it opens, so its first frame already has the photo (build 12 flickered).

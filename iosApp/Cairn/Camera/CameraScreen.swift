@@ -24,11 +24,15 @@ struct CameraScreen: View {
     var body: some View {
         let _ = box.watch.tick
         let camera = box.camera
+        // `Watched`: SwiftUI kept what this measured part first drew, so every button stayed as it was while the camera
+        // was opening until something else changed, such as a tap on Auto (Owner, build 17).
         GeometryReader { space in
-            if space.size.width > space.size.height {
-                sideways(camera, space.size)
-            } else {
-                upright(camera, space.size)
+            Watched(box.watch) {
+                if space.size.width > space.size.height {
+                    sideways(camera, space.size)
+                } else {
+                    upright(camera, space.size)
+                }
             }
         }
         .background((camera.selfLighting ? Color(Palette.rgb(0xFFF4E0)) : Color.black).ignoresSafeArea())

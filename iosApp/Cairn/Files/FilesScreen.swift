@@ -158,10 +158,12 @@ private struct FilesScreen: View {
     }
 
     private var chips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        // Read out here, so the row is drawn again when another one is chosen.
+        let chosen = Int(tab.chipIndex)
+        return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(Array(tab.chipLabels.enumerated()), id: \.offset) { i, label in
-                    Chip(label: label, on: Int(tab.chipIndex) == i) { tab.selectChip(index: Int32(i)) }
+                    Chip(label: label, on: chosen == i) { tab.selectChip(index: Int32(i)) }
                 }
                 Chip(label: W.SHOW_FAVOURITES, on: tab.favouritesOnly) { tab.setFavouritesOnly(on: !tab.favouritesOnly) }
             }
@@ -584,17 +586,7 @@ private struct ScanToolSheet: View {
                 }
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: textSize.isAccessibilitySize ? 2 : 4), spacing: 8) {
                     ForEach(0..<Int(tab.splitPages), id: \.self) { page in
-                        let picked = tab.splitPicked(page: Int32(page))
-                        Button { tab.splitToggle(page: Int32(page)) } label: {
-                            VStack(spacing: 4) {
-                                Text("\(page + 1)").font(.title3.weight(.semibold)).monospacedDigit()
-                                Image(systemName: picked ? "checkmark.circle.fill" : "circle").foregroundStyle(picked ? Palette.ember : Palette.muted)
-                            }
-                            .frame(maxWidth: .infinity, minHeight: 72)
-                            .background(Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(picked ? "Page \(page + 1), will move" : "Page \(page + 1), stays")
+                        Watched(watch) { splitPage(page) }
                     }
                 }
             }
@@ -603,5 +595,19 @@ private struct ScanToolSheet: View {
         .safeAreaInset(edge: .bottom) {
             MainButton(title: tab.splitButton) { tab.splitMove() }.disabled(!tab.splitReady).padding(.horizontal, 20).padding(.vertical, 12)
         }
+    }
+
+    private func splitPage(_ page: Int) -> some View {
+        let picked = tab.splitPicked(page: Int32(page))
+        return Button { tab.splitToggle(page: Int32(page)) } label: {
+            VStack(spacing: 4) {
+                Text("\(page + 1)").font(.title3.weight(.semibold)).monospacedDigit()
+                Image(systemName: picked ? "checkmark.circle.fill" : "circle").foregroundStyle(picked ? Palette.ember : Palette.muted)
+            }
+            .frame(maxWidth: .infinity, minHeight: 72)
+            .background(Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(picked ? "Page \(page + 1), will move" : "Page \(page + 1), stays")
     }
 }

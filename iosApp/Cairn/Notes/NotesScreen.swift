@@ -36,19 +36,9 @@ struct NotesScreen: View {
         NavigationStack {
             ScrollViewReader { scroll in
                 ScrollView {
-                    VStack(spacing: 14) {
-                        Picker("", selection: Binding(get: { tab.journalOn }, set: { tab.showJournal(on: $0) })) {
-                            Text(T.NOTES).tag(false)
-                            Text(T.JOURNAL).tag(true)
-                        }
-                        .pickerStyle(.segmented)
-                        .controlSize(.large)
-                        .labelsHidden()
-                        if tab.journalOn { journal(scroll) } else { notes }
-                        Color.clear.frame(height: 90).accessibilityHidden(true)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 6)
+                    Watched(box.watch) { page(scroll) }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 6)
                 }
             }
             .scrollDismissesKeyboard(.immediately)
@@ -79,6 +69,20 @@ struct NotesScreen: View {
         .onAppear { if tab.takeNoteRequest() { start(0) } }
         .onChange(of: box.watch.tick) { _, _ in if tab.takeNoteRequest() { start(0) } }
         .onDisappear { closeEditor() }
+    }
+
+    private func page(_ scroll: ScrollViewProxy) -> some View {
+        VStack(spacing: 14) {
+            Picker("", selection: Binding(get: { tab.journalOn }, set: { tab.showJournal(on: $0) })) {
+                Text(T.NOTES).tag(false)
+                Text(T.JOURNAL).tag(true)
+            }
+            .pickerStyle(.segmented)
+            .controlSize(.large)
+            .labelsHidden()
+            if tab.journalOn { journal(scroll) } else { notes }
+            Color.clear.frame(height: 90).accessibilityHidden(true)
+        }
     }
 
     private func endSelecting() {
@@ -116,9 +120,29 @@ struct NotesScreen: View {
 
     /// Build 15 (Owner: the Notes tab had no menu): the order and what to show (notes only), and Recently Deleted.
     /// Build 16: Select, and the count beside Recently Deleted.
+    /// Build 17 (Owner: the Journal's menu had only Recently Deleted): the Journal has Select, Sort and Show too. Its list
+    /// stays in days, so it has no order by name, and no entry is a checklist.
     @ViewBuilder
     private var moreMenu: some View {
-        if !tab.journalOn {
+        if tab.journalOn {
+            Button(W.SELECT, systemImage: "checkmark.circle") { selecting = true }
+                .disabled(tab.days.isEmpty)
+            Picker(selection: Binding(get: { Int(tab.journalSortIndex) }, set: { tab.setJournalSort(index: Int32($0)) })) {
+                Text("Newest First").tag(0)
+                Text("Oldest First").tag(1)
+            } label: {
+                Label(W.SORT, systemImage: "arrow.up.arrow.down")
+            }
+            .pickerStyle(.menu)
+            Picker(selection: Binding(get: { Int(tab.journalShowIndex) }, set: { tab.setJournalShow(index: Int32($0)) })) {
+                Text("All Entries").tag(0)
+                Text("With Attachments").tag(1)
+            } label: {
+                Label(W.SHOW, systemImage: "line.3.horizontal.decrease")
+            }
+            .pickerStyle(.menu)
+            Divider()
+        } else {
             Button(W.SELECT, systemImage: "checkmark.circle") { selecting = true }
                 .disabled(tab.cards.isEmpty)
             Picker(selection: Binding(get: { Int(tab.sortIndex) }, set: { tab.setSort(index: Int32($0)) })) {
@@ -231,10 +255,18 @@ struct NotesScreen: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        if tab.days.isEmpty {
-            EmptyMessage(title: tab.journalEmptyTitle, line: tab.journalEmptyLine)
+        let days = tab.days
+        if days.isEmpty {
+            if tab.journalShowIndex != 0 {
+                EmptyMessage(title: W.NOTHING_MATCHES, button: W.SHOW_EVERYTHING, action: {
+                    searchText = ""
+                    tab.setJournalShow(index: 0)
+                })
+            } else {
+                EmptyMessage(title: tab.journalEmptyTitle, line: tab.journalEmptyLine)
+            }
         }
-        ForEach(tab.days, id: \.day) { day in
+        ForEach(days, id: \.day) { day in
             VStack(alignment: .leading, spacing: 8) {
                 Text(day.heading)
                     .font(.headline)

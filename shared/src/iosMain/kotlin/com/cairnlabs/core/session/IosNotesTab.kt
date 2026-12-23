@@ -15,6 +15,7 @@ import com.cairnlabs.core.notes.AttachKind
 import com.cairnlabs.core.notes.Attachments
 import com.cairnlabs.core.notes.EditableRow
 import com.cairnlabs.core.notes.JournalDays
+import com.cairnlabs.core.notes.JournalLibrary
 import com.cairnlabs.core.notes.NoteProblem
 import com.cairnlabs.core.ui.ATTACH_NOTE
 import com.cairnlabs.core.ui.ATTACH_OPTIONS
@@ -92,6 +93,8 @@ class IosNotesTab internal constructor(private val host: IosAppHost, private val
         journalOn
         sortIndex
         showIndex
+        journalSortIndex
+        journalShowIndex
         selection
         actions.watched()
         host.firstActionNow
@@ -178,15 +181,35 @@ class IosNotesTab internal constructor(private val host: IosAppHost, private val
     /** How many items wait in Recently Deleted, for the menu's "Recently Deleted (N)". */
     val deletedCount: Int get() = if (closed || vault.isLocked) 0 else vault.recentlyDeleted.size
 
-    /** Every note shown now (Notes, not the journal), in the list's order. */
+    /** Every note shown now, or in the journal every entry shown now. */
     fun selectAll() {
-        selection = cards.map { it.key }.toSet()
+        selection = if (journalOn) shownDays().flatMap { it.second }.map { it.id.toHex() }.toSet() else cards.map { it.key }.toSet()
     }
 
     /** How many notes there are, before the search. */
     val total: Int get() = notes.total
 
     // ---- The journal ----
+
+    /** Build 17 (Owner: the Journal's menu had only Recently Deleted): 0 newest day first, 1 oldest day first. */
+    var journalSortIndex by mutableIntStateOf(0)
+        private set
+
+    /** 0 all entries, 1 with attachments. */
+    var journalShowIndex by mutableIntStateOf(0)
+        private set
+
+    fun setJournalSort(index: Int) {
+        journalSortIndex = index.coerceIn(0, 1)
+    }
+
+    fun setJournalShow(index: Int) {
+        journalShowIndex = index.coerceIn(0, 1)
+    }
+
+    /** The days with something to show, in the order and with the entries the menu asks for. */
+    private fun shownDays(): List<Pair<Int, List<ItemV2>>> =
+        JournalLibrary.arranged(journal.days, oldestFirst = journalSortIndex == 1, withAttachments = journalShowIndex == 1)
 
     val monthTitle: String get() = journal.month.label
     val weekdays: List<String> get() = JournalDays.WEEKDAYS
@@ -197,6 +220,7 @@ class IosNotesTab internal constructor(private val host: IosAppHost, private val
     val cells: List<IosDayCell>
         get() {
             val today = journal.today()
+            val shown = shownDays().map { it.first }.toSet()
             return JournalDays.grid(journal.month).mapIndexed { i, day ->
                 if (day == null) {
                     IosDayCell(i, 0, 0, today = false, selected = false, hasEntries = false, label = "")
@@ -207,8 +231,8 @@ class IosNotesTab internal constructor(private val host: IosAppHost, private val
                         number = JournalDays.civil(day).third,
                         today = day == today,
                         selected = day == journal.selected,
-                        hasEntries = journal.hasEntries(day),
-                        label = JournalDays.longLabel(day) + (if (day == today) ", today" else "") + (if (journal.hasEntries(day)) ", has entries" else ""),
+                        hasEntries = day in shown,
+                        label = JournalDays.longLabel(day) + (if (day == today) ", today" else "") + (if (day in shown) ", has entries" else ""),
                     )
                 }
             }
@@ -219,7 +243,7 @@ class IosNotesTab internal constructor(private val host: IosAppHost, private val
     val days: List<IosJournalDay>
         get() {
             val today = journal.today()
-            return journal.days.map { (day, entries) -> IosJournalDay(day, journalDayHeading(day, today), day == journal.selected, entries.map(::card)) }
+            return shownDays().map { (day, entries) -> IosJournalDay(day, journalDayHeading(day, today), day == journal.selected, entries.map(::card)) }
         }
 
     /** "Today", or "Write for Friday 13 November". */

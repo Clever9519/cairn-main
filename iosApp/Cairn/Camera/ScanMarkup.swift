@@ -19,10 +19,12 @@ struct MarkupPage: View {
         let scan = box.camera.scan
         VStack(spacing: 10) {
             GeometryReader { space in
-                if let picture = scan.result {
-                    MarkArea(scan: scan, watch: watch, picture: picture, space: space.size)
-                } else {
-                    ProgressView().controlSize(.large).frame(width: space.size.width, height: space.size.height)
+                Watched(box.scanWatch) {
+                    if let picture = scan.result {
+                        MarkArea(scan: scan, watch: watch, picture: picture, space: space.size)
+                    } else {
+                        ProgressView().controlSize(.large).frame(width: space.size.width, height: space.size.height)
+                    }
                 }
             }
             .padding(.horizontal, 12)

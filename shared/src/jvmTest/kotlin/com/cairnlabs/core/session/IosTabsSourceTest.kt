@@ -69,6 +69,19 @@ class IosTabsSourceTest {
     }
 
     @Test
+    fun theJournalsMenuHasSelectSortAndShow() {
+        // Owner, iPhone 12, build 17: it had only Recently Deleted.
+        val menu = swift.getValue("NotesScreen.swift").substringAfter("private var moreMenu").substringBefore("private var buttons")
+        val journal = menu.substringAfter("if tab.journalOn {").substringBefore("} else {")
+        for (part in listOf("selecting = true", "tab.setJournalSort(index:", "tab.setJournalShow(index:")) assertTrue(part in journal, part)
+        assertTrue("showDeleted = true" in menu)
+        val tab = kotlinClass("IosNotesTab", "IosNotesTab")
+        val watched = tab.substringAfter("fun watched()").substringBefore("return null")
+        assertTrue("journalSortIndex" in watched && "journalShowIndex" in watched)
+        assertTrue("if (journalOn) shownDays()" in tab.substringAfter("fun selectAll()"))
+    }
+
+    @Test
     fun everyWordExists() {
         val tab = bridges.resolve("IosItemActions.kt").readText().substringAfter("object TabWords")
         val gallery = root.resolve("shared/src/commonMain/kotlin/com/cairnlabs/core/ui/GalleryWords.kt").readText().substringAfter("object GalleryWords")

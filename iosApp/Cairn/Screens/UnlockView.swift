@@ -89,7 +89,7 @@ private struct UnlockPad: View {
         let _ = watch.tick
         GeometryReader { space in
             ScrollView {
-                Group {
+                Watched(watch) {
                     if height == .compact {
                         HStack(spacing: 48) { VStack(spacing: 16) { mark; others }; pad }
                     } else {

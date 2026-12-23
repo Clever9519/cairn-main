@@ -304,6 +304,28 @@ class JournalModelTest {
         assertEquals("Friday 13 November 2026", com.cairnlabs.core.ui.journalDayHeading(day(2026, 11, 13), today))
     }
 
+    /** Owner, iPhone 12, build 17: the Journal's menu has Sort and Show, as Notes has. */
+    @Test
+    fun theJournalTurnsRoundAndShowsOnlyEntriesWithAttachments() {
+        write("early", day(2026, 11, 18) * 86_400_000L + 3_600_000L)
+        write("first", day(2026, 11, 20) * 86_400_000L + 3_600_000L)
+        val photo = vault.addItem(AppVaults.photo(addedAt = 5), AppVaults.source(AppVaults.content(60, 5)), null)
+        now = day(2026, 11, 20) * 86_400_000L + 7_200_000L
+        val e = editor()
+        e.body = "with a photo"
+        e.attach(listOf(photo.id))
+        e.close {}
+        val days = library().days
+        fun words(oldest: Boolean, attached: Boolean) =
+            JournalLibrary.arranged(days, oldest, attached).map { (day, entries) -> day to entries.map { it.preview } }
+        val late = day(2026, 11, 20)
+        val early = day(2026, 11, 18)
+        assertEquals(listOf(late to listOf("with a photo", "first"), early to listOf("early")), words(oldest = false, attached = false))
+        assertEquals(listOf(early to listOf("early"), late to listOf("first", "with a photo")), words(oldest = true, attached = false))
+        assertEquals(listOf(late to listOf("with a photo")), words(oldest = false, attached = true), "a day with nothing to show goes")
+        assertEquals(listOf(late to listOf("with a photo")), words(oldest = true, attached = true))
+    }
+
     /** P26.6 (L6): a search narrows the calendar to the entries that match; the total stays the journal's own. */
     @Test
     fun aSearchNarrowsTheCalendarButNotTheTotal() {

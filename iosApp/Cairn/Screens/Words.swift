@@ -165,9 +165,9 @@ struct WordEntry: View {
         // so the twelve words, the typed letters, the offered words and every key fit on one screen.
         VStack(spacing: 8) {
             HStack(alignment: .top, spacing: 6) {
-                slots(0..<4, current: current)
-                slots(4..<8, current: current)
-                slots(8..<12, current: current)
+                slots(0..<4)
+                slots(4..<8)
+                slots(8..<12)
             }
             typing(current: current)
             suggestions
@@ -176,26 +176,32 @@ struct WordEntry: View {
         .disabled(busy)
     }
 
-    private func slots(_ places: Range<Int>, current: Int) -> some View {
+    /// Build 17 (iPhone 12): the last word typed did not show in its box until another box was tapped, and Delete never
+    /// worked: the boxes, the offered words and Delete are drawn in loops SwiftUI did not run again. Each is `Watched` now.
+    private func slots(_ places: Range<Int>) -> some View {
         VStack(spacing: 5) {
             ForEach(places, id: \.self) { i in
-                let selected = i == current
-                Button { words.select(i: Int32(i)) } label: {
-                    HStack(spacing: 4) {
-                        Text("\(i + 1)").font(.caption2.monospacedDigit()).foregroundStyle(Palette.muted).frame(width: 16, alignment: .trailing)
-                        slotText(i, selected: selected)
-                        Spacer(minLength: 0)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 32)
-                    .padding(.horizontal, 6)
-                    .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 9))
-                    .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(selected ? Palette.ember : Color.clear, lineWidth: 2))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Word \(i + 1)")
-                .accessibilityAddTraits(selected ? .isSelected : [])
+                Watched(watch) { slot(i) }
             }
         }
+    }
+
+    private func slot(_ i: Int) -> some View {
+        let selected = i == Int(words.current)
+        return Button { words.select(i: Int32(i)) } label: {
+            HStack(spacing: 4) {
+                Text("\(i + 1)").font(.caption2.monospacedDigit()).foregroundStyle(Palette.muted).frame(width: 16, alignment: .trailing)
+                slotText(i, selected: selected)
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, minHeight: 32)
+            .padding(.horizontal, 6)
+            .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(selected ? Palette.ember : Color.clear, lineWidth: 2))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Word \(i + 1)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     @ViewBuilder private func slotText(_ i: Int, selected: Bool) -> some View {
@@ -213,10 +219,13 @@ struct WordEntry: View {
     private func typing(current: Int) -> some View {
         HStack(spacing: 8) {
             Text("Word \(current + 1)").font(.footnote.weight(.medium)).foregroundStyle(Palette.muted)
-            if words.typed.isEmpty {
-                Text(FirstRunWordsKt.TYPE_THE_WORD).font(.title3).foregroundStyle(Palette.muted)
-            } else {
+            if !words.typed.isEmpty {
                 Text(words.typed + "▏").font(.title3.weight(.semibold)).foregroundStyle(Palette.ember).privacySensitive()
+            } else if let word = words.wordAt(i: Int32(current)) {
+                // The box chosen has its word already (the twelfth, once it is in): the word, not a question for it.
+                Text(word).font(.title3.weight(.medium)).privacySensitive()
+            } else {
+                Text(FirstRunWordsKt.TYPE_THE_WORD).font(.title3).foregroundStyle(Palette.muted)
             }
             Spacer(minLength: 0)
         }
@@ -233,17 +242,21 @@ struct WordEntry: View {
         let count = Int(words.suggestionCount())
         return HStack(spacing: 6) {
             ForEach(0..<count, id: \.self) { i in
-                Button { words.takeSuggestion(i: Int32(i)) } label: {
-                    Text(words.suggestionAt(i: Int32(i)) ?? "").font(.subheadline).privacySensitive()
-                        .lineLimit(1).minimumScaleFactor(0.6)
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .tint(words.isExact(i: Int32(i)) ? Palette.ember : nil)
+                Watched(watch) { suggestion(i) }
             }
         }
         .frame(minHeight: 44)
+    }
+
+    private func suggestion(_ i: Int) -> some View {
+        Button { words.takeSuggestion(i: Int32(i)) } label: {
+            Text(words.suggestionAt(i: Int32(i)) ?? "").font(.subheadline).privacySensitive()
+                .lineLimit(1).minimumScaleFactor(0.6)
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .tint(words.isExact(i: Int32(i)) ? Palette.ember : nil)
     }
 
     /// Every key works and none is greyed (Owner, build 13: a normal keyboard). Every key in a row shares its width,
@@ -264,19 +277,24 @@ struct WordEntry: View {
                         .buttonStyle(StillButtonStyle())
                     }
                     if row == "zxcvbnm" {
-                        Button { words.delete() } label: {
-                            Image(systemName: "delete.left").font(.title3)
-                                .frame(maxWidth: .infinity, minHeight: 42)
-                                .background(Color(.tertiarySystemFill), in: .rect(cornerRadius: 7))
-                                .contentShape(.rect)
-                        }
-                        .buttonStyle(StillButtonStyle())
-                        .accessibilityLabel("Delete")
-                        .disabled(!words.canDelete)
+                        Watched(watch) { deleteKey }
                     }
                 }
             }
         }
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    /// The last letter; with none typed, the word in the box; in an empty box, back to the box before.
+    private var deleteKey: some View {
+        Button { words.delete() } label: {
+            Image(systemName: "delete.left").font(.title3)
+                .frame(maxWidth: .infinity, minHeight: 42)
+                .background(Color(.tertiarySystemFill), in: .rect(cornerRadius: 7))
+                .contentShape(.rect)
+        }
+        .buttonStyle(StillButtonStyle())
+        .accessibilityLabel("Delete")
+        .disabled(!words.canDelete)
     }
 }

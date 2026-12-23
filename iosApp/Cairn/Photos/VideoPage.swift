@@ -194,6 +194,10 @@ private final class VideoLayerView: UIView {
  * page's own controls (play, position, time, sound) sit at the bottom; they fade after 3 seconds and a tap brings
  * them back. Paused, the viewer's bars come back and the controls sit just above them. A tap on a paused video
  * hides both, for a clean look.
+ *
+ * Build 17 (Owner): the play mark could not be tapped, so no video played. It was a plain button with glass as its
+ * look, and such a button may take no touch. Now nothing depends on the mark: it is only a picture, and a tap anywhere
+ * on a video that has not played yet plays it.
  */
 struct VideoPage: View {
     let viewer: IosViewer
@@ -220,12 +224,16 @@ struct VideoPage: View {
             if current, let box, let player = box.player, !box.failed {
                 PlayerSurface(player: player)
                     .accessibilityLabel("Video")
+                if !box.started { PlayMark(large: true) }
                 Color.clear
                     .contentShape(Rectangle())
                     .onTapGesture { tapped() }
-                if !box.started {
-                    PlayMark(large: true) { box.play() }
-                } else if shown {
+                    .accessibilityElement()
+                    .accessibilityLabel(box.started ? "Show Controls" : "Play")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { tapped() }
+                    .accessibilityHidden(box.started && shown)
+                if box.started && shown {
                     controls(box)
                         .transition(.opacity)
                 }
@@ -235,8 +243,16 @@ struct VideoPage: View {
                     .accessibilityHidden(true)
                 if !cantPlay {
                     // A video always shows a play mark until it plays, so a swipe tells it from a photo (build 13).
-                    PlayMark(large: true) { if current { box?.play() } }
-                        .allowsHitTesting(current)
+                    PlayMark(large: true)
+                    if current {
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .onTapGesture { tapped() }
+                            .accessibilityElement()
+                            .accessibilityLabel("Play")
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { tapped() }
+                    }
                 }
                 if cantPlay, let box {
                     VStack(spacing: 12) {
@@ -317,7 +333,8 @@ struct VideoPage: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .glassEffect(.regular, in: Capsule())
+            // The glass lies behind and takes no touch, so every touch reaches the buttons and the position bar.
+            .background { Color.clear.glassEffect(.regular, in: Capsule()).allowsHitTesting(false) }
             .padding(.horizontal, 12)
             .padding(.bottom, bottom)
         }
@@ -332,10 +349,13 @@ struct VideoPage: View {
         if now { hideSoon += 1 }
     }
 
-    /// A tap shows or hides the controls; on a paused video the viewer's bars go with them.
+    /// The first tap plays the video. After that a tap shows or hides the controls; on a paused video the viewer's bars
+    /// go with them.
     private func tapped() {
-        guard let box, box.started else {
-            barsHidden.toggle()
+        if box == nil { open() }
+        guard let box else { return }
+        guard box.started else {
+            box.play()
             return
         }
         withAnimation(.easeInOut(duration: 0.25)) {
@@ -429,20 +449,17 @@ private struct Scrubber: View {
     }
 }
 
-/// The round play mark on a video: on its page until it plays, and on a video's tile in the viewer's neighbours.
+/// The round play mark on a video until it plays. Only a picture: the page around it takes the tap.
 struct PlayMark: View {
     let large: Bool
-    let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: "play.fill")
-                .font(large ? .largeTitle : .title3)
-                .foregroundStyle(.white)
-                .frame(width: large ? 84 : 44, height: large ? 84 : 44)
-                .glassEffect(.regular, in: Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Play")
+        Image(systemName: "play.fill")
+            .font(large ? .largeTitle : .title3)
+            .foregroundStyle(.white)
+            .frame(width: large ? 84 : 44, height: large ? 84 : 44)
+            .glassEffect(.regular, in: Circle())
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }

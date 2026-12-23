@@ -137,6 +137,24 @@ class IosFirstRunSourceTest {
         }
     }
 
+    /**
+     * Owner, iPhone 12, build 17: the last word typed did not show, Delete stayed off, and Continue stayed grey. SwiftUI
+     * keeps what a stored closure or a loop over fixed places drew, so those are drawn in `Watched`, and a page keeps what
+     * its closures made, not the closures.
+     */
+    @Test
+    fun whatALoopDrawsFromKotlinIsWatched() {
+        val words = swift.getValue("Words.swift")
+        for (part in listOf("Watched(watch) { slot(i) }", "Watched(watch) { suggestion(i) }", "Watched(watch) { deleteKey }")) {
+            assertTrue(part in words, part)
+        }
+        val page = swift.getValue("Pages.swift").substringAfter("struct ScrollPage<").substringBefore("var body")
+        assertTrue("let content: Content" in page && "let buttons: Buttons" in page)
+        assertFalse("let content: ()" in page || "let buttons: ()" in page)
+        val watched = code(root.resolve("iosApp/Cairn/KotlinWatch.swift")).substringAfter("struct Watched<").substringAfter("var body")
+        assertTrue("watch.tick" in watched)
+    }
+
     @Test
     fun faceIdStartsOnlyFromItsButton() {
         val unlock = swift.getValue("UnlockView.swift")

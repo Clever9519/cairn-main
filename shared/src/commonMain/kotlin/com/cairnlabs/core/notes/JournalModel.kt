@@ -184,5 +184,19 @@ class JournalLibrary(
         /** Entries by day, each day's newest edit first. A hidden history item is never a note, so it never gets here. */
         fun byDay(items: List<ItemV2>): Map<Int, List<ItemV2>> =
             NotesLibrary.newestFirst(journalOf(items)).groupBy { it.journalDay }
+
+        /**
+         * [days] (newest first, as [JournalLibrary.days]) as the iPhone's Journal menu asks: turned round, days and the
+         * entries in them, when [oldestFirst]; only entries that keep something, and only days that have one, when
+         * [withAttachments].
+         */
+        fun arranged(days: List<Pair<Int, List<ItemV2>>>, oldestFirst: Boolean, withAttachments: Boolean): List<Pair<Int, List<ItemV2>>> {
+            val kept = if (!withAttachments) {
+                days
+            } else {
+                days.map { (day, entries) -> day to entries.filter { it.linkedIds.isNotEmpty() } }.filter { it.second.isNotEmpty() }
+            }
+            return if (oldestFirst) kept.asReversed().map { (day, entries) -> day to entries.asReversed() } else kept
+        }
     }
 }

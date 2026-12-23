@@ -99,6 +99,23 @@ class IosCameraSourceTest {
         }
     }
 
+    /** Owner, iPhone 12, build 17: the buttons stayed as while opening until Auto was tapped. */
+    @Test
+    fun theCameraIsDrawnAgainWhenKotlinChanges() {
+        val screen = screens.getValue("CameraScreen.swift")
+        assertTrue(Regex("GeometryReader \\{ space in\\s*Watched\\(box\\.watch\\) \\{").containsMatchIn(screen))
+    }
+
+    /** Build 17: Photo to Doc scan and back changes no output, so the picture does not stop; quiet frames cost nothing. */
+    @Test
+    fun docScanDoesNotRestartThePicture() {
+        val engine = kotlin("camera/IosCameraEngine.kt")
+        val listener = engine.substringAfter("override fun setFrameListener(").substringBefore("private fun wipeFrames")
+        assertFalse("rebind()" in listener)
+        assertTrue("runFrames()" in listener)
+        assertTrue("val wanted = frameListener != null" in engine.substringAfter("private fun runFrames()"))
+    }
+
     @Test
     fun usageWordsAndFrameworks() {
         val plist = root.resolve("iosApp/Cairn/Info.plist").readText()

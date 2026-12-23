@@ -353,7 +353,10 @@ class IosCameraEngine(
                 AVCaptureSessionPresetPhoto?.let { if (session.canSetSessionPreset(it)) session.sessionPreset = it }
                 @Suppress("DEPRECATION")
                 photoOutput.highResolutionCaptureEnabled = photoOptions.highest(lens)
-                bindFrames(frameListener != null)
+                // Always there in Photo and quiet until Doc scan listens: adding it only then stopped and restarted the
+                // picture at every change between the two (build 17).
+                bindFrames(true)
+                runFrames()
             }
             CaptureMode.VIDEO -> {
                 bindFrames(false)
@@ -414,6 +417,13 @@ class IosCameraEngine(
             session.removeOutput(had)
             frameOutput = null
         }
+    }
+
+    /** On [queue]: the frames flow only while Doc scan listens, so a quiet stream costs no work and no heat. */
+    private fun runFrames() {
+        val c = AVMediaTypeVideo?.let { frameOutput?.connectionWithMediaType(it) } ?: return
+        val wanted = frameListener != null
+        if (c.enabled != wanted) c.enabled = wanted
     }
 
     /** On [queue], video mode: the size and frame rate chosen, where this lens has them (P8.12), else the next smaller. */
@@ -829,9 +839,9 @@ class IosCameraEngine(
 
     override fun setFrameListener(listener: ((ScanFrame) -> Unit)?) {
         if (released) return
-        val had = frameListener != null
         frameListener = listener
-        if (had != (listener != null) && mode == CaptureMode.PHOTO) rebind()
+        // In Video there is no stream; the change back to Photo starts it if it is wanted.
+        dispatch_async(queue) { if (!released) runFrames() }
         if (listener == null) wipeFrames()
     }
 

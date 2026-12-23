@@ -36,22 +36,30 @@ struct TopBar: View {
 
 /// A scrolling page with its buttons kept at the bottom.
 struct ScrollPage<Content: View, Buttons: View>: View {
-    var top: TopBar? = nil
-    @ViewBuilder let content: () -> Content
-    @ViewBuilder let buttons: () -> Buttons
+    private let top: TopBar?
+    private let content: Content
+    private let buttons: Buttons
+
+    /// Both are made here, in the page's own `body`, and not kept as closures: SwiftUI compared a kept closure as equal and
+    /// left Continue grey with all twelve words in (build 17).
+    init(top: TopBar? = nil, @ViewBuilder content: () -> Content, @ViewBuilder buttons: () -> Buttons) {
+        self.top = top
+        self.content = content()
+        self.buttons = buttons()
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             if let top { top }
             ScrollView {
-                VStack(spacing: 14) { content() }
+                VStack(spacing: 14) { content }
                     .padding(.horizontal, 24)
                     .padding(.vertical, 16)
                     .frame(maxWidth: 560)
                     .frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
-            VStack(spacing: 6) { buttons() }
+            VStack(spacing: 6) { buttons }
                 .padding(.horizontal, 24)
                 .padding(.top, 8)
                 .padding(.bottom, 12)

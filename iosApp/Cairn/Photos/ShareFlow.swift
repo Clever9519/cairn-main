@@ -126,6 +126,7 @@ final class TileFrames {
 struct SelectPan: UIGestureRecognizerRepresentable {
     let enabled: Bool
     let space: String
+    let scroller: GridScroller
     let onDrag: (CGPoint, UIGestureRecognizer.State) -> Void
 
     func makeUIGestureRecognizer(context: Context) -> SidewaysPan {
@@ -139,7 +140,73 @@ struct SelectPan: UIGestureRecognizerRepresentable {
     }
 
     func handleUIGestureRecognizerAction(_ recognizer: SidewaysPan, context: Context) {
+        scroller.follow(recognizer)
         onDrag(context.converter.location(in: .named(space)), recognizer.state)
+    }
+}
+
+/// Scrolls the grid while a drag to select is held near its top or bottom edge. Build 17 (Owner): it scrolled up but
+/// not down. SwiftUI's own scroll position and the offset it reports need not count from the same place, so this moves
+/// the scroll view itself, where both are the same number.
+@MainActor
+final class GridScroller {
+    private weak var grid: UIScrollView?
+    /// Where the finger is, in the window.
+    private var finger: CGPoint = .zero
+
+    func follow(_ recognizer: UIGestureRecognizer) {
+        finger = recognizer.location(in: nil)
+        if recognizer.state == .began { grid = scrollView(under: recognizer.view) }
+    }
+
+    /// One small step while the finger is within 80 points of an edge, faster nearer it. Returns how far the grid moved.
+    func step() -> CGFloat {
+        guard let grid, grid.window != nil else { return 0 }
+        let zone: CGFloat = 80
+        let fastest: CGFloat = 14
+        let inset: UIEdgeInsets = grid.adjustedContentInset
+        let frame: CGRect = grid.convert(grid.bounds, to: nil)
+        let top: CGFloat = frame.minY + inset.top
+        let bottom: CGFloat = frame.maxY - inset.bottom
+        var step: CGFloat = 0
+        if finger.y < top + zone {
+            step = -fastest * min(1, (top + zone - finger.y) / zone)
+        } else if finger.y > bottom - zone {
+            step = fastest * min(1, (finger.y - (bottom - zone)) / zone)
+        }
+        let lowest: CGFloat = -inset.top
+        let highest: CGFloat = max(lowest, grid.contentSize.height - grid.bounds.height + inset.bottom)
+        let offset: CGFloat = grid.contentOffset.y
+        let target: CGFloat = min(max(offset + step, lowest), highest)
+        guard step != 0, abs(target - offset) > 0.5 else { return 0 }
+        grid.contentOffset = CGPoint(x: grid.contentOffset.x, y: target)
+        return target - offset
+    }
+
+    /// The scroll view the gesture lies in; where the gesture belongs to a view around it, the one under the finger.
+    private func scrollView(under view: UIView?) -> UIScrollView? {
+        var above: UIView? = view
+        while let now = above {
+            if let found = now as? UIScrollView, scrolls(found) { return found }
+            above = now.superview
+        }
+        guard let window = view?.window else { return nil }
+        return search(window)
+    }
+
+    /// The last one drawn wins: it is on top.
+    private func search(_ view: UIView) -> UIScrollView? {
+        if view.isHidden || view.alpha < 0.01 { return nil }
+        for child in view.subviews.reversed() {
+            if let found = search(child) { return found }
+        }
+        guard let found = view as? UIScrollView, scrolls(found) else { return nil }
+        return found.convert(found.bounds, to: nil).contains(finger) ? found : nil
+    }
+
+    private func scrolls(_ view: UIScrollView) -> Bool {
+        let inset: UIEdgeInsets = view.adjustedContentInset
+        return view.isScrollEnabled && view.contentSize.height + inset.top + inset.bottom > view.bounds.height + 1
     }
 }
 

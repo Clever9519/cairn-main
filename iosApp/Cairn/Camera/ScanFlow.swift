@@ -286,22 +286,7 @@ private struct LookStrip: View {
         ScrollView(.horizontal) {
             HStack(alignment: .top, spacing: 10) {
                 ForEach(Array(scan.lookNames.enumerated()), id: \.offset) { i, name in
-                    let chosen = Int(scan.lookIndex) == i
-                    Button { scan.chooseLook(index: Int32(i)) } label: {
-                        VStack(spacing: 4) {
-                            Color(.secondarySystemFill)
-                                .overlay { if let picture = scan.lookPicture(index: Int32(i)) { Image(uiImage: picture).resizable().scaledToFill() } }
-                                .frame(width: 56, height: 68).clipShape(.rect(cornerRadius: 10))
-                                .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(chosen ? Palette.ember : .clear, lineWidth: 3) }
-                                .privacySensitive()
-                            Text(name).font(.caption.weight(chosen ? .semibold : .regular)).foregroundStyle(Color.primary).fixedSize()
-                            if chosen && scan.lookPicked { Text(scan.pickedLabel).font(.caption2).foregroundStyle(Palette.muted) }
-                        }
-                        .frame(minWidth: 64)
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(chosen ? .isSelected : [])
+                    Watched(box.scanWatch) { look(scan, i, name) }
                 }
             }
             .padding(.horizontal, 16)
@@ -311,6 +296,25 @@ private struct LookStrip: View {
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .onAppear { scan.requestLooks() }
         .onChange(of: scan.looksState) { _, _ in scan.requestLooks() }
+    }
+
+    private func look(_ scan: IosScan, _ i: Int, _ name: String) -> some View {
+        let chosen = Int(scan.lookIndex) == i
+        return Button { scan.chooseLook(index: Int32(i)) } label: {
+            VStack(spacing: 4) {
+                Color(.secondarySystemFill)
+                    .overlay { if let picture = scan.lookPicture(index: Int32(i)) { Image(uiImage: picture).resizable().scaledToFill() } }
+                    .frame(width: 56, height: 68).clipShape(.rect(cornerRadius: 10))
+                    .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(chosen ? Palette.ember : .clear, lineWidth: 3) }
+                    .privacySensitive()
+                Text(name).font(.caption.weight(chosen ? .semibold : .regular)).foregroundStyle(Color.primary).fixedSize()
+                if chosen && scan.lookPicked { Text(scan.pickedLabel).font(.caption2).foregroundStyle(Palette.muted) }
+            }
+            .frame(minWidth: 64)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }
 

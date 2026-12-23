@@ -339,6 +339,49 @@ class FirstRunModelsTest {
         assertEquals(phrase, words.words())
     }
 
+    @Test
+    fun deleteTakesALetterThenTheWordThenGoesBack() {
+        // Owner, iPhone 12, build 17: Delete did nothing once a word was in.
+        val words = TwelveWordModel()
+        assertFalse(words.canDelete, "nothing typed in the first box")
+        "zoo".forEach { words.letter(it) }
+        assertEquals(1, words.current)
+        words.letter('l')
+        words.delete()
+        assertEquals("", words.typed)
+        assertEquals(1, words.current, "the letter went, not the box")
+        assertTrue(words.canDelete)
+        words.delete()
+        assertEquals(0, words.current)
+        assertEquals("zoo", words.wordAt(0), "going back keeps the word")
+        words.delete()
+        assertNull(words.wordAt(0))
+        assertFalse(words.canDelete)
+        words.delete()
+        assertEquals(0, words.current)
+    }
+
+    @Test
+    fun theLastWordTypedIsSeenByItsWatchAndCanBeDeleted() {
+        // Owner, iPhone 12, build 17: the twelfth word, in whichever box, did not show until another box was tapped.
+        val words = TwelveWordModel()
+        for (i in 0 until words.count) {
+            words.select(i)
+            words.take("zoo")
+        }
+        words.select(5)
+        words.delete()
+        assertFalse(words.complete)
+        "abandon".forEach { words.letter(it) }
+        assertEquals(5, words.current, "no empty box is left to go to")
+        assertEquals("abandon", words.wordAt(5))
+        assertEquals("", words.typed)
+        assertTrue(words.complete)
+        words.delete()
+        assertNull(words.wordAt(5))
+        assertFalse(words.complete)
+    }
+
     // ---- Unlock ----
 
     @Test

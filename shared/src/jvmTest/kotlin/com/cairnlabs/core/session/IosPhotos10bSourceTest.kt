@@ -122,6 +122,28 @@ class IosPhotos10bSourceTest {
     }
 
     @Test
+    fun aDragToSelectScrollsBothWaysInOneCount() {
+        // Owner, iPhone 12, build 17: it scrolled up but not down. The step is made on the scroll view itself.
+        val grid = swift("PhotosScreen.swift")
+        assertFalse("ScrollPosition" in grid || ".scrollTo(y:" in grid)
+        assertTrue("scroller.step()" in grid)
+        val scroller = swift("ShareFlow.swift").substringAfter("final class GridScroller").substringBefore("final class SidewaysPan")
+        assertTrue("grid.contentOffset = CGPoint(" in scroller)
+        assertTrue("step = -fastest" in scroller && "step = fastest" in scroller)
+    }
+
+    @Test
+    fun aTapAnywhereStartsAVideo() {
+        // Owner, iPhone 12, build 17: the play mark took no tap. It is a picture now, and the page plays.
+        val page = swift("VideoPage.swift")
+        val mark = page.substringAfter("struct PlayMark: View")
+        assertFalse("Button" in mark)
+        assertTrue(".allowsHitTesting(false)" in mark)
+        val tapped = page.substringAfter("private func tapped()").substringBefore("withAnimation")
+        assertTrue("box.play()" in tapped && "open()" in tapped)
+    }
+
+    @Test
     fun buildThirteensAsksAreIn() {
         // Owner, iPhone 12, build 13: every keypad letter works; a video has sound, a play mark, and controls clear
         // of the bars; Auto-delete shows in the grid and the viewer.

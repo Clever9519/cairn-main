@@ -70,7 +70,8 @@ class TwelveWordModel {
         suggestionAt(i)?.let(::take)
     }
 
-    val canDelete: Boolean get() = entry.typed.isNotEmpty()
+    /** Delete has something to do: a letter, the word in the box, or a box before this one. */
+    val canDelete: Boolean get() = entry.typed.isNotEmpty() || slots[current] != null || current > 0
 
     /**
      * A letter key. Every letter types, as on any keyboard (Owner, build 13); letters that start no word offer nothing
@@ -81,8 +82,16 @@ class TwelveWordModel {
         if (entry.appendAny(c)) entry.autoAcceptable()?.let(::take)
     }
 
+    /**
+     * Delete (Owner, iPhone 12, build 17: it did nothing): the last letter typed; with none, the word in the box; in an
+     * empty box, back to the box before, whose word stays until Delete is pressed again.
+     */
     fun delete() {
-        entry.removeLast()
+        when {
+            entry.length > 0 -> entry.removeLast()
+            slots[current] != null -> slots[current] = null
+            current > 0 -> current--
+        }
     }
 
     /** One of the offered words was tapped. */

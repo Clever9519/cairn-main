@@ -1,0 +1,37 @@
+{
+  "schema_version": 2,
+  "generation": 1,
+  "items": [
+    {
+      "id": "77fcfc4e8826fea0493e1c250105afe3",
+      "thumb_id": null,
+      "media_type": 1,
+      "mime_type": "image/jpeg",
+      "plaintext_size": 30000,
+      "created_at": 1763000000000,
+      "added_at": 1763000000000,
+      "width": 1600,
+      "height": 1200,
+      "duration_ms": 0,
+      "album_ids": [],
+      "modified_on_import": false
+    },
+    {
+      "id": "e11b4d84d87e76ac896cb909491303df",
+      "thumb_id": "1c6f2b9bb7594dbb31497c120bf1e99e",
+      "media_type": 3,
+      "mime_type": "audio/aac",
+      "plaintext_size": 100000,
+      "created_at": 1763000100000,
+      "added_at": 1763000160000,
+      "width": 0,
+      "height": 0,
+      "duration_ms": 61250,
+      "album_ids": [],
+      "modified_on_import": false
+    }
+  ],
+  "albums": [
+
+  ]
+}

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  P8.6: the only folder CaptureFiles serves, <filesDir>/capture/ (VaultPaths.CAPTURE).
+  Nothing else in the app's storage can be named through it.
+-->
+<paths>
+    <files-path name="capture" path="capture/" />
+</paths>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- P17.2: the Capture shortcut on the app icon. Neutral, whatever the disguise (P15.4): a white camera on slate. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/capture_shortcut_background" />
+    <foreground android:drawable="@drawable/capture_shortcut_foreground" />
+    <monochrome android:drawable="@drawable/capture_shortcut_foreground" />
+</adaptive-icon>

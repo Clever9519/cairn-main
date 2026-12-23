@@ -1,0 +1,24 @@
+# Test vectors are compared byte for byte (docs/VAULT_FORMAT.md §12). Git must
+# never rewrite their line endings, or a Windows checkout would fail the test.
+testvectors/*.vault binary
+testvectors/expected/*.bin binary
+testvectors/expected/*.json -text
+testvectors/schema2/*.vault binary
+testvectors/schema2/expected/*.bin binary
+testvectors/schema2/expected/*.json -text
+testvectors/schema3/*.vault binary
+testvectors/schema3/expected/*.bin binary
+testvectors/schema3/expected/*.json -text
+testvectors/schema4/*.vault binary
+testvectors/schema4/expected/* -text
+# P16.5: PDF fixtures for the device tests are binary.
+*.pdf binary
+# P14.4: format v2's vectors (testvectors/v2/). Every file but the README is
+# compared byte for byte, and many have no extension (index, vault.hdr).
+testvectors/v2/** binary
+testvectors/v2/**/*.json -text
+testvectors/v2/padme.txt -text
+testvectors/v2/README.md text
+tools/check.sh text eol=lf
+# The scanner's corner model is checked against its SHA-256 (P34): never touch its bytes.
+androidApp/src/main/assets/scan/*.onnx binary

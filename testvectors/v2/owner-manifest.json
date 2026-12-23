@@ -1,0 +1,116 @@
+{
+  "schema_version": 7,
+  "generation": 4,
+  "items": [
+    {
+      "id": "3dd3a461a25602cee4768d452977ea64", "thumb_id": "907f176d5622d7592d90292918718621",
+      "media_type": 1, "mime_type": "image/jpeg", "plaintext_size": 40000,
+      "created_at": 1700000000000, "added_at": 1763000000000,
+      "width": 4032, "height": 3024, "duration_ms": 0,
+      "album_ids": ["10ede3803128b451c63af52b6639acfd"], "modified_on_import": false,
+      "deleted_at": 0, "favourite": true, "caption": "",
+      "original_name": "", "capture_sha256": "b1d12b1306f03a9c0fec7872865a3f5b898b4142dcae0aeb24b88aa19e6e5909",
+      "delete_after": 0, "linked_ids": [], "marks_ms": [],
+      "title": "", "preview": "", "note_kind": 0, "journal_day": 0,
+      "source": 3, "page_count": 0, "pending_fold": null
+    },
+    {
+      "id": "81d32cea4a1c251a4a21f104e08f78dc", "thumb_id": "dfa58b482bf8f99b38edf586bb76d753",
+      "media_type": 1, "mime_type": "image/heic", "plaintext_size": 65536,
+      "created_at": -86400000, "added_at": 1763000100000,
+      "width": 3024, "height": 4032, "duration_ms": 0,
+      "album_ids": [], "modified_on_import": true,
+      "deleted_at": 1763250000000, "favourite": false, "caption": "",
+      "original_name": "", "capture_sha256": null,
+      "delete_after": 0, "linked_ids": [], "marks_ms": [],
+      "title": "", "preview": "", "note_kind": 0, "journal_day": 0,
+      "source": 2, "page_count": 0, "pending_fold": null
+    },
+    {
+      "id": "1b5f2aacea8e27119badab236688ff2a", "thumb_id": "26a2990eec32844b2422371c8b11fef5",
+      "media_type": 2, "mime_type": "video/mp4", "plaintext_size": 200000,
+      "created_at": 1750000000000, "added_at": 1763000200000,
+      "width": 1920, "height": 1080, "duration_ms": 4000,
+      "album_ids": ["10ede3803128b451c63af52b6639acfd"], "modified_on_import": false,
+      "deleted_at": 0, "favourite": false, "caption": "Sunset, from the pier",
+      "original_name": "", "capture_sha256": null,
+      "delete_after": 0, "linked_ids": [], "marks_ms": [],
+      "title": "", "preview": "", "note_kind": 0, "journal_day": 0,
+      "source": 1, "page_count": 0, "pending_fold": null
+    },
+    {
+      "id": "e0a14f3d9a39d42b73f6cd7fc1da3855", "thumb_id": "0eedeb137e73db5768b84ede679319ee",
+      "media_type": 5, "mime_type": "application/x-vault-note", "plaintext_size": 90,
+      "created_at": 1763100000000, "added_at": 1763100000000,
+      "width": 0, "height": 0, "duration_ms": 0,
+      "album_ids": [], "modified_on_import": false,
+      "deleted_at": 0, "favourite": false, "caption": "",
+      "original_name": "", "capture_sha256": null,
+      "delete_after": 1900000000000, "linked_ids": ["3dd3a461a25602cee4768d452977ea64", "38fbde87260e558e93f33d5d807e51ce"], "marks_ms": [],
+      "title": "Day one", "preview": "Moved in today. The lease is attached, and the photo of the meter.", "note_kind": 3, "journal_day": 20406,
+      "source": 0, "page_count": 0, "pending_fold": null
+    },
+    {
+      "id": "7c462352a1eb96df3945cac9b13e7df8", "thumb_id": "14b15d5e343b4ccca7cca7e7920a95ec",
+      "media_type": 3, "mime_type": "audio/aac", "plaintext_size": 30000,
+      "created_at": 1763110000000, "added_at": 1763110000000,
+      "width": 0, "height": 0, "duration_ms": 30000,
+      "album_ids": [], "modified_on_import": false,
+      "deleted_at": 0, "favourite": false, "caption": "",
+      "original_name": "", "capture_sha256": null,
+      "delete_after": 0, "linked_ids": [], "marks_ms": [1500, 12000, 29000],
+      "title": "Interview", "preview": "", "note_kind": 0, "journal_day": 0,
+      "source": 6, "page_count": 0, "pending_fold": null
+    },
+    {
+      "id": "38fbde87260e558e93f33d5d807e51ce", "thumb_id": "fff54091e3bd8b183c836cb106fab9f0",
+      "media_type": 4, "mime_type": "application/pdf", "plaintext_size": 580,
+      "created_at": 1763120000000, "added_at": 1763120000000,
+      "width": 0, "height": 0, "duration_ms": 0,
+      "album_ids": ["f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"], "modified_on_import": false,
+      "deleted_at": 0, "favourite": false, "caption": "",
+      "original_name": "Lease – 2026.pdf", "capture_sha256": null,
+      "delete_after": 0, "linked_ids": [], "marks_ms": [],
+      "title": "", "preview": "", "note_kind": 0, "journal_day": 0,
+      "source": 3, "page_count": 1, "pending_fold": null
+    },
+    {
+      "id": "df2d39758ea9fee1ebc501f06929a584", "thumb_id": "81b24f1ca379ae31cd2532cad08f3d19",
+      "media_type": 1, "mime_type": "image/jpeg", "plaintext_size": 70000,
+      "created_at": 1763130000000, "added_at": 1763140000000,
+      "width": 1600, "height": 1200, "duration_ms": 0,
+      "album_ids": [], "modified_on_import": false,
+      "deleted_at": 0, "favourite": false, "caption": "",
+      "original_name": "", "capture_sha256": "678a35c47167b4b3fa7f561e30851f8a8f895a1a759827b0392547fbfe6d5898",
+      "delete_after": 0, "linked_ids": [], "marks_ms": [],
+      "title": "", "preview": "", "note_kind": 0, "journal_day": 0,
+      "source": 1, "page_count": 0, "pending_fold": null
+    },
+    {
+      "id": "6dfe25c38131d3b94ca1de2a7e1bd777", "thumb_id": "56ca32efa3db4424699891bd1158d285",
+      "media_type": 1, "mime_type": "image/jpeg", "plaintext_size": 10000,
+      "created_at": 1763150000000, "added_at": 1763170000000,
+      "width": 800, "height": 600, "duration_ms": 0,
+      "album_ids": [], "modified_on_import": false,
+      "deleted_at": 0, "favourite": false, "caption": "",
+      "original_name": "", "capture_sha256": "868719e4809a6ea5648e9e2d11ac36c02b431e889361272ab4bc153cacdfde86",
+      "delete_after": 0, "linked_ids": [], "marks_ms": [],
+      "title": "", "preview": "", "note_kind": 0, "journal_day": 0,
+      "source": 1, "page_count": 0, "pending_fold": "324d52409e6e7690a5413366f54969cd8fc23eb640dcd7206eef074a584ebd5e10270000000000002b97105de34004a445d1ec66b8b645437c5c65b66700004ec6d99d89d147ef7cdc05000000000000"
+    }
+  ],
+  "albums": [
+    { "id": "10ede3803128b451c63af52b6639acfd", "name": "Été 🌅 2026", "created_at": 1763000300000, "cover_item_id": "1b5f2aacea8e27119badab236688ff2a", "for_files": false },
+    { "id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff", "name": "Papers", "created_at": 1763000400000, "cover_item_id": null, "for_files": true }
+  ],
+  "area_settings": { "camera": "b321b1c181d8b2edfbb264800e7041e862ede51b", "gallery_sort": 1, "gallery_filter": 0, "backup_reminder_days": 30 },
+  "children": [{ "area": 1, "vmk": "1af1f986d5e5333778a79be8332ad1096bbb712cb6cd3453b4732ae13e9ffbe6", "duress_set": true, "state": 2 }],
+  "last_backup_at": 1763280000000,
+  "erase_pending": false,
+  "free_areas": [],
+  "fingerprint_slot_hash": null,
+  "backup_slot": { "salt": "2c8c8c10d445ff488deff1ad73878c81", "opslimit": 2, "memlimit": 19922944, "slot": "36ba1f2b8a80162c5a1cfa8991dc380827ad6ba638abd042c5bc009f58c2d909b0f5d52d3a951ab999ecfee4dfc6c22d6f8d1749eccc27cf1f402f03e48c4bcdea0f46005bfa99b1d8124a341a741168c42de55c26b60f2766426b6e24731ba71a38feae23000bf1664dca5bc3fd98858c68ee7d9edb19b7a40467bb21bc86f5" },
+  "duress_spent": false,
+  "recovery_entropy": "0fc1a3db5947c6672c027215d8e689f0",
+  "words_not_saved": false
+}

@@ -1,0 +1,683 @@
+package com.cairnlabs.core
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.cairnlabs.core.engine.v2.RepairResultV2
+import com.cairnlabs.core.engine.v2.UnlockedVaultV2
+import com.cairnlabs.core.unlock.RepairReason
+
+/*
+ * P33.7: the app's navigation as one plain shared model, out of `VaultApp.kt`, so Android's Compose screens and the
+ * iPhone's SwiftUI screens (P33.9 on) open the same pages, clear the same things at a lock and do the same after an
+ * unlock. Compose reads it as before (its fields are snapshot state); Swift watches it through
+ * [com.cairnlabs.core.bridge.StateWatch]. Android behaves exactly as before P33.7: the code below is the same steps, moved.
+ */
+
+/** Which whole screen the app shows, in the order `VaultApp` has always chosen it. */
+enum class AppScreen { UPGRADE, RESTORED, HOME, LOCKED_SHARE, REPAIR, UNLOCK, RESTORE, SETUP }
+
+/**
+ * The choice itself, kept apart so it can be tested: an upgrade in progress first; then, unlocked, the restore's
+ * "Everything's back." page once, or home; locked with a vault, another app's share question, a repair, or the unlock
+ * screen; with no vault, a restore that was asked for, or setup.
+ */
+fun appScreen(
+    upgrading: Boolean,
+    unlocked: Boolean,
+    restoredShown: Boolean,
+    vaultExists: Boolean,
+    lockedShareShown: Boolean,
+    repairing: Boolean,
+    restoring: Boolean,
+    hasFilePicker: Boolean,
+): AppScreen = when {
+    upgrading -> AppScreen.UPGRADE
+    unlocked && restoredShown -> AppScreen.RESTORED
+    unlocked -> AppScreen.HOME
+    vaultExists && lockedShareShown -> AppScreen.LOCKED_SHARE
+    vaultExists && repairing -> AppScreen.REPAIR
+    vaultExists -> AppScreen.UNLOCK
+    restoring && hasFilePicker -> AppScreen.RESTORE
+    else -> AppScreen.SETUP
+}
+
+/**
+ * What [AppNav] needs from the platform: a few of [AppHost]'s calls ([forHost] maps them), so the model can be tested
+ * without a whole host and driven from Swift. **Main thread**, as the host.
+ */
+interface AppNavHost {
+    fun vaultExists(): Boolean
+    fun isUnlocked(): Boolean
+    fun lockedShareShown(): Boolean
+    val hasFilePicker: Boolean
+
+    /** As [AppHost.addLockListener]: called on every lock; the answer removes it. */
+    fun addLockListener(listener: () -> Unit): () -> Unit
+    fun vaultReady(vault: UnlockedVaultV2)
+    fun nowMillis(): Long
+    fun unlockKind(): com.cairnlabs.core.unlock.UnlockKind?
+    fun takePhoneCameraCutShort(): Boolean
+
+    /** Phase 11 §6.1, as [AppHost.proDowngrade]: what Pro's end turned off, or null. */
+    fun proDowngrade(): String?
+
+    /** Phase 11 §6.3, the paywall's `atUnlock`, or null with no paywall. */
+    fun proAtUnlock(): com.cairnlabs.core.pro.ProUnlock?
+    fun proTrialEndSeen()
+    fun takeProAfterUnlock(): Boolean
+    fun takeScanAfterUnlock(): Boolean
+    fun takeRecordAfterUnlock(): Boolean
+
+    /** P15.3: the lockdown's "turn fingerprint unlock back on?" is due for this vault. */
+    fun shouldAskFingerprintBack(vault: UnlockedVaultV2): Boolean
+    fun resetGuide()
+
+    /** P9.2, P16.5: another app's share waiting to be saved, and its own notice. */
+    fun incomingWaiting(): Boolean
+    fun incomingCount(): Int
+    fun incomingNotice(): String?
+    fun dismissIncomingNotice()
+
+    fun newUpgradeFlow(
+        v1: com.cairnlabs.core.engine.UnlockedVault,
+        secret: com.cairnlabs.core.crypto.SecretBytes,
+        onDone: (UnlockedVaultV2) -> Unit,
+        onStopped: () -> Unit,
+    ): com.cairnlabs.core.upgrade.UpgradeFlow
+
+    companion object {
+        /** [AppHost]'s calls, one for one. */
+        fun forHost(host: AppHost): AppNavHost = object : AppNavHost {
+            override fun vaultExists() = host.vaultExists()
+            override fun isUnlocked() = host.isUnlocked()
+            override fun lockedShareShown() = host.lockedShare?.shown == true
+            override val hasFilePicker get() = host.hasFilePicker
+            override fun addLockListener(listener: () -> Unit) = host.addLockListener(listener)
+            override fun vaultReady(vault: UnlockedVaultV2) = host.vaultReady(vault)
+            override fun nowMillis() = host.nowMillis()
+            override fun unlockKind() = host.unlockKind()
+            override fun takePhoneCameraCutShort() = host.takePhoneCameraCutShort()
+            override fun proDowngrade() = host.proDowngrade()
+            override fun proAtUnlock() = host.proPaywall?.atUnlock()
+            override fun proTrialEndSeen() {
+                host.proPaywall?.trialEndSeen()
+            }
+            override fun takeProAfterUnlock() = host.takeProAfterUnlock()
+            override fun takeScanAfterUnlock() = host.takeScanAfterUnlock()
+            override fun takeRecordAfterUnlock() = host.takeRecordAfterUnlock()
+            override fun shouldAskFingerprintBack(vault: UnlockedVaultV2) = host.lockdownModel.shouldAsk(vault)
+            override fun resetGuide() {
+                host.guide?.reset()
+            }
+            override fun incomingWaiting() = host.incoming.waiting
+            override fun incomingCount() = host.incoming.items.size
+            override fun incomingNotice() = host.incoming.notice
+            override fun dismissIncomingNotice() = host.incoming.dismissNotice()
+            override fun newUpgradeFlow(
+                v1: com.cairnlabs.core.engine.UnlockedVault,
+                secret: com.cairnlabs.core.crypto.SecretBytes,
+                onDone: (UnlockedVaultV2) -> Unit,
+                onStopped: () -> Unit,
+            ) = host.newUpgradeFlow(v1, secret, onDone, onStopped)
+        }
+    }
+}
+
+/**
+ * The app's navigation and what surrounds an unlock (P33.7): which [screen] is up, the [home] stack (page, tab, Vault
+ * group), the notice card, the pages' Back targets, the questions due after an unlock, and what a lock clears. Memory
+ * only: none of it is saved, and a lock ([locked]) clears it in the frame the lock is seen (DESIGN principle 3).
+ * One per app run; [attach] hears the locks. **Main thread.**
+ */
+class AppNav(private val host: AppNavHost) {
+
+    /** P21.3: the page, the home tab and the Vault group page, together, so a lock clears them in one frame. */
+    val home = HomeNav()
+
+    /** P27.7 (S4): the trial's last day and "Pro features are now off", as cards on Photos; cleared by a lock. */
+    val proCards = com.cairnlabs.core.ui.ProCards()
+
+    /** Bumped whenever [screen] may have changed: a lock, or a vault made, opened or erased. */
+    var version by mutableIntStateOf(0)
+        private set
+
+    /** The notice card on Photos (or setup's line), until closed or a lock. */
+    var notice by mutableStateOf<String?>(null)
+
+    /** A repair or reset was asked for on the unlock screen. */
+    var repairReason by mutableStateOf<RepairReason?>(null)
+        private set
+
+    /** P8.6, P8.7: the phone camera's notes are shown once in each run of the app (memory only: spec §1 fixes the settings file). */
+    var phoneCameraExplained by mutableStateOf(false)
+    var phoneVideoExplained by mutableStateOf(false)
+
+    /** P10.2: "Restore from a backup" was chosen on the first-run screen. */
+    var restoring by mutableStateOf(false)
+        private set
+
+    /** P14.7: a v1 vault opened and is being upgraded; it is not handed to the lock manager until done. */
+    var upgrading by mutableStateOf<com.cairnlabs.core.upgrade.UpgradeFlow?>(null)
+        private set
+
+    /**
+     * P15.1 (spec §10.4): this session began with a repair that rebuilt the index, so any decoy is no longer known and
+     * Settings offers "Find my decoy" / "Start again". Until the lock.
+     */
+    var decoyMayBeLost by mutableStateOf(false)
+        private set
+
+    /**
+     * P15.3 (plan D5): "Turn fingerprint unlock back on?" is due after this unlock. A lock before it is answered leaves
+     * the lockdown waiting, and the question comes at the next unlock.
+     */
+    var askFingerprintBack by mutableStateOf(false)
+        private set
+
+    /** Phase 11 §6.3: the "your trial ended" sheet is due at this unlock; unanswered, it is due again. */
+    var askTrialEnd by mutableStateOf(false)
+        private set
+
+    /** P24.5: a home-screen shortcut opened without Pro sent the owner here with Open the app: the Pro sheet for it. */
+    var askCapturePro by mutableStateOf(false)
+        private set
+
+    // Where Back goes from the pages that open from more than one place. HOME is the tab and group page under it.
+    /** P16.6: Storage opens from Photos' ⋮ or the Vault tab. */
+    var storageBack by mutableStateOf(Page.HOME)
+        private set
+
+    /** P19.4: Recovery words, from home (the Vault tab's group or the Photos card) or the backup page (P19.5). */
+    var wordsBack by mutableStateOf(Page.HOME)
+        private set
+
+    /** P16.2: Recently deleted opens from the gallery's ⋮ and from Storage. */
+    var deletedBack by mutableStateOf(Page.HOME)
+        private set
+
+    /** P15.2: the duress setup returns home (the Vault tab's Privacy page), or to the duress page after a change from there. */
+    var duressBack by mutableStateOf(Page.HOME)
+        private set
+
+    /** The whole screen to show now. Reads [version], so a lock or an unlock is seen. */
+    val screen: AppScreen
+        get() {
+            version
+            // As before P33.7, the host is asked only what the choice still needs: Android's vaultExists() reads the
+            // disk, so it is not asked while unlocked, and the share question only when a vault exists.
+            val upgradingNow = upgrading != null
+            val unlocked = !upgradingNow && host.isUnlocked()
+            val exists = !upgradingNow && !unlocked && host.vaultExists()
+            return appScreen(
+                upgrading = upgradingNow,
+                unlocked = unlocked,
+                restoredShown = home.restored != null,
+                vaultExists = exists,
+                lockedShareShown = exists && host.lockedShareShown(),
+                repairing = repairReason != null,
+                restoring = restoring,
+                hasFilePicker = host.hasFilePicker,
+            )
+        }
+
+    /** Hears every lock until the answer is called. */
+    fun attach(): () -> Unit = host.addLockListener { locked() }
+
+    /** The vault locked: everything above goes, in one frame. */
+    fun locked() {
+        notice = null
+        proCards.clear()
+        // P21.3: back to Photos, with no page and no group page, in the same frame (DESIGN principle 3).
+        home.locked()
+        decoyMayBeLost = false
+        askFingerprintBack = false
+        askTrialEnd = false
+        askCapturePro = false
+        version++
+    }
+
+    /** Something changed the vault's state (made, erased, a restore found one): [screen] is chosen again. */
+    fun refresh() {
+        version++
+    }
+
+    /** A vault was opened, by an unlock, a repair, an upgrade or a restore: the notice, the cards, then the hand-over. */
+    fun opened(vault: UnlockedVaultV2, message: String?) {
+        // A lock clears the notice, so one still here was set while locked: a phone-camera
+        // photo deleted because the vault locked (P8.6). It is shown now.
+        // P17.2, plan E7 (review M2): what came in while locked is said too, never instead of the other.
+        // F7: Android closed the app while the phone's camera was open, so that shot never came back. Said once.
+        val cutShort = if (host.takePhoneCameraCutShort()) PHONE_CAMERA_CUT_SHORT else null
+        // Phase 11 §6.1: before the vault is handed over, so the history pass sees the switch already off.
+        val proOff = runCatching { host.proDowngrade() }.getOrNull()
+        // §6.3: the trial's last day is a line here; its end is a sheet over the vault.
+        val trial = runCatching { host.proAtUnlock() }.getOrNull()
+        // P27.7 (S4): neither goes into the unlock notice any more: they are cards on Photos. The once-only bits
+        // (`lastDayNoticeSeen`, `turnedOffSeen`) were set by the two calls above, exactly once as before.
+        proCards.set(lastDay = trial?.lastDay == true, off = proOff?.split("\n").orEmpty())
+        askTrialEnd = trial?.trialEnded == true
+        // P24.5: the trial-end sheet says it already; this one is for a shortcut opened after that.
+        askCapturePro = host.takeProAfterUnlock() && !askTrialEnd
+        notice = unlockNotice(
+            message,
+            listOfNotNull(notice, cutShort).joinToString("\n").ifEmpty { null },
+            addedWhileLocked(vault),
+        )
+        repairReason = null
+        // P17.5 fix round C1: the unlock's time is taken here, once, at hand-over (the history pass records it once).
+        runCatching { vault.armUnlockNote(host.nowMillis()) }
+        host.vaultReady(vault)
+        version++
+    }
+
+    /** P14.7: a v1 vault opened; it is upgraded before anything else. */
+    fun upgrade(v1: com.cairnlabs.core.engine.UnlockedVault, secret: com.cairnlabs.core.crypto.SecretBytes) {
+        upgrading = host.newUpgradeFlow(
+            v1, secret,
+            onDone = { vault -> upgrading = null; opened(vault, UPGRADED) },
+            onStopped = { upgrading = null; repairReason = null; version++ },
+        )
+    }
+
+    /** The unlock screen opened the vault. */
+    fun unlocked(vault: UnlockedVaultV2, biometricOff: Boolean) {
+        opened(vault, if (biometricOff) BIOMETRIC_OFF else null)
+        // P15.3: only after a pattern or PIN unlock (this callback also serves the fingerprint, which
+        // is off while a lockdown waits), and only in an area that still holds a fingerprint hash.
+        askFingerprintBack = !biometricOff && host.shouldAskFingerprintBack(vault)
+    }
+
+    /** "Forgot" or a damaged vault on the unlock screen: the repair screen. */
+    fun repair(reason: RepairReason) {
+        repairReason = reason
+    }
+
+    fun repairCancelled() {
+        repairReason = null
+    }
+
+    /** The repair or reset for [reason] (the one the repair screen was shown for) worked. */
+    fun repaired(reason: RepairReason, result: RepairResultV2) {
+        opened(result.vault, repairNotice(reason, result, host.unlockKind()))
+        decoyMayBeLost = result.rebuiltIndex
+    }
+
+    /** The auto-wipe erased the vault after too many wrong tries (P9). */
+    fun erased() {
+        notice = ERASED
+        version++
+    }
+
+    /** The first-run screen's "Restore from a backup", and its way back. */
+    fun startRestore() {
+        notice = null
+        restoring = true
+    }
+
+    fun restoreCancelled() {
+        restoring = false
+    }
+
+    /** A vault appeared while the restore was being chosen. */
+    fun restoreFoundVault() {
+        restoring = false
+        version++
+    }
+
+    fun restored(result: com.cairnlabs.core.engine.upgrade.RestoreResultV2) {
+        restoring = false
+        // P18.9 M1: timers already past in the backup were moved a day ahead by the restore itself, on
+        // disk with the vault (P12.3c case 1.6); the notice says how many.
+        // P21.33: the "Everything's back." page first; the notice only says what was left out.
+        home.restored = com.cairnlabs.core.ui.restoredSummary(result.vault, result.skippedItems.size, result.backupCreatedAt)
+        val leftOut = if (result.skippedItems.isEmpty()) null else com.cairnlabs.core.ui.restoreNotice(result)
+        opened(
+            result.vault,
+            if (result.postponedTimers > 0) com.cairnlabs.core.gallery.Timers.withPostponed(leftOut, result.postponedTimers) else leftOut,
+        )
+    }
+
+    /** Setup's line: this notice, else a share waiting for a vault (P9.2), else the share's own notice. */
+    val setupNotice: String?
+        get() = notice
+            ?: (if (host.incomingWaiting()) com.cairnlabs.core.imports.IncomingShare.setupNote(host.incomingCount()) else null)
+            ?: host.incomingNotice()
+
+    /** Photos' notice card: this notice, else a share of only text that came while open (P16.5 final review). */
+    val homeNotice: String? get() = notice ?: host.incomingNotice()
+
+    fun dismissHomeNotice() {
+        notice = null
+        host.dismissIncomingNotice()
+    }
+
+    /** Setup is finished (its pages are gone): the new vault is chosen. */
+    fun setupFinished() {
+        notice = null
+        version++
+    }
+
+    /** Setup made the vault, before it is opened; [picks] is what "What will you keep here?" had ticked. */
+    fun created(picks: Set<com.cairnlabs.core.setup.KeepPick>) {
+        // P23.6: a new vault starts Get started afresh.
+        host.resetGuide()
+        // P24.2: memory only, gone with the first lock.
+        home.picks = picks
+        // P24.5: the first capture says once where it went (the camera's proof line).
+        home.firstShotProof = true
+        home.ready = true
+    }
+
+    /**
+     * Once, as the unlocked home first appears: P31.9's camera straight after setup (not over a share waiting to be
+     * saved), then the Scan (P23.3) and Record (P23.4) shortcuts refused while locked, in that order.
+     */
+    fun homeAppeared() {
+        if (home.ready) {
+            home.picks = emptySet()
+            if (host.incomingWaiting()) {
+                home.ready = false
+            } else {
+                home.openTab(com.cairnlabs.core.ui.VaultTab.PHOTOS)
+                home.firstAction = com.cairnlabs.core.ui.FirstAction.CAMERA
+            }
+        }
+        if (host.takeScanAfterUnlock()) {
+            home.openTab(com.cairnlabs.core.ui.VaultTab.FILES)
+            home.firstAction = com.cairnlabs.core.ui.FirstAction.SCAN
+        }
+        if (host.takeRecordAfterUnlock()) {
+            home.openTab(com.cairnlabs.core.ui.VaultTab.AUDIO)
+            home.firstAction = com.cairnlabs.core.ui.FirstAction.RECORD
+        }
+    }
+
+    /** P31.9: the first camera after setup ended; its note, if any, goes on Photos. */
+    fun firstCameraDone(end: FirstCameraEnd?) {
+        if (home.ready) {
+            home.ready = false
+            if (end == FirstCameraEnd.SAVED) home.firstShotProof = false
+            end?.note?.let { notice = it }
+        }
+    }
+
+    // The pages. Each records where its Back goes, then opens.
+
+    fun openPage(page: Page) {
+        home.page = page
+    }
+
+    /** From Photos' ⋮ or the Vault tab ([Page.HOME]), or from Recently deleted's way in. */
+    fun openStorage() {
+        storageBack = Page.HOME
+        home.page = Page.STORAGE
+    }
+
+    fun leaveStorage() {
+        home.page = storageBack
+    }
+
+    fun openRecentlyDeleted(from: Page) {
+        deletedBack = from
+        home.page = Page.RECENTLY_DELETED
+    }
+
+    fun leaveRecentlyDeleted() {
+        home.page = deletedBack
+    }
+
+    fun openRecoveryWords(from: Page) {
+        wordsBack = from
+        home.page = Page.RECOVERY_WORDS
+    }
+
+    fun leaveRecoveryWords() {
+        home.page = wordsBack
+    }
+
+    /** The "Decoy vault" row; a decoy's decoy goes nowhere (its row says so). */
+    fun openDecoy(status: com.cairnlabs.core.protection.DecoyStatus) {
+        decoyPage(status)?.let { home.page = it }
+    }
+
+    /** The "Duress PIN" row; with no decoy it goes nowhere (its row says so). */
+    fun openDuress(status: com.cairnlabs.core.protection.DuressStatus) {
+        duressPage(status)?.let {
+            duressBack = Page.HOME
+            home.page = it
+        }
+    }
+
+    /** "Change" on the duress page: its setup, which then returns there. */
+    fun changeDuress() {
+        duressBack = Page.DURESS
+        home.page = Page.DURESS_SETUP
+    }
+
+    fun leaveDuressSetup() {
+        home.page = duressBack
+    }
+
+    /** P27.6 (S15): "Open my vault" on the restore's page, then one of its two offers, or neither. */
+    fun leaveRestored(then: Page? = null, group: com.cairnlabs.core.ui.VaultGroup? = null) {
+        home.restored = null
+        if (group != null) home.openGroup(group)
+        if (then != null) home.page = then
+    }
+
+    // The questions after an unlock, each once, after any other, and never over a waiting share or the first-run pages.
+
+    private val sheetMayShow: Boolean
+        get() = !askFingerprintBack && host.isUnlocked() && !host.incomingWaiting() && !home.ready && home.restored == null
+
+    /** Phase 11 §6.3: the trial-end sheet. */
+    val trialEndDue: Boolean get() = askTrialEnd && sheetMayShow
+
+    fun trialEndAnswered() {
+        askTrialEnd = false
+        host.proTrialEndSeen()
+    }
+
+    /** P24.5: after Open the app on a shortcut opened without Pro. */
+    val captureProDue: Boolean get() = askCapturePro && sheetMayShow
+
+    fun captureProAnswered() {
+        askCapturePro = false
+    }
+
+    /** P15.3: the lockdown's question. */
+    val fingerprintBackDue: Boolean get() = askFingerprintBack && host.isUnlocked()
+
+    fun fingerprintBackAnswered(result: com.cairnlabs.core.unlock.FingerprintSetup?) {
+        askFingerprintBack = false
+        // Not after a lock: the notice would wait for the next unlock, which may be a decoy's (review M3).
+        if (result == com.cairnlabs.core.unlock.FingerprintSetup.FAILED && host.isUnlocked()) notice = FINGERPRINT_NOT_ON
+    }
+}
+
+/** The unlocked app's pages. HOME is the tabs ([HomeNav.tab]); Settings became the Vault tab in P21.3. */
+enum class Page { HOME, CHANGE_SECRET, STORAGE, RECENTLY_DELETED, AUTO_BACKUP, DRIVE_BACKUPS, DECOY_SETUP, DECOY, DECOY_FIND, DURESS_SETUP, DURESS, DISGUISE, HISTORY, RECOVERY_WORDS }
+
+/**
+ * P21.3: where the unlocked app is, as one stack: a [page] over the home tabs, the home [tab], and the Vault tab's
+ * open [group] page. A page keeps the tab and group under it, so leaving it returns to where it was opened. A lock
+ * ([locked]) clears all three together, in the frame the lock is seen (DESIGN principle 3).
+ */
+class HomeNav {
+    var page by mutableStateOf(Page.HOME)
+    var tab by mutableStateOf(com.cairnlabs.core.ui.VaultTab.PHOTOS)
+        private set
+    var group by mutableStateOf<com.cairnlabs.core.ui.VaultGroup?>(null)
+
+    /** P31.9: setup just made the vault and its first camera is due or open, until it ends or a lock. */
+    var ready by mutableStateOf(false)
+
+    /**
+     * P24.5 (plan F3.7): the vault camera's first capture after setup says "Not in your gallery. Not in your cloud."
+     * once. Memory only; shown, or a lock, clears it. (The post-setup shortcuts page of P23.5 is gone: the shortcut
+     * is offered before the vault exists, on setup's sheet.)
+     */
+    var firstShotProof by mutableStateOf(false)
+
+    /**
+     * P24.2: what setup's "What will you keep here?" had ticked, for the Ready screen; empty otherwise. Memory only (not
+     * saved state, not a file), cleared by a lock.
+     */
+    var picks by mutableStateOf<Set<com.cairnlabs.core.setup.KeepPick>>(emptySet())
+
+    /** P21.33: "Everything's back." after a restore, until "Open my vault" or a lock. */
+    var restored by mutableStateOf<com.cairnlabs.core.ui.RestoredSummary?>(null)
+
+    /** P21.33: a "Start here" row of the Ready screen, done once the gallery is up. */
+    var firstAction by mutableStateOf<com.cairnlabs.core.ui.FirstAction?>(null)
+
+    /** P24.4: the starter folder a Ready scan goes into (memory only, cleared by a lock and once used). */
+    var firstFolder by mutableStateOf<com.cairnlabs.core.files.StarterFolder?>(null)
+
+    /** P22 B2: where each tab's list is scrolled to, until a lock. */
+    var lists = com.cairnlabs.core.ui.ListPlaces()
+        private set
+
+    /** A tab in the bottom bar. Leaving the Vault tab closes its group page. */
+    fun openTab(tab: com.cairnlabs.core.ui.VaultTab) {
+        this.tab = tab
+        if (tab != com.cairnlabs.core.ui.VaultTab.VAULT) group = null
+    }
+
+    /** A Vault group page, from anywhere (the upgrade's "turn fingerprint back on" opens Unlock and lock). */
+    fun openGroup(group: com.cairnlabs.core.ui.VaultGroup) {
+        page = Page.HOME
+        tab = com.cairnlabs.core.ui.VaultTab.VAULT
+        this.group = group
+    }
+
+    /** Back or the arrow on a page: the tab and group page it was opened from. */
+    fun leavePage() {
+        page = Page.HOME
+    }
+
+    /** The vault locked: Photos, nothing over it. */
+    fun locked() {
+        page = Page.HOME
+        tab = com.cairnlabs.core.ui.VaultTab.PHOTOS
+        group = null
+        ready = false
+        firstShotProof = false
+        picks = emptySet()
+        restored = null
+        firstFolder = null
+        firstAction = null
+        lists = com.cairnlabs.core.ui.ListPlaces()
+    }
+}
+
+/** What Back does on the home tabs (P21.3; SCREEN_MAP §4). */
+internal enum class HomeBack { CLOSE_GROUP, CLOSE_SEARCH, CLOSE_FOLDER, CLOSE_ALBUM, CLEAR_SELECTION, TO_PHOTOS, LEAVE }
+
+/**
+ * Back on the home tabs, nothing open over them: a Vault group page goes to the Vault tab, and the Vault tab to
+ * Photos. Elsewhere an open search closes first, then a folder (Files) or an album (Photos), then any tab but
+ * Photos goes to Photos, and Photos leaves the app.
+ */
+internal fun homeBack(
+    tab: com.cairnlabs.core.ui.VaultTab,
+    groupOpen: Boolean,
+    searchOpen: Boolean,
+    inFolder: Boolean,
+    inAlbum: Boolean,
+    selecting: Boolean = false,
+): HomeBack = when {
+    tab == com.cairnlabs.core.ui.VaultTab.VAULT -> if (groupOpen) HomeBack.CLOSE_GROUP else HomeBack.TO_PHOTOS
+    // P22.14: a Photos selection clears before anything else (Files has its own handler).
+    tab == com.cairnlabs.core.ui.VaultTab.PHOTOS && selecting -> HomeBack.CLEAR_SELECTION
+    searchOpen -> HomeBack.CLOSE_SEARCH
+    tab == com.cairnlabs.core.ui.VaultTab.FILES && inFolder -> HomeBack.CLOSE_FOLDER
+    tab == com.cairnlabs.core.ui.VaultTab.PHOTOS && inAlbum -> HomeBack.CLOSE_ALBUM
+    tab == com.cairnlabs.core.ui.VaultTab.PHOTOS -> HomeBack.LEAVE
+    else -> HomeBack.TO_PHOTOS
+}
+
+/** Where the "Decoy vault" row leads (P15.1); null: nowhere (a decoy's decoy, which only says so). */
+internal fun decoyPage(status: com.cairnlabs.core.protection.DecoyStatus): Page? = when (status) {
+    com.cairnlabs.core.protection.DecoyStatus.NONE -> Page.DECOY_SETUP
+    com.cairnlabs.core.protection.DecoyStatus.ON -> Page.DECOY
+    com.cairnlabs.core.protection.DecoyStatus.MAY_BE_LOST -> Page.DECOY_FIND
+    com.cairnlabs.core.protection.DecoyStatus.CANT -> null
+}
+
+/** Where the "Duress PIN" row leads (P15.2); null: nowhere (no decoy here, which the row says). */
+internal fun duressPage(status: com.cairnlabs.core.protection.DuressStatus): Page? = when (status) {
+    com.cairnlabs.core.protection.DuressStatus.OFF -> Page.DURESS_SETUP
+    com.cairnlabs.core.protection.DuressStatus.ON -> Page.DURESS
+    com.cairnlabs.core.protection.DuressStatus.NEEDS_DECOY -> null
+}
+
+/**
+ * P17.2, plan E7: after an unlock whose fold-in took captures in, Photos says so once, with its close button and no
+ * other action. Null when nothing came in. Marks the count as shown.
+ */
+internal fun addedWhileLocked(vault: UnlockedVaultV2): String? {
+    val n = vault.foldedIn
+    if (n <= 0) return null
+    vault.foldedInNoticeShown()
+    return addedWhileLockedText(n)
+}
+
+/**
+ * The notice after an unlock (review M2): a notice set while locked (P8.6: a phone-camera photo lost to the lock),
+ * the unlock's own message, then E7's count, as one card, one under the other. Nothing is dropped. Null when there is nothing to say.
+ */
+internal fun unlockNotice(message: String?, earlier: String?, added: String?): String? =
+    listOfNotNull(earlier, message, added).distinct().joinToString("\n").ifEmpty { null }
+
+/**
+ * F7 (P21 phone check): the app was closed while the phone's camera was open, so nothing taken there was saved. With
+ * camera access allowed "Only this time", Android does this after about a minute away. "Any", since the owner may
+ * have taken nothing (P21.16).
+ */
+internal const val PHONE_CAMERA_CUT_SHORT: String =
+    "Android closed $VAULT_APP_NAME while the phone's camera was open, so any photo or video taken there was deleted, not saved. " +
+        "If camera access is allowed only this time, choose \"While using the app\" in the phone's settings."
+
+internal fun addedWhileLockedText(n: Int): String =
+    if (n == 1) "1 item was added while the vault was locked." else "$n items were added while the vault was locked."
+
+internal const val UPGRADED =
+    "Your vault was upgraded. Everything is here, and your pattern or PIN is the same."
+
+internal const val ERASED =
+    "The vault on this phone was erased after ${com.cairnlabs.core.unlock.AutoWipe.AFTER_FAILURES} wrong attempts in a row, " +
+        "as its settings asked. Only a backup can bring its photos back."
+
+/** After "Yes" to the lockdown question, when the prompt could not turn it on (P15.3). */
+internal val FINGERPRINT_NOT_ON get() = "${com.cairnlabs.core.unlock.BiometricWords.now.unlock} could not be turned on. You can try again in Vault › Unlock and lock."
+
+internal val BIOMETRIC_OFF get() =
+    "${com.cairnlabs.core.unlock.BiometricWords.now.unlock} was turned off because ${com.cairnlabs.core.unlock.BiometricWords.now.whatChanged} changed. " +
+        "You can turn it on again in Vault › Unlock and lock."
+
+/** What a reset or repair did, said once on the home screen. */
+internal fun repairNotice(reason: RepairReason, result: RepairResultV2, kind: com.cairnlabs.core.unlock.UnlockKind? = null): String = buildString {
+    // P27.4 (S14): says which one was set, when the flow knows.
+    val what = when (kind) {
+        com.cairnlabs.core.unlock.UnlockKind.PIN -> "PIN"
+        com.cairnlabs.core.unlock.UnlockKind.PATTERN -> "pattern"
+        null -> "pattern or PIN"
+    }
+    append(if (reason == RepairReason.FORGOT || reason == RepairReason.KEY_GONE) "Your new $what is set." else "The vault was repaired.")
+    val adopted = result.adoptedItems.size
+    val dropped = result.droppedItems.size
+    if (result.rebuiltIndex) {
+        append(" Its index was rebuilt from the photo files.")
+        // P15.1, spec §10.4: the offer lasts until the vault locks. Said in every area alike.
+        append(" If it had a decoy vault, take it back in Vault › Disguise and decoy before the vault locks.")
+    }
+    if (adopted > 0) {
+        append(" $adopted ${if (adopted == 1) "item was" else "items were"} taken back in without albums, dates or thumbnails.")
+    }
+    if (dropped > 0) {
+        append(" $dropped ${if (dropped == 1) "item that could not be opened was" else "items that could not be opened were"} left out.")
+    }
+}

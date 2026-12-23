@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The device-test APK only. Android's scheduled full-data backup otherwise
+  treats it as eligible, uploads its files (test vaults) and kills the process
+  to do so, which ended a P4.4 run on the OnePlus mid-suite. Same rule as the
+  app (CLAUDE.md rule 7).
+
+  USE_BIOMETRIC, as the app declares it (P4.7): BiometricKeyTest asks the
+  platform whether a strong biometric is enrolled, which needs it. Found on
+  the first device run, where the test APK lacked it.
+
+  CAMERA (P7.1): CameraXEngineTest opens the real camera; the test grants it
+  through the -g install (the OnePlus refuses shell grants). RECORD_AUDIO
+  (P7.3): RecordingCaptureTest records sound the same way.
+
+  queries (P8.6): PhoneCameraDeviceTest finds the phone's camera app, to check
+  that its access to the temp file's URI is revoked. The test APK only; the
+  app itself does not declare it.
+
+  TestDocumentsProvider (P16.5): hands AndroidFileImporterDeviceTest its files
+  as content URIs, as the system file picker does. A documents provider must
+  be exported and guarded by MANAGE_DOCUMENTS (only the system holds it); it
+  has no roots, so it never appears in the picker. The test APK only.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <queries>
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+    </queries>
+    <application android:allowBackup="false">
+        <provider
+            android:name="com.cairnlabs.core.files.TestDocumentsProvider"
+            android:authorities="${applicationId}.testdocs"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
+    </application>
+</manifest>

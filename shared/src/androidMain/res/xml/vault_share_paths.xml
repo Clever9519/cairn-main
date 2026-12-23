@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  P9.1: the only folder ShareFiles serves, <filesDir>/share/ (VaultPaths.SHARE):
+  the clean copies made for the share sheet. Nothing else in the app's storage can be
+  named through it.
+-->
+<paths>
+    <files-path name="share" path="share/" />
+</paths>

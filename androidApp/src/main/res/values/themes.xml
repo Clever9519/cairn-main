@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Compose draws everything; the platform theme only needs to stay out of the way.
+         The window colour matches the Compose background, so there is no flash of another colour at launch. -->
+    <style name="Theme.Cairn" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/vault_window</item>
+    </style>
+</resources>

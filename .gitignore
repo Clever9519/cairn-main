@@ -1,0 +1,35 @@
+# Gradle
+.gradle/
+build/
+*/build/
+!gradle/wrapper/gradle-wrapper.jar
+.kotlin/
+
+# Android / IDE
+local.properties
+.idea/
+*.iml
+captures/
+.cxx/
+.externalNativeBuild/
+
+# Signing — never commit keys or passwords
+*.jks
+*.keystore
+keystore.properties
+signing.properties
+
+# Project dashboard data, made by tools/dashboard/extract.mjs
+tools/dashboard/out/
+
+# Generated output — the project board and browser-tool logs
+tools/dashboard/out/
+.playwright-mcp/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Phone-check and audit screenshots stay on this PC, not in git (Owner 2026-12-05).
+docs/design/audit-*/
+docs/design/*-checks/

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- P17.2 (plan E1): the Quick Settings tile's name, neutral whatever the disguise (P15.4). The code uses the same word. -->
+    <string name="capture_label">Capture</string>
+    <color name="capture_shortcut_background">#FF3C4650</color>
+</resources>

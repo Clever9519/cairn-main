@@ -1,0 +1,94 @@
+package com.cairnlabs.core.guide
+
+import com.cairnlabs.core.io.MemoryFileSystem
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** P23.6: the `guide` file and Get started's ticks. */
+class GuideTest {
+
+    private val fs = MemoryFileSystem()
+
+    private fun model() = GuideModel(GuideStore(fs), io = { it() })
+
+    @Test
+    fun theFiveTasksInOrderAreTheBits() {
+        // The order is the bit in the file: it only ever grows at the end.
+        assertEquals(listOf("WORDS", "PHOTO", "SCAN", "SHORTCUTS", "BACKUP"), GuideTask.entries.map { it.name })
+        assertEquals(
+            listOf("Save your recovery words", "Take a private photo", "Scan a document", "Add Camera to home screen", "Turn on automatic backup"),
+            GuideTask.entries.map { it.title },
+        )
+    }
+
+    @Test
+    fun everyStateRoundTrips() {
+        for (bits in 0 until 32) {
+            for (tip in listOf(false, true)) {
+                for (gone in listOf(false, true)) {
+                    val state = GuideState(GuideTask.entries.filter { bits and (1 shl it.ordinal) != 0 }.toSet(), tip, gone)
+                    assertEquals(state, GuideStore.decode(GuideStore.encode(state)))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aMissingOrDamagedFileReadsAsNothingTicked() {
+        assertEquals(GuideState(), GuideStore(fs).read())
+        val good = GuideStore.encode(GuideState(setOf(GuideTask.PHOTO)))
+        for (i in good.indices) {
+            val bad = good.copyOf().also { it[i] = (it[i].toInt() xor 1).toByte() }
+            assertNull(GuideStore.decode(bad), "byte $i")
+        }
+        assertNull(GuideStore.decode(good.copyOf(good.size - 1)))
+    }
+
+    @Test
+    fun ticksAreKeptAndShared() {
+        val m = model()
+        m.tick(GuideTask.SCAN)
+        m.tick(GuideTask.SCAN)
+        m.closeFilesTip()
+        assertEquals(GuideState(setOf(GuideTask.SCAN), filesTipClosed = true), model().state, "the next area reads the same")
+        assertFalse(m.state.finished)
+        GuideTask.entries.forEach(m::tick)
+        assertFalse(m.state.finished, "the fifth tick is seen before the button goes")
+        m.finish()
+        assertTrue(model().state.finished, "gone for good")
+        m.reset()
+        assertEquals(GuideState(), model().state, "a new vault starts afresh")
+    }
+
+    @Test
+    fun aTaskIsTickedWhenReadOrAlreadyDone() {
+        assertEquals(emptySet(), guideTicks(GuideState(), GuideDone()))
+        // Words saved at setup: 1 of 5 from the start.
+        assertEquals(setOf(GuideTask.WORDS), guideTicks(GuideState(), GuideDone(wordsSaved = true)))
+        assertEquals(setOf(GuideTask.WORDS), guideTicks(GuideState(setOf(GuideTask.WORDS)), GuideDone()), "read is enough")
+        assertEquals(
+            GuideTask.entries.toSet(),
+            guideTicks(GuideState(), GuideDone(wordsSaved = true, cameraPhoto = true, scan = true, shortcutPinned = true, backupOn = true)),
+        )
+    }
+
+    /** P26.3 / P26.7: two once-only bits in the free flags, apart from the five tasks; the format and size do not change. */
+    @Test
+    fun theOnceOnlyBitsRoundTripAndSurviveAReset() {
+        for (card in listOf(false, true)) for (hint in listOf(false, true)) {
+            val state = GuideState(setOf(GuideTask.PHOTO), true, false, valueCardSeen = card, keyboardHintSeen = hint)
+            assertEquals(state, GuideStore.decode(GuideStore.encode(state)))
+        }
+        assertEquals(GuideStore.SIZE, GuideStore.encode(GuideState(valueCardSeen = true, keyboardHintSeen = true)).size)
+        val m = model()
+        m.tick(GuideTask.SCAN)
+        m.valueCardAnswered()
+        m.keyboardHintClosed()
+        assertTrue(model().state.valueCardSeen && model().state.keyboardHintSeen, "kept in the guide file")
+        m.reset()
+        assertEquals(GuideState(valueCardSeen = true, keyboardHintSeen = true), m.state, "setup restarts Get started, not what was said once")
+    }
+}

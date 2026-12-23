@@ -1,0 +1,31 @@
+{
+  "schema_version": 7,
+  "generation": 2,
+  "items": [
+    {
+      "id": "04c7b30b1f9c47e5ff0908190b126118", "thumb_id": "47cdbedbd14f85484a8cfe3268fee3fd",
+      "media_type": 1, "mime_type": "image/jpeg", "plaintext_size": 50000,
+      "created_at": 1762900000000, "added_at": 1763050000000,
+      "width": 1200, "height": 900, "duration_ms": 0,
+      "album_ids": [], "modified_on_import": false,
+      "deleted_at": 0, "favourite": false, "caption": "",
+      "original_name": "", "capture_sha256": null,
+      "delete_after": 0, "linked_ids": [], "marks_ms": [],
+      "title": "", "preview": "", "note_kind": 0, "journal_day": 0,
+      "source": 3, "page_count": 0, "pending_fold": null
+    }
+  ],
+  "albums": [
+
+  ],
+  "area_settings": { "camera": "9dead1410f838394cc0c8bfa73355db62d0cd0c4", "gallery_sort": 0, "gallery_filter": 0, "backup_reminder_days": 0 },
+  "children": [],
+  "last_backup_at": 0,
+  "erase_pending": false,
+  "free_areas": [2],
+  "fingerprint_slot_hash": null,
+  "backup_slot": { "salt": "e87f61bf59dae549616be9d97cddc4fd", "opslimit": 2, "memlimit": 19922944, "slot": "f175ad222d950fe8017f7fbb7ea770e2cee1e6888a53b8c87fd7ffcce6c022baed147fdb969d3054ca9cb58804086cd038f910fda80d0a23727893e606032e30173ba022ab22c83e61257b04ec02abe8253ed9f50874f20c19df43d8a5e8b2b3b9e5d16d5ee8a3fded6f0a0e1af257c533b1c12cc9f88601d560fc46432aeca2" },
+  "duress_spent": false,
+  "recovery_entropy": "da247ed9e0fc9f9b2a1a6ad2367e0cbc",
+  "words_not_saved": true
+}

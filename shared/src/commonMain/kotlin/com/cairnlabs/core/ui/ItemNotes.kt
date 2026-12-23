@@ -1,0 +1,80 @@
+package com.cairnlabs.core.ui
+
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import com.cairnlabs.core.format.v2.ItemV2
+import com.cairnlabs.core.gallery.ItemNotes
+import com.cairnlabs.core.ui.theme.tabular
+
+/** The menu entry that opens the note dialog: "Add note" when there is none, otherwise "Edit note" (P16.3). */
+internal fun noteMenuLabel(item: ItemV2): String = if (item.caption.isEmpty()) "Add note" else "Edit note"
+
+/** Show the counter once the text is this long, so the limit is no surprise. */
+private const val COUNTER_FROM = 1_800
+
+/**
+ * Edits an item's note (P16.3). [onSave] gets the text as typed; the caller
+ * cleans it (blank removes the note). The text is kept in plain state, never
+ * saved state, so a note does not end up in a Bundle (a note is never logged
+ * or put in saved state). The keyboard gets no suggestions and is asked not to learn.
+ */
+@Composable
+internal fun ItemNoteDialog(initial: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf(initial.take(ItemNotes.MAX_CHARS)) }
+    val focus = remember { FocusRequester() }
+    VaultDialog(
+        title = "Note",
+        onDismiss = onDismiss,
+        confirm = DialogAction("Save", { onSave(text) }, DialogStyle.FILLED),
+        dismiss = DialogAction("Cancel", onDismiss),
+    ) {
+        NoKeyboardLearning {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = clipNote(it) },
+                minLines = 3,
+                maxLines = 8,
+                shape = MaterialTheme.shapes.small,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, autoCorrectEnabled = false),
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+            )
+        }
+        Row(Modifier.fillMaxWidth()) {
+            Text(
+                "Kept encrypted with the item. Your keyboard app still sees what you type.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            if (text.length > COUNTER_FROM) {
+                Text(
+                    "${text.length} / ${ItemNotes.MAX_CHARS}",
+                    style = MaterialTheme.typography.bodySmall.tabular(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+}
+
+/** [typed] cut to the note limit, without splitting an emoji. */
+internal fun clipNote(typed: String): String {
+    if (typed.length <= ItemNotes.MAX_CHARS) return typed
+    val end = if (typed[ItemNotes.MAX_CHARS - 1].isHighSurrogate()) ItemNotes.MAX_CHARS - 1 else ItemNotes.MAX_CHARS
+    return typed.substring(0, end)
+}

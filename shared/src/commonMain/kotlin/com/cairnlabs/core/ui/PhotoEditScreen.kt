@@ -1,0 +1,341 @@
+package com.cairnlabs.core.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import com.cairnlabs.core.ui.theme.animationsOn
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import com.cairnlabs.core.edit.CropAspect
+import com.cairnlabs.core.edit.CropHandle
+import com.cairnlabs.core.edit.NormRect
+import com.cairnlabs.core.edit.PhotoEditModel
+import com.cairnlabs.core.ui.theme.DarkChrome
+import com.cairnlabs.core.ui.theme.VaultIcons
+import kotlin.math.hypot
+
+/**
+ * P16.7: crop and rotate one photo (restyled P21.5). [image] is the viewer's
+ * decoded photo, used only to draw; the saved photo is made from the original at
+ * full size. Opened over the viewer, in the app's own window (FLAG_SECURE).
+ * Ratio chips, a clockwise turn and Reset under the picture; Save asks copy or
+ * replace; leaving with unsaved changes asks "Discard?". Only the turn and the frame settle (P22 B11); nothing else animates it
+ * out, so a lock removes the picture in the same frame.
+ */
+@Composable
+fun PhotoEditScreen(
+    model: PhotoEditModel,
+    image: ImageBitmap,
+    onClose: () -> Unit,
+    /**
+     * P9.3: crop for sharing instead of saving. Given, the button reads "Use"
+     * and hands back the crop in the photo as normally shown and the turn.
+     */
+    onUseCrop: ((NormRect, Int) -> Unit)? = null,
+    /** P21.5: takes the Back button while this is open (see [ViewerScreen]). */
+    holdBack: @Composable (onBack: () -> Unit) -> Unit = {},
+) {
+    var saveSheet by remember { mutableStateOf(false) }
+    var confirmReplace by remember { mutableStateOf(false) }
+    var confirmDiscard by remember { mutableStateOf(false) }
+    val close = {
+        when (editCloseStep(model.busy, model.unsaved, sharing = onUseCrop != null)) {
+            EditClose.STAY -> {}
+            EditClose.ASK -> confirmDiscard = true
+            EditClose.CLOSE -> onClose()
+        }
+    }
+    holdBack(close)
+    // P12.3b K2: after a Replace the original is in Recently deleted; the editor closes on the new photo.
+    if (model.replaced && model.savedAnyway == null) LaunchedEffect(Unit) { onClose() }
+    DarkChrome {
+        Column(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
+            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                VaultIconButton(onClick = close, enabled = !model.busy) { Icon(VaultIcons.Close, contentDescription = "Cancel", tint = Color.White) }
+                Text(if (onUseCrop != null) "Crop for sharing" else "Edit", color = Color.White, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(start = 4.dp))
+                if (onUseCrop != null) {
+                    VaultButton(
+                        onClick = { onUseCrop(com.cairnlabs.core.edit.CropMath.unrotate(model.crop, model.rotation), model.rotation) },
+                        enabled = model.changed,
+                    ) { Text("Use") }
+                } else {
+                    // P12.3b K2: only an edit not yet saved; a second Save made a second copy.
+                    VaultButton(onClick = { saveSheet = true }, enabled = model.unsaved && !model.busy && !model.replaced) {
+                        Text("Save")
+                    }
+                }
+            }
+            if (model.busy) BusyBar(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+
+            Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                CropArea(model, image)
+            }
+
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            ) {
+                for (aspect in CropAspect.entries) {
+                    VaultChip(aspect.label, selected = model.aspect == aspect, onClick = { model.selectAspect(aspect) }, enabled = !model.busy)
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
+            ) {
+                BarAction(
+                    VaultIcons.RotateRight,
+                    "Turn",
+                    model::rotateRight,
+                    Modifier.widthIn(min = 72.dp),
+                    enabled = !model.busy,
+                    tint = Color.White,
+                    description = "Turn a quarter clockwise",
+                )
+                BarAction(
+                    VaultIcons.RestartAlt,
+                    "Reset",
+                    model::reset,
+                    Modifier.widthIn(min = 72.dp),
+                    enabled = model.changed && !model.busy,
+                    tint = Color.White,
+                )
+            }
+            Text(
+                if (onUseCrop != null) {
+                    "Only the shared copy is cropped. The photo in the vault is not changed."
+                } else if (model.savedAsCopy) {
+                    EDIT_SAVED_AS_COPY
+                } else {
+                    "Saved as a new JPEG, without location, camera details or other metadata. The original stays unless you replace it."
+                },
+                color = Color.White.copy(alpha = 0.7f),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
+    }
+
+    // Outside the dark chrome: sheets and dialogs follow the phone's theme.
+    if (saveSheet) {
+        VaultSheet(onDismiss = { saveSheet = false }, title = "Save the edit") {
+            ListGroup {
+                ListRow(
+                    "Save as a copy",
+                    icon = VaultIcons.AddPhotoAlternate,
+                    detail = "The original stays as it is.",
+                    onClick = {
+                        saveSheet = false
+                        model.save(replace = false)
+                    },
+                )
+                ListRow(
+                    "Replace the original",
+                    icon = VaultIcons.Delete,
+                    tone = Tone.ERROR,
+                    detail = "The original moves to Recently deleted.",
+                    onClick = {
+                        saveSheet = false
+                        confirmReplace = true
+                    },
+                )
+            }
+            QuietAction("Keep editing", { saveSheet = false }, Modifier.padding(top = 8.dp).align(Alignment.CenterHorizontally))
+        }
+    }
+    if (confirmReplace) {
+        VaultDialog(
+            title = "Replace the original?",
+            onDismiss = { confirmReplace = false },
+            confirm = DialogAction(
+                "Replace",
+                {
+                    confirmReplace = false
+                    model.save(replace = true)
+                },
+                DialogStyle.DANGER,
+            ),
+            dismiss = DialogAction("Cancel", { confirmReplace = false }),
+            text = "The edited photo is saved and the original moves to Recently deleted. It is kept for 30 days, " +
+                "then deleted for good; Delete now there removes it at once.",
+            icon = VaultIcons.DeleteForever,
+            tone = Tone.ERROR,
+        )
+    }
+    if (confirmDiscard) {
+        VaultDialog(
+            title = "Discard your changes?",
+            onDismiss = { confirmDiscard = false },
+            confirm = DialogAction(
+                "Discard",
+                {
+                    confirmDiscard = false
+                    onClose()
+                },
+                DialogStyle.DANGER,
+            ),
+            dismiss = DialogAction("Keep editing", { confirmDiscard = false }),
+            text = "The photo stays as it was.",
+        )
+    }
+    model.error?.let { error ->
+        val incomplete = model.savedAnyway != null
+        val done = { if (incomplete) model.acknowledge() else model.dismissError() }
+        VaultDialog(
+            title = if (incomplete) "Saved, with the original kept" else "Not saved",
+            onDismiss = done,
+            confirm = DialogAction("OK", done),
+            dismiss = null,
+            text = error,
+        )
+    }
+}
+
+/** P12.3b K2: under the photo after Save › Save as a copy, until the next change. */
+internal const val EDIT_SAVED_AS_COPY = "Saved as a new photo. The original is unchanged."
+
+/** What a tap on ✕, or Back, does in the editor. */
+internal enum class EditClose { STAY, ASK, CLOSE }
+
+/**
+ * Nothing while a save runs; "Discard?" when changes were not saved. A crop for [sharing] is not kept
+ * anywhere either way, so it just closes.
+ */
+internal fun editCloseStep(busy: Boolean, unsaved: Boolean, sharing: Boolean): EditClose = when {
+    busy -> EditClose.STAY
+    unsaved && !sharing -> EditClose.ASK
+    else -> EditClose.CLOSE
+}
+
+/** The photo turned as chosen, fitted to the space, with the crop frame over it. */
+@Composable
+private fun CropArea(model: PhotoEditModel, image: ImageBitmap) {
+    val (shownW, shownH) = model.shownSize
+    val currentModel by rememberUpdatedState(model)
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val ratio = shownW / shownH
+        val boxW = if (maxWidth / maxHeight > ratio) maxHeight * ratio else maxWidth
+        val boxH = boxW / ratio
+        val density = LocalDensity.current
+        val handleRadius = with(density) { 28.dp.toPx() }
+        // A turn is drawn turning (P22 B11): the layout is already the new one and the layer settles into it.
+        Box(Modifier.size(boxW, boxH).turnSettle((model.rotation / 90) and 3, image.width, image.height, Unit)) {
+            // Drawn before the turn at the turned box's size swapped, then turned into place.
+            val sideways = model.rotation % 180 != 0
+            Image(
+                image,
+                contentDescription = null,
+                contentScale = ContentScale.FillBounds,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .requiredSize(if (sideways) boxH else boxW, if (sideways) boxW else boxH)
+                    .rotate(model.rotation.toFloat()),
+            )
+            var grabbed by remember { mutableStateOf<CropHandle?>(null) }
+            val crop = model.crop
+            // The frame settles into a Reset or a new ratio; under the finger, or after a turn, it follows at once.
+            val shown = remember { Animatable(Rect(crop.left, crop.top, crop.right, crop.bottom), Rect.VectorConverter) }
+            val lastRotation = remember { intArrayOf(model.rotation) }
+            val settle = VaultMotion.settle<Rect>().orAtOnce()
+            val moving = animationsOn()
+            LaunchedEffect(crop, model.rotation) {
+                val to = Rect(crop.left, crop.top, crop.right, crop.bottom)
+                val turned = lastRotation[0] != model.rotation
+                lastRotation[0] = model.rotation
+                if (grabbed != null || turned || !moving) shown.snapTo(to) else shown.animateTo(to, settle)
+            }
+            Canvas(
+                Modifier
+                    .fillMaxSize()
+                    .semantics { contentDescription = "Crop frame" }
+                    .pointerInput(model.rotation, model.aspect) {
+                        detectDragGestures(
+                            onDragStart = { at -> grabbed = handleAt(at, currentModel.crop, size.width.toFloat(), size.height.toFloat(), handleRadius) },
+                            onDragEnd = { grabbed = null },
+                            onDragCancel = { grabbed = null },
+                        ) { change, amount ->
+                            val handle = grabbed ?: return@detectDragGestures
+                            change.consume()
+                            currentModel.drag(handle, amount.x / size.width, amount.y / size.height)
+                        }
+                    },
+            ) {
+                val frame = shown.value
+                val l = frame.left * size.width
+                val t = frame.top * size.height
+                val r = frame.right * size.width
+                val b = frame.bottom * size.height
+                val shade = Color.Black.copy(alpha = 0.55f)
+                drawRect(shade, Offset.Zero, Size(size.width, t))
+                drawRect(shade, Offset(0f, b), Size(size.width, size.height - b))
+                drawRect(shade, Offset(0f, t), Size(l, b - t))
+                drawRect(shade, Offset(r, t), Size(size.width - r, b - t))
+                drawRect(Color.White, Offset(l, t), Size(r - l, b - t), style = Stroke(width = 2.dp.toPx()))
+                // Thirds, as in the camera's grid.
+                for (i in 1..2) {
+                    val x = l + (r - l) * i / 3
+                    val y = t + (b - t) * i / 3
+                    drawLine(Color.White.copy(alpha = 0.4f), Offset(x, t), Offset(x, b), 1.dp.toPx())
+                    drawLine(Color.White.copy(alpha = 0.4f), Offset(l, y), Offset(r, y), 1.dp.toPx())
+                }
+                for (corner in listOf(Offset(l, t), Offset(r, t), Offset(l, b), Offset(r, b))) {
+                    drawCircle(Color.White, radius = 7.dp.toPx(), center = corner)
+                }
+            }
+        }
+    }
+}
+
+/** Which part of the frame a drag starting at [at] grabs: a corner near it, else the inside, else nothing. */
+private fun handleAt(at: Offset, crop: NormRect, width: Float, height: Float, radius: Float): CropHandle? {
+    val corners = listOf(
+        CropHandle.TOP_LEFT to Offset(crop.left * width, crop.top * height),
+        CropHandle.TOP_RIGHT to Offset(crop.right * width, crop.top * height),
+        CropHandle.BOTTOM_LEFT to Offset(crop.left * width, crop.bottom * height),
+        CropHandle.BOTTOM_RIGHT to Offset(crop.right * width, crop.bottom * height),
+    )
+    val nearest = corners.minBy { (_, p) -> hypot(p.x - at.x, p.y - at.y) }
+    if (hypot(nearest.second.x - at.x, nearest.second.y - at.y) <= radius) return nearest.first
+    val inside = at.x in crop.left * width..crop.right * width && at.y in crop.top * height..crop.bottom * height
+    return if (inside) CropHandle.MOVE else null
+}

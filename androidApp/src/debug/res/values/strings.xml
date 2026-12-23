@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- P11.4: a debug build installed beside the release one must not look like it. -->
+    <string name="app_name" tools:ignore="MissingTranslation">Cairn test</string>
+</resources>

@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Cairn's cat face (docs/brand/cairn, P21.1), inside the 66 dp safe zone of the 108 dp canvas.
+  The path data is DisguiseArt.Cat's in :shared, which Settings draws for its preview; BrandResourcesTest keeps them equal.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M39.43,54.03L40.06,36.29Q40.69,33.75 43.23,35.65L52.1,45.16Z"
+        android:fillColor="#FF120D0B"
+        android:strokeColor="#FF120D0B"
+        android:strokeWidth="1.9"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M68.57,54.03L67.94,36.29Q67.31,33.75 64.77,35.65L55.9,45.16Z"
+        android:fillColor="#FF120D0B"
+        android:strokeColor="#FF120D0B"
+        android:strokeWidth="1.9"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M36.26,60.36A17.74,15.21 0,1 1,71.74,60.36A17.74,15.21 0,1 1,36.26,60.36Z"
+        android:fillColor="#FF120D0B" />
+    <path android:pathData="M42.85,60.36A4.82,4.82 0,1 1,52.48,60.36A4.82,4.82 0,1 1,42.85,60.36Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="46.7"
+                android:centerY="58.92"
+                android:gradientRadius="7.22"
+                android:startColor="#FFFFE08A"
+                android:endColor="#FFFFB13B" />
+        </aapt:attr>
+    </path>
+    <path android:pathData="M55.52,60.36A4.82,4.82 0,1 1,65.15,60.36A4.82,4.82 0,1 1,55.52,60.36Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="59.37"
+                android:centerY="58.92"
+                android:gradientRadius="7.22"
+                android:startColor="#FFFFE08A"
+                android:endColor="#FFFFB13B" />
+        </aapt:attr>
+    </path>
+    <path
+        android:pathData="M45.45,60.87A2.22,2.22 0,1 1,49.88,60.87A2.22,2.22 0,1 1,45.45,60.87Z"
+        android:fillColor="#FF120D0B" />
+    <path
+        android:pathData="M58.12,60.87A2.22,2.22 0,1 1,62.55,60.87A2.22,2.22 0,1 1,58.12,60.87Z"
+        android:fillColor="#FF120D0B" />
+    <path
+        android:pathData="M45.09,58.59A1.06,1.06 0,1 1,47.2,58.59A1.06,1.06 0,1 1,45.09,58.59Z"
+        android:fillColor="#FFFFFFFF" />
+    <path
+        android:pathData="M57.76,58.59A1.06,1.06 0,1 1,59.87,58.59A1.06,1.06 0,1 1,57.76,58.59Z"
+        android:fillColor="#FFFFFFFF" />
+</vector>

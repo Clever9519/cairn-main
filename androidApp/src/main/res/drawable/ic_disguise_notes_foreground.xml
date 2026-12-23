@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  P15.4 disguise icon "notes" (foreground layer): an original shape in the brand's line style (2.6 wide, round caps and joins), inside the 66 dp
+  safe zone of the 108 dp canvas. The path data is DisguiseArt's in :shared, which Settings draws for its preview; DisguiseResourcesTest keeps them equal.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M62,30L70,38L70,72Q70,78 64,78L44,78Q38,78 38,72L38,36Q38,30 44,30Z"
+        android:strokeColor="#FFF4EBDD"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M62,30L62,38L70,38"
+        android:strokeColor="#FFF4EBDD"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M45,50L62,50M45,59L62,59M45,68L54,68"
+        android:strokeColor="#FFF4EBDD"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

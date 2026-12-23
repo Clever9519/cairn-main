@@ -1,0 +1,297 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!--
+      Apart from INTERNET (declared below, for Drive backup alone), none of the following may
+      ever appear in the MERGED manifest (CLAUDE.md security rule 3): any READ_MEDIA_*,
+      READ/WRITE/MANAGE_EXTERNAL_STORAGE, ACCESS_MEDIA_LOCATION, and the advertising id
+      (com.google.android.gms.permission.AD_ID).
+
+      This is enforced, not just documented: the :androidApp:verify*ManifestPermissions
+      Gradle task reads the merged manifest of every variant and fails the build if
+      one is present, so a library cannot introduce one silently. It runs as part of
+      `assemble` for each variant and as part of `check`. A second check,
+      :androidApp:verifyNetworkUse, fails the build if any source file other than
+      UrlConnectionTransport opens a connection.
+
+      CAMERA (P7.1) and RECORD_AUDIO (P7.3) are declared below and requested at
+      runtime: the camera when the camera first opens, the microphone when Video
+      is first chosen.
+
+      USE_BIOMETRIC (P4.7): a normal, install-time permission the platform
+      BiometricPrompt requires. It grants no access to any data; it only lets
+      the app show the fingerprint prompt for the biometric slot (spec §2.2).
+    -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+
+    <!--
+      CAMERA (P7.1): the vault's own camera screen. Requested at runtime when
+      the camera is first opened. Also asked before the phone's own camera app
+      is started (P8.6): an app that declares CAMERA may not start
+      ACTION_IMAGE_CAPTURE without it. That app writes into a temp file through
+      the shared module's CaptureFiles, never into MediaStore.
+    -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- RECORD_AUDIO (P7.3): sound for videos. Refused, videos record without it. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+
+    <!--
+      Background backup (P10.7, approved 2026-11-17). WorkManager brings
+      ACCESS_NETWORK_STATE, WAKE_LOCK and RECEIVE_BOOT_COMPLETED (it re-plans the
+      periodic job after a restart); Media3 declares the first two as well. The
+      app has INTERNET only for Drive backup (P10.8, below).
+      A run started from the app shows a low-importance "Backing up"
+      notification while it copies, as a foreground service of type dataSync.
+      On Android 13+ that notification needs POST_NOTIFICATIONS (P10.7j),
+      asked on the automatic backup page; refused, the run goes on unseen.
+    -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Drive backup only (P10.8; CLAUDE.md rule 3, decided 2026-11-17). Only UrlConnectionTransport opens connections, and only while Drive backup is on. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application
+        android:name="app.fl.App"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Cairn">
+
+        <!--
+          singleTask (P9.2): a share from another app brings the vault's own task
+          forward (onNewIntent) instead of starting a second copy of the vault
+          inside that app's task.
+
+          P15.4 (plan D7): this activity has no intent filter of its own. The launcher
+          entry and the "Save to vault" share target belong to the four activity-aliases
+          below, each with its own label and icon; exactly one is enabled (Default at
+          install) and Settings switches between them. It stays exported: the aliases
+          start it by their own filters, and nothing else changes for the caller.
+          The merged-manifest check in androidApp/build.gradle.kts and DisguiseResourcesTest
+          pin this shape.
+        -->
+        <activity
+            android:name="app.fl.Main"
+            android:screenOrientation="portrait"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
+            android:theme="@style/Theme.Cairn" />
+
+        <!--
+          P15.4: the launcher look. Each alias carries the LAUNCHER filter and the share
+          filters below. P9.2, P16.5: save photos, videos and documents shared from other
+          apps. Only content:// URIs are read, only after an unlock and Save, through
+          the file import (type sniffed from the bytes; photos and videos have
+          their location removed). No permission.
+          The alias names are not classes and sit in a neutral package on purpose (plan D8).
+          The share filters repeat the alias's label and icon: a share sheet reads the
+          filter's icon first, and the S25's showed the app's own icon under a disguise
+          without it (phone check P15.4 #5, 2026-11-22). One UI still shows the
+          app's own name and icon, with this label under it: a known limit, listed
+          on the disguise page (Owner, 2026-11-23).
+        -->
+        <activity-alias
+            android:name="app.fl.alias.Default"
+            android:targetActivity="app.fl.Main"
+            android:enabled="true"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter android:label="@string/app_name" android:icon="@mipmap/ic_launcher">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter android:label="@string/app_name" android:icon="@mipmap/ic_launcher">
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name="app.fl.alias.Notes"
+            android:targetActivity="app.fl.Main"
+            android:enabled="false"
+            android:exported="true"
+            android:label="@string/disguise_notes"
+            android:icon="@mipmap/ic_disguise_notes"
+            android:roundIcon="@mipmap/ic_disguise_notes">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter android:label="@string/disguise_notes" android:icon="@mipmap/ic_disguise_notes">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter android:label="@string/disguise_notes" android:icon="@mipmap/ic_disguise_notes">
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name="app.fl.alias.Tools"
+            android:targetActivity="app.fl.Main"
+            android:enabled="false"
+            android:exported="true"
+            android:label="@string/disguise_tools"
+            android:icon="@mipmap/ic_disguise_tools"
+            android:roundIcon="@mipmap/ic_disguise_tools">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter android:label="@string/disguise_tools" android:icon="@mipmap/ic_disguise_tools">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter android:label="@string/disguise_tools" android:icon="@mipmap/ic_disguise_tools">
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name="app.fl.alias.Files"
+            android:targetActivity="app.fl.Main"
+            android:enabled="false"
+            android:exported="true"
+            android:label="@string/disguise_files"
+            android:icon="@mipmap/ic_disguise_files"
+            android:roundIcon="@mipmap/ic_disguise_files">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter android:label="@string/disguise_files" android:icon="@mipmap/ic_disguise_files">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter android:label="@string/disguise_files" android:icon="@mipmap/ic_disguise_files">
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity-alias>
+
+        <!--
+          P17.2 (plan E1): the locked camera, "Camera while locked". It writes into the vault with no key, through
+          the locked inbox, and shows nothing that is already in it. Started only by the app's own Capture tile and
+          shortcut, so not exported and with no intent filter (no launcher entry: a second icon is a giveaway, D8).
+          Shown over the phone's lock screen like the phone's own camera; FLAG_SECURE is set in code before any
+          content (rule 4). A task of its own, not in recents, never in Main's task. Not resizeable: a camera in
+          split screen beside an open vault is not a case worth having. The merged-manifest check
+          (verify<Variant>ManifestLockedCamera) and LockedCameraResourcesTest pin this shape.
+        -->
+        <activity
+            android:name="app.fl.Capture"
+            android:screenOrientation="portrait"
+            android:exported="false"
+            android:showWhenLocked="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity="app.fl.capture"
+            android:launchMode="singleTask"
+            android:resizeableActivity="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
+            android:theme="@style/Theme.Cairn"
+            tools:targetApi="27" />
+
+        <!--
+          P23.3: the locked scanner, opened by a Scan icon pinned before P23.9 (no longer offered). The locked camera in Scan
+          mode: its scans are sealed into the locked inbox, and it shows nothing already in the vault. Same shape as
+          Capture, and the same checks pin it (verify<Variant>ManifestLockedScanner, LockedCameraResourcesTest): not
+          exported, no intent filter, over the lock screen, out of recents, a task of its own, not resizeable.
+        -->
+        <activity
+            android:name="app.fl.ScanCapture"
+            android:screenOrientation="portrait"
+            android:exported="false"
+            android:showWhenLocked="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity="app.fl.scan"
+            android:launchMode="singleTask"
+            android:resizeableActivity="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
+            android:theme="@style/Theme.Cairn"
+            tools:targetApi="27" />
+
+        <!--
+          P23.4: the locked recorder, opened by the Record shortcut ("Capture while locked"). It records sound straight
+          into the locked inbox (InboxDraftV2, encrypted as it records) and shows nothing already in the vault. Same shape
+          as Capture and ScanCapture, and the same checks pin it (verify<Variant>ManifestLockedRecorder,
+          LockedCameraResourcesTest): not exported, no intent filter, over the lock screen, out of recents, a task of its
+          own, not resizeable.
+        -->
+        <activity
+            android:name="app.fl.RecordCapture"
+            android:screenOrientation="portrait"
+            android:exported="false"
+            android:showWhenLocked="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity="app.fl.record"
+            android:launchMode="singleTask"
+            android:resizeableActivity="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
+            android:theme="@style/Theme.Cairn"
+            tools:targetApi="27" />
+
+        <!--
+          P17.2 (plan E1): the "Capture" Quick Settings tile, which opens the locked camera. **Disabled here**: the
+          tile cannot be added until the owner turns on Settings > Protection > "Camera while locked", which enables
+          this component (its state is the switch; nothing is stored in a file). The system binds it, so it is
+          exported behind BIND_QUICK_SETTINGS_TILE, which only the system holds. Neutral label and class name.
+        -->
+        <service
+            android:name="app.fl.CaptureTile"
+            android:enabled="false"
+            android:exported="true"
+            android:label="@string/capture_label"
+            android:icon="@drawable/capture_tile"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- P10.7: WorkManager's foreground service, typed dataSync (Android 14 needs the type here).
+             The class comes from androidx.work via :shared and is merged at build time, so
+             androidApp's lint cannot see it. -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:ignore="MissingClass"
+            tools:node="merge" />
+
+        <!-- P34.3, rule 3 (Owner 2026-12-17, "A: switch it off"): onnxruntime-android declares this provider,
+             which starts Microsoft's telemetry client (mobile.events.data.microsoft.com) at every launch.
+             Removed here; AndroidCornerNet also calls OrtEnvironment.setTelemetry(false) before any session,
+             and verify<Variant>NoOrtTelemetry fails the build if the provider comes back. -->
+        <provider
+            android:name="ai.onnxruntime.TelemetryInitializer"
+            android:authorities="${applicationId}.onnxruntime_telemetry_initializer"
+            tools:ignore="MissingClass"
+            tools:node="remove" />
+    </application>
+
+</manifest>

@@ -1,0 +1,146 @@
+# P33.0b: the iPhone app's Xcode project, made on the Mac by XcodeGen (`xcodegen generate` in iosApp/); no .xcodeproj is
+# kept in git (docs/ios/DECISIONS.md, 2026-12-16). Plan: docs/superpowers/plans/2026-12-16-ios-p33-0b-empty-app.md §1.C.
+#
+# - Test builds are "Cairn Dev", com.cairnlabs.app.dev, so the free test Apple ID never claims com.cairnlabs.app.
+# - iOS 26 and up, iPhone only. No entitlements file: Sideloadly's free Apple ID gives the default Keychain group.
+# - The Kotlin framework `Shared` is static and is linked from Gradle's output, made first by
+#   `./gradlew :shared:linkDebugFrameworkIosArm64 :shared:linkDebugFrameworkIosSimulatorArm64` (Release: the
+#   linkReleaseFramework tasks). The folder is chosen by SDK.
+# - Unsigned on Codemagic: the phone build signs nothing (Sideloadly signs the .ipa); the simulator build is signed only
+#   "to run locally", which needs no Apple account.
+name: Cairn
+
+options:
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+
+configs:
+  Debug: debug
+  Release: release
+
+packages:
+  CairnKeys:
+    path: CairnKeys
+
+targets:
+  Cairn:
+    type: application
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: Cairn
+        excludes:
+          - Info.plist
+    dependencies:
+      - package: CairnKeys
+        product: CairnKeys
+    scheme: {}
+    settings:
+      base:
+        PRODUCT_NAME: "Cairn Dev"
+        PRODUCT_MODULE_NAME: Cairn
+        PRODUCT_BUNDLE_IDENTIFIER: com.cairnlabs.app.dev
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        INFOPLIST_FILE: Cairn/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+        SWIFT_VERSION: "6.0"
+        # One executable, no separate debug dylib that a re-signing tool (Sideloadly) could leave unsigned.
+        ENABLE_DEBUG_DYLIB: NO
+        ENABLE_PREVIEWS: NO
+        # P33.8: the app icon (light, dark and tinted, drawn by tools/make_ios_icon.py) and Ember as the accent colour.
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        # Only the arm64 simulator framework is built.
+        EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
+        # The Kotlin framework (static, libsodium and Skia inside). -lc++: the Kotlin runtime and Skia are C++.
+        # The system frameworks the Kotlin code calls (Security, LocalAuthentication, UIKit, Foundation, CoreFoundation)
+        # and the ones Skia's klib asks for (Metal, CoreGraphics, CoreText, UIKit) are named here, since a static
+        # library cannot carry them; QuartzCore for Compose's display link and Metal layer at P33.6, IOSurface for
+        # Compose's Metal drawing, and P33.6's photo picker (PhotosUI), pictures (ImageIO) and file types
+        # (UniformTypeIdentifiers).
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-framework"
+          - "Shared"
+          - "-lc++"
+          - "-framework"
+          - "Security"
+          - "-framework"
+          - "LocalAuthentication"
+          - "-framework"
+          - "UIKit"
+          - "-framework"
+          - "Foundation"
+          - "-framework"
+          - "CoreFoundation"
+          # P33.14a: iPhone's own time for the automatic backup.
+          - "-framework"
+          - "BackgroundTasks"
+          - "-framework"
+          - "Metal"
+          - "-framework"
+          - "CoreGraphics"
+          - "-framework"
+          - "CoreText"
+          - "-framework"
+          - "QuartzCore"
+          - "-framework"
+          - "IOSurface"
+          - "-framework"
+          - "PhotosUI"
+          - "-framework"
+          - "ImageIO"
+          - "-framework"
+          - "UniformTypeIdentifiers"
+          # P33.10b: picked videos' details and first frame, and the player (AVFoundation, CoreMedia, AVKit).
+          - "-framework"
+          - "AVFoundation"
+          - "-framework"
+          - "CoreMedia"
+          - "-framework"
+          - "AVKit"
+          # P33.11: page corners (Vision), camera frames, the level, the shutter sound, and the PDF's streams (zlib).
+          - "-framework"
+          - "Vision"
+          - "-framework"
+          - "CoreVideo"
+          - "-framework"
+          - "CoreMotion"
+          - "-framework"
+          - "AudioToolbox"
+          # P33.12: PDFs shown and measured from memory.
+          - "-framework"
+          - "PDFKit"
+          - "-lz"
+        # Signing: none for the phone (Sideloadly signs), "run locally" for the simulator.
+        CODE_SIGN_STYLE: Manual
+        DEVELOPMENT_TEAM: ""
+        PROVISIONING_PROFILE_SPECIFIER: ""
+        CODE_SIGN_ENTITLEMENTS: ""
+        CODE_SIGN_IDENTITY: ""
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGNING_ALLOWED[sdk=iphoneos*]: NO
+        CODE_SIGN_IDENTITY[sdk=iphonesimulator*]: "-"
+        CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]: YES
+      configs:
+        Debug:
+          FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*]:
+            - "$(inherited)"
+            - "$(SRCROOT)/../shared/build/bin/iosArm64/debugFramework"
+          FRAMEWORK_SEARCH_PATHS[sdk=iphonesimulator*]:
+            - "$(inherited)"
+            - "$(SRCROOT)/../shared/build/bin/iosSimulatorArm64/debugFramework"
+        Release:
+          FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*]:
+            - "$(inherited)"
+            - "$(SRCROOT)/../shared/build/bin/iosArm64/releaseFramework"
+          FRAMEWORK_SEARCH_PATHS[sdk=iphonesimulator*]:
+            - "$(inherited)"
+            - "$(SRCROOT)/../shared/build/bin/iosSimulatorArm64/releaseFramework"

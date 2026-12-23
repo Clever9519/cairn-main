@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The shared module's manifest, merged into the app (and into the device-test
+  APK, which is why it lives here rather than in androidApp).
+
+  P8.6: the FileProvider that hands one temp file in <filesDir>/capture/ to
+  the phone's own camera app. Not exported; a camera app can reach only the
+  one URI it is handed, through the grant on that intent, which is revoked
+  when it comes back. The paths file names capture/ and nothing else. No
+  permission is declared.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <provider
+            android:name="app.fl.CaptureFiles"
+            android:authorities="${applicationId}.capture"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/vault_capture_paths" />
+        </provider>
+        <!--
+          P9.1: the FileProvider that hands the clean copies in <filesDir>/share/ to the
+          app chosen in the share sheet. Not exported; read-only grants on the share
+          intent, revoked when the sheet comes back and on every lock. Its paths file
+          names share/ and nothing else.
+        -->
+        <provider
+            android:name="app.fl.ShareFiles"
+            android:authorities="${applicationId}.share"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/vault_share_paths" />
+        </provider>
+    </application>
+</manifest>

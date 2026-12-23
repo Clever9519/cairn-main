@@ -1,0 +1,13 @@
+package = com.cairnlabs.core.pwhash
+---
+#include <stddef.h>
+
+/*
+ * libsodium's own crypto_pwhash, declared here with the password as bytes. The bindings' header declares it
+ * `const char *`, which cinterop turns into a Kotlin String that can never be wiped (CLAUDE.md rule 2). Same
+ * symbol, same ABI: the code linked is the libsodium inside the pinned bindings. No crypto here.
+ */
+extern int crypto_pwhash(unsigned char * const out, unsigned long long outlen,
+                         const unsigned char * const passwd, unsigned long long passwdlen,
+                         const unsigned char * const salt,
+                         unsigned long long opslimit, size_t memlimit, int alg);

@@ -1,0 +1,105 @@
+package com.cairnlabs.core.session
+
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * P33.14a: the iPhone's backup to a folder and to a file, read as text: whole files only, never over an older one, only
+ * ciphertext, no connection, and every erase takes the set and the folder's saved permission with it.
+ */
+class IosBackupSourceTest {
+
+    private val root: File = File(System.getProperty("vault.testvectors") ?: error("vault.testvectors not set")).parentFile
+    private val ios = root.resolve("shared/src/iosMain/kotlin/com/cairnlabs/core")
+
+    private fun code(file: File): String {
+        val noBlock = file.readText().replace("\r\n", "\n").replace(Regex("/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL), "")
+        return noBlock.lines().joinToString("\n") { it.replace(Regex("(^|\\s)//.*$"), "") }
+    }
+
+    private val folder = code(ios.resolve("backup/auto/IosBackupFolder.kt"))
+    private val backups = code(ios.resolve("backup/auto/IosBackups.kt"))
+    private val document = code(ios.resolve("backup/IosBackupDocument.kt"))
+    private val startup = code(ios.resolve("session/IosStartup.kt"))
+    private val host = code(ios.resolve("IosAppHost.kt"))
+
+    @Test
+    fun noConnectionNoLogAndNoPlaintext() {
+        for (text in listOf(folder, backups, document)) {
+            for (banned in listOf("NSURLSession", "NSURLRequest", "CKContainer", "ubiquity", "println", "NSLog", "openItem", "NSTemporaryDirectory", "NSUserDefaults")) {
+                assertFalse(banned in text, banned)
+            }
+        }
+        assertTrue("request.requiresNetworkConnectivity = false" in backups)
+    }
+
+    @Test
+    fun aNameInTheFolderIsAlwaysAWholeFile() {
+        val write = folder.substringAfter("override fun writeSynced").substringBefore("fun probe()")
+        assertTrue(write.indexOf("write(part, source)") in 0 until write.indexOf("move(part, full)"))
+        assertTrue("F_FULLFSYNC" in folder && "O_NOFOLLOW" in folder)
+        val list = folder.substringAfter("override fun list()").substringBefore("override fun put(")
+        assertTrue("throw DestinationException(Problem.UNREACHABLE)" in list, "a folder that cannot be listed is not an empty one")
+        assertFalse("orEmpty()" in list)
+    }
+
+    @Test
+    fun aBackupFileNeverReplacesAnother() {
+        assertTrue("O_EXCL" in document)
+        val settle = document.substringAfter("private fun settle()").substringBefore("override fun openForReading")
+        assertTrue("renamex_np(part, to, RENAME_EXCL" in settle)
+        assertTrue(settle.indexOf("access(to, F_OK) == 0") in 0 until settle.indexOf("posixRename(part, to)"))
+        // The owner may be told to delete the file by name: always the one it has now.
+        assertTrue("get() = current?.substringAfterLast('/') ?: fileName" in document)
+        assertTrue(document.substringAfter("override fun sync()").substringBefore("override fun close()").trim().endsWith("settle()\n        }"))
+    }
+
+    @Test
+    fun everyEraseTakesTheSetAndThePermission() {
+        val pending = startup.substringAfter("finishEraseCutShort = {").substringBefore("forgetOldKeychainItems")
+        assertTrue("if (erased) runCatching { madeBackups.sets.forget() }" in pending)
+        val wipe = host.substringAfter("AutoWipe {").substringBefore("private fun disarmWipe")
+        assertTrue("backups.sets.forget()" in wipe)
+        val decoy = host.substringAfter("override fun deleteDecoy").substringBefore("override fun ")
+        assertTrue(decoy.indexOf("backups.sets.forgetIfDecoyOwns(vault)") in 0 until decoy.indexOf("vault.deleteDecoy()"))
+        assertTrue(wipe.indexOf("backups.runner.cancel()") in 0 until wipe.indexOf("keys.eraser.erase()"), "a copy must not see the files go")
+        assertTrue("madeKeys.forgetBackups = { madeBackups.sets.forget() }" in startup)
+        val forget = backups.substringAfter("beforeForget = {").substringBefore("init {")
+        assertTrue(forget.indexOf("runner.cancel()") in 0 until forget.indexOf("dispatch_async(queue)"), "a state written back goes too")
+    }
+
+    @Test
+    fun aLockNeverWaitsForABackup() {
+        val save = host.substringAfter("private fun saveBeforeLock").substringBefore("private val panicResponder")
+        assertTrue(save.indexOf("stopBackupWork()") in 0 until save.indexOf("recorder::finish"))
+        val lock = host.substringAfter("lock.manager.addLockListener {").substringBefore("refreshPanicSensor()")
+        assertTrue("stopBackupWork()" in lock)
+        val stop = host.substringAfter("internal fun stopBackupWork()").substringBefore("internal fun newBackupExport")
+        for (part in listOf("backupSaving?.stop()", "backupDocument?.interrupt()", "folderPlatform?.interrupt()")) assertTrue(part in stop, part)
+        // Every wait for another app's folder can be ended, but the first-run restore's, where no vault is open.
+        for (text in listOf(folder, document)) assertFalse("coordinatedRead(" in text || "NSFileCoordinator(" in text)
+        val page = root.resolve("iosApp/Cairn/Vault/BackupPage.swift").readText()
+        assertTrue(".navigationBarBackButtonHidden(backup.saving)" in page && "backup.saving ? .hidden : .automatic, for: .tabBar" in page)
+    }
+
+    @Test
+    fun theSetIsSealedBeforeTheKeysGoAndIphoneIsAskedAtLaunch() {
+        val locking = startup.substringAfter("private fun startLocking").substringBefore("private fun watchProtectedData")
+        // Build 15: the open note is saved first, then the backup set is sealed, both with the keys still there.
+        assertTrue("host?.saveOpenNote()" in locking && "backups.beforeLock(vault)" in locking && "afterUnlock = backups::afterUnlock" in locking)
+        assertTrue(locking.indexOf("host?.saveOpenNote()") < locking.indexOf("backups.beforeLock(vault)"))
+        val launch = startup.substringAfter("fun launch(").substringBefore("fun attach(")
+        assertEquals(1, Regex("madeBackups\\.register\\(\\)").findAll(launch).count())
+        assertTrue("\"BGTaskSchedulerPermittedIdentifiers\"" in backups, "the name comes from Info.plist")
+    }
+
+    @Test
+    fun theLockClosesTheBackupPicker() {
+        val lock = host.substringAfter("lock.manager.addLockListener {").substringBefore("refreshPanicSensor()")
+        assertTrue("backupPicker.close()" in lock)
+        assertTrue("vault != null && !vault.isLocked" in host.substringAfter("private fun pickForBackup").substringBefore("override fun newAutoBackup"))
+    }
+}

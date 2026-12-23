@@ -1,0 +1,49 @@
+{
+  "schema_version": 4,
+  "generation": 1,
+  "items": [
+    {
+      "id": "e19eb06cc2c76eebc42587935989bb51",
+      "thumb_id": null,
+      "media_type": 4,
+      "mime_type": "application/pdf",
+      "plaintext_size": 580,
+      "created_at": 1763090000000,
+      "added_at": 1763100000000,
+      "width": 0,
+      "height": 0,
+      "duration_ms": 0,
+      "album_ids": [],
+      "modified_on_import": false,
+      "title": "",
+      "preview": "",
+      "note_kind": 0,
+      "original_name": "Lease – 2026.pdf",
+      "source": 3,
+      "page_count": 1
+    },
+    {
+      "id": "d731afd5a7520d383ea34e1a9622e609",
+      "thumb_id": null,
+      "media_type": 4,
+      "mime_type": "text/plain",
+      "plaintext_size": 16,
+      "created_at": 1763090500000,
+      "added_at": 1763100500000,
+      "width": 0,
+      "height": 0,
+      "duration_ms": 0,
+      "album_ids": [],
+      "modified_on_import": false,
+      "title": "",
+      "preview": "",
+      "note_kind": 0,
+      "original_name": "Café list.txt",
+      "source": 3,
+      "page_count": 0
+    }
+  ],
+  "albums": [
+
+  ]
+}

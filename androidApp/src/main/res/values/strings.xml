@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Cairn</string>
+
+    <!-- P15.4: the three disguises' launcher names (plan D7). Neutral words; the preview in Settings reads these. -->
+    <string name="disguise_notes">Notes</string>
+    <string name="disguise_tools">Tools</string>
+    <string name="disguise_files">Files</string>
+</resources>

@@ -1,0 +1,256 @@
+# Codemagic: the same run as .github/workflows/ios-keys.yml (P33.4 plan §6), on Codemagic's free Apple-chip Macs,
+# because GitHub's Mac runners are blocked by billing (2026-12-16, Owner chose Codemagic). It has no `triggering`
+# section, so it never starts on a push: only by hand, with "Start new build" (CLAUDE.md, "On iPhone"). No secrets,
+# no signing, nothing published.
+workflows:
+  ios-keys:
+    name: iOS keys
+    instance_type: mac_mini_m2
+    max_build_duration: 40
+    environment:
+      xcode: 26.4 # the line Kotlin 2.4.21 is listed with, as on GitHub
+      java: 17
+    cache:
+      cache_paths:
+        - ~/.gradle/caches
+        - ~/.gradle/wrapper
+        - ~/.konan
+    scripts:
+      - name: Versions
+        script: |
+          xcodebuild -version
+          java -version
+          python3 --version
+
+      - name: Vectors match their generator
+        script: python3 -I tools/hwvectors/make_hw_secret_p256.py --check
+
+      - name: Pick an iPhone simulator
+        script: |
+          xcrun simctl list devices available -j > "$CM_BUILD_DIR/devices.json"
+          SIM_ID=$(python3 -I - "$CM_BUILD_DIR/devices.json" <<'PY'
+          import json, sys
+          devices = json.load(open(sys.argv[1]))["devices"]
+          ids = [d["udid"] for runtime, found in sorted(devices.items(), reverse=True)
+                 if ".iOS-26" in runtime for d in found if d["name"].startswith("iPhone")]
+          if not ids:
+              sys.exit("no iOS 26 iPhone simulator")
+          print(ids[0])
+          PY
+          )
+          echo "SIM_ID=$SIM_ID" >> "$CM_ENV"
+          echo "Simulator: $SIM_ID"
+
+      - name: Swift key shims and vectors on the simulator
+        working_directory: iosApp/CairnKeys
+        # A failure here is recorded, not fatal, so the shared tests still run in the same minutes; the last
+        # step fails the build if either failed.
+        script: |
+          xcodebuild -list
+          if xcodebuild test -scheme CairnKeys -destination "id=$SIM_ID" \
+              -resultBundlePath "$CM_BUILD_DIR/build/CairnKeys.xcresult"; then
+            echo "SWIFT_TESTS=passed" >> "$CM_ENV"
+          else
+            echo "SWIFT_TESTS=failed" >> "$CM_ENV"
+          fi
+
+      - name: Shared tests on the simulator
+        script: |
+          if sh ./gradlew :shared:iosSimulatorArm64Test --continue --console=plain --stacktrace; then
+            echo "SHARED_TESTS=passed" >> "$CM_ENV"
+          else
+            echo "SHARED_TESTS=failed" >> "$CM_ENV"
+          fi
+
+      # IosKeychainTest stops early, without failing, when a test binary gets no Keychain (-34018 or -25291). Say so in the log,
+      # so that a skipped Keychain check is never read as a passed one. Never fails the build.
+      - name: Report a Keychain check that could not run
+        script: |
+          if grep -rqs "KEYCHAIN-UNAVAILABLE-IN-TEST" shared/build/test-results/; then
+            echo "WARNING: Keychain not checked. IosKeychainTest got no Keychain on the simulator (-34018 or -25291); it is checked in the app's run (P33.6) instead."
+          else
+            echo "IosKeychainTest reached the Keychain (or did not run)."
+          fi
+
+      - name: Result
+        script: |
+          echo "Swift key shims: ${SWIFT_TESTS:-not run}"
+          echo "Shared iPhone tests: ${SHARED_TESTS:-not run}"
+          [ "$SWIFT_TESTS" = passed ] && [ "$SHARED_TESTS" = passed ]
+    artifacts:
+      - build/CairnKeys.xcresult
+      - shared/build/reports/**
+      - shared/build/test-results/**
+
+  # P33.0b (plan docs/superpowers/plans/2026-12-16-ios-p33-0b-empty-app.md §1.D): the empty app. By hand only, like
+  # ios-keys: no triggering section, no secrets, no signing. The .ipa is unsigned; Owner signs it with Sideloadly.
+  ios-app:
+    name: iOS app (unsigned)
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment:
+      xcode: 26.4
+      java: 17
+    cache:
+      cache_paths:
+        - ~/.gradle/caches
+        - ~/.gradle/wrapper
+        - ~/.konan
+    scripts:
+      - name: Versions
+        script: |
+          xcodebuild -version
+          java -version
+
+      - name: Kotlin frameworks
+        script: sh ./gradlew :shared:linkDebugFrameworkIosArm64 :shared:linkDebugFrameworkIosSimulatorArm64 --console=plain --stacktrace
+
+      # Seconds, not minutes: the framework's header read alone, every error shown (a public Kotlin name equal to a C
+      # macro breaks it; see IosAppProjectSourceTest).
+      - name: Framework header
+        script: |
+          set -e
+          for t in iosArm64:iphoneos:arm64-apple-ios26.0 iosSimulatorArm64:iphonesimulator:arm64-apple-ios26.0-simulator; do
+            IFS=: read -r dir sdk triple <<< "$t"
+            F="shared/build/bin/$dir/debugFramework"
+            echo '@import Shared;' > "$CM_BUILD_DIR/header-check.m"
+            xcrun --sdk "$sdk" clang -fsyntax-only -fmodules -fobjc-arc -ferror-limit=0 -DDEBUG=1 -target "$triple" \
+              -F "$F" "$CM_BUILD_DIR/header-check.m"
+            echo "$dir: header OK"
+          done
+
+      - name: Xcode project
+        working_directory: iosApp
+        script: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen --version
+          xcodegen generate
+
+      - name: Pick an iPhone simulator
+        script: |
+          xcrun simctl list devices available -j > "$CM_BUILD_DIR/devices.json"
+          SIM_ID=$(python3 -I - "$CM_BUILD_DIR/devices.json" <<'PY2'
+          import json, sys
+          devices = json.load(open(sys.argv[1]))["devices"]
+          ids = [d["udid"] for runtime, found in sorted(devices.items(), reverse=True)
+                 if ".iOS-26" in runtime for d in found if d["name"].startswith("iPhone")]
+          if not ids:
+              sys.exit("no iOS 26 iPhone simulator")
+          print(ids[0])
+          PY2
+          )
+          echo "SIM_ID=$SIM_ID" >> "$CM_ENV"
+
+      # Carry on after an error, so one run lists the errors of every file (build 14 showed only the first).
+      - name: Show every error
+        script: defaults write com.apple.dt.Xcode IDEBuildingContinueBuildingAfterErrors -bool YES
+
+      # The .ipa first, so it is kept even if the simulator step fails.
+      - name: Build for the iPhone, unsigned
+        working_directory: iosApp
+        script: |
+          set -eo pipefail
+          xcodebuild build -project Cairn.xcodeproj -scheme Cairn -configuration Debug \
+            -sdk iphoneos -destination "generic/platform=iOS" -derivedDataPath "$CM_BUILD_DIR/dd-phone" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            > "$CM_BUILD_DIR/build-phone.log" 2>&1 || { grep -n -B2 -A8 "error:" "$CM_BUILD_DIR/build-phone.log" | head -150; exit 1; }
+          APP=$(ls -d "$CM_BUILD_DIR"/dd-phone/Build/Products/Debug-iphoneos/*.app | head -1)
+          rm -rf "$CM_BUILD_DIR/Payload" && mkdir "$CM_BUILD_DIR/Payload"
+          cp -R "$APP" "$CM_BUILD_DIR/Payload/"
+          (cd "$CM_BUILD_DIR" && zip -qry Cairn-dev.ipa Payload)
+          ls -l "$CM_BUILD_DIR/Cairn-dev.ipa"
+      - name: Build and open on the simulator
+        working_directory: iosApp
+        script: |
+          set -eo pipefail
+          xcodebuild build -project Cairn.xcodeproj -scheme Cairn -configuration Debug \
+            -destination "id=$SIM_ID" -derivedDataPath "$CM_BUILD_DIR/dd-sim" \
+            > "$CM_BUILD_DIR/build-sim.log" 2>&1 || { grep -n -B2 -A8 "error:" "$CM_BUILD_DIR/build-sim.log" | head -150; exit 1; }
+          APP=$(ls -d "$CM_BUILD_DIR"/dd-sim/Build/Products/Debug-iphonesimulator/*.app | head -1)
+          xcrun simctl boot "$SIM_ID" || true
+          xcrun simctl bootstatus "$SIM_ID" -b > /dev/null
+          xcrun simctl install "$SIM_ID" "$APP"
+          xcrun simctl launch --console-pty "$SIM_ID" com.cairnlabs.app.dev -autoCheck > "$CM_BUILD_DIR/app-log.txt" 2>&1 &
+          for i in $(seq 60); do grep -q "AUTO DONE" "$CM_BUILD_DIR/app-log.txt" && break; sleep 2; done
+          sleep 2
+          xcrun simctl io "$SIM_ID" screenshot "$CM_BUILD_DIR/simulator.png"
+          cat "$CM_BUILD_DIR/app-log.txt"
+          grep -q "AUTO DONE" "$CM_BUILD_DIR/app-log.txt"
+
+    artifacts:
+      - Cairn-dev.ipa
+      - simulator.png
+      - app-log.txt
+      - build-sim.log
+      - build-phone.log
+
+  # P33.8: the design boards. By hand only, like the others: no triggering section, no secrets, no signing, nothing
+  # published. No Kotlin: the board app (iosBoards/, never shipped) is compiled with swiftc together with the app's own
+  # design foundation (iosApp/Cairn/Design). Xcode 27.2, because only it has the iPhone Duo simulator; the app itself
+  # still builds with 26.4 (ios-app above). Every part records its result and the last step fails if any part failed,
+  # so the pictures already taken are always kept.
+  ios-boards:
+    name: iOS boards
+    instance_type: mac_mini_m2
+    max_build_duration: 40
+    environment:
+      xcode: 27.2
+    scripts:
+      - name: Versions and simulators
+        script: |
+          xcodebuild -version
+          xcrun simctl list devicetypes | grep -iE "iphone (17|duo)"
+          xcrun simctl list runtimes
+
+      - name: Foundation in Swift 6 (the app's language mode)
+        script: |
+          SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          if xcrun --sdk iphonesimulator swiftc -typecheck -swift-version 6 -target arm64-apple-ios26.0-simulator -sdk "$SDK" \
+              iosApp/Cairn/Design/*.swift; then
+            echo "FOUNDATION=passed" >> "$CM_ENV"
+          else
+            echo "FOUNDATION=failed" >> "$CM_ENV"
+          fi
+
+      - name: App icon and accent colour compile
+        script: |
+          mkdir -p "$CM_BUILD_DIR/assets"
+          if xcrun actool iosApp/Cairn/Assets.xcassets --compile "$CM_BUILD_DIR/assets" --platform iphoneos \
+              --minimum-deployment-target 26.0 --target-device iphone --app-icon AppIcon --accent-color AccentColor \
+              --output-partial-info-plist "$CM_BUILD_DIR/assets/partial.plist" --output-format human-readable-text; then
+            cat "$CM_BUILD_DIR/assets/partial.plist"
+            echo "ICON=passed" >> "$CM_ENV"
+          else
+            echo "ICON=failed" >> "$CM_ENV"
+          fi
+
+      - name: Build the board app
+        script: bash iosBoards/build.sh
+
+      - name: Pictures on iPhone 17 and 17e
+        ignore_failure: true
+        script: |
+          if bash iosBoards/shots.sh main; then echo "MAIN=passed" >> "$CM_ENV"; else echo "MAIN=failed" >> "$CM_ENV"; fi
+
+      - name: Pictures on iPhone Duo
+        ignore_failure: true
+        script: |
+          if bash iosBoards/shots.sh duo; then echo "DUO=passed" >> "$CM_ENV"; else echo "DUO=failed" >> "$CM_ENV"; fi
+
+      - name: Sheets
+        ignore_failure: true
+        script: |
+          xcrun --sdk macosx swift -swift-version 5 iosBoards/sheets.swift iosBoards/out
+          cat iosBoards/out/board-log.txt
+
+      - name: Result
+        script: |
+          echo "Foundation in Swift 6: ${FOUNDATION:-not run}"
+          echo "App icon and accent colour: ${ICON:-not run}"
+          echo "iPhone 17 and 17e pictures: ${MAIN:-not run}"
+          echo "iPhone Duo pictures: ${DUO:-not run}"
+          [ "$FOUNDATION" = passed ] && [ "$ICON" = passed ] && [ "$MAIN" = passed ] && [ "$DUO" = passed ]
+    artifacts:
+      - iosBoards/out/boards/*.jpg
+      - iosBoards/out/board-log.txt
+      - iosBoards/out/*.png

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      Android 12+: the system launch screen shows the icon of the launcher entry that opened the app, on a dark
+      background in both themes. No windowSplashScreenAnimatedIcon: naming an icon here would show the app's own
+      icon under a disguise (P15.4; BrandResourcesTest checks it).
+    -->
+    <style name="Theme.Cairn" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/vault_window</item>
+        <item name="android:windowSplashScreenBackground">@color/vault_splash</item>
+    </style>
+</resources>

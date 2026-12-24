@@ -28,6 +28,7 @@ object VaultWords {
     const val DELETED = "Recently Deleted"
     const val HISTORY = "Unlock History"
     const val ABOUT = "About Security"
+    val HELP = iphoneCase(VaultGroup.HELP.title)
     const val ON = "On"
     const val OFF = "Off"
     const val DONE = "Done"
@@ -43,7 +44,6 @@ object VaultWords {
 
     // ---- Backup and recovery ----
     const val WORDS_ROW = "Recovery Words"
-    const val WORDS_NOT_SAVED = "Not saved"
     const val RESTORE_ROW = "Restore a Backup"
     const val RESTORE_BODY =
         "A backup is restored when the app starts fresh. On the welcome screen, tap \"I Already Have a Backup\", choose the " +
@@ -223,7 +223,8 @@ object VaultWords {
     const val FIND_DUPLICATES = "Find Duplicates"
     const val CHECK_AGAIN = "Check Again"
     const val STOP = "Stop"
-    const val NO_DUPLICATES = "No duplicates. Every item in your vault is one of a kind."
+    const val NO_DUPLICATES = "No duplicates."
+    const val NO_DUPLICATES_LINE = "Every item in your vault is one of a kind."
     const val KEEP_NOTE = "The copy marked Keep stays. Tap another to keep that one instead."
     const val KEEP = "Keep"
     fun moveCopies(count: Int) = "Move ${countOf(count, "Extra Copy", "Extra Copies")}"
@@ -241,7 +242,8 @@ object VaultWords {
     const val HISTORY_SWITCH = "Record Unlocks and Wrong Tries"
     const val HISTORY_NOTE = HistoryText.SWITCH_DETAIL
     val HISTORY_LIMITS: List<String> get() = HistoryText.LIMITS
-    const val HISTORY_EMPTY = "Nothing noted yet. New unlocks and wrong tries will show here."
+    const val HISTORY_EMPTY = "Nothing noted yet."
+    const val HISTORY_EMPTY_LINE = "New unlocks and wrong tries will show here."
     const val HISTORY_OFF_KEPT = HistoryText.OFF_BUT_KEPT
     const val HISTORY_CLEAR = "Clear History"
     const val HISTORY_CLEAR_TITLE = HistoryText.CLEAR_TITLE
@@ -250,6 +252,17 @@ object VaultWords {
     // ---- About security ----
     const val OFFLINE = "Offline Vault"
     const val OFFLINE_DETAIL = "Cairn works without the internet, and this version never connects to it. No account, no ads, no analytics."
+
+    // ---- Help and privacy (P33.22) ----
+    val EMAIL_US = iphoneCase(HelpText.EMAIL)
+    const val EMAIL_US_DETAIL = HelpText.EMAIL_DETAIL
+    const val PRIVACY_POLICY = IphonePrivacyPolicyText.TITLE
+    const val VERSION = HelpText.VERSION
+    const val POLICY_NOTE = "The policy opens inside the app. No web page is opened."
+
+    /** "1.0 (18)": the version and the build number. */
+    internal fun versionLine(version: String, build: String): String =
+        if (build.isEmpty()) version else "$version ($build)".trim()
 
     // ---- After a lockdown ----
     val FACE_ID_BACK_TITLE: String get() = FINGERPRINT_BACK_TITLE

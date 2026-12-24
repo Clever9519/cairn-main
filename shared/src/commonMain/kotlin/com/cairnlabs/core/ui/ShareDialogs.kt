@@ -1,7 +1,11 @@
 package com.cairnlabs.core.ui
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
@@ -12,10 +16,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.cairnlabs.core.format.v2.ItemV2
 import com.cairnlabs.core.share.ShareModel
 import com.cairnlabs.core.share.ShareSummary
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberGroupDivider
+import com.cairnlabs.core.ui.ember.EmberOptionRow
+import com.cairnlabs.core.ui.ember.EmberShapes
+import com.cairnlabs.core.ui.ember.EmberSmallPill
+import com.cairnlabs.core.ui.ember.emberUi
 import com.cairnlabs.core.ui.theme.VaultIcons
 
 /** What the person is told before anything leaves the vault (P9.1, decision 10). */
@@ -44,7 +59,9 @@ internal fun ConfirmShareDialog(
         else -> "$n items"
     }
     // It says what leaves the vault and offers sizes and a crop, so it is a sheet (DESIGN.md).
-    VaultSheet(onDismiss = onDismiss, title = "Share $what?") {
+    // P36.14: on the shortest phones (320 x 568) it is closer together, so that Cancel shows whole, with space under it.
+    val short = emberUi() && shortWindow()
+    VaultSheet(onDismiss = onDismiss, title = "Share $what?", bottom = if (short) 12.dp else 24.dp) {
         val files = items.count { it.mediaType == ItemV2.MEDIA_FILE }
         if (files < n) Text(SHARE_PROMISE, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (files > 0) {
@@ -52,20 +69,25 @@ internal fun ConfirmShareDialog(
             Text(SHARE_DOCUMENTS, style = MaterialTheme.typography.bodyMedium)
         }
         if (options != null && items.any { it.mediaType == ItemV2.MEDIA_PHOTO }) {
-            Spacer(Modifier.size(16.dp))
-            ShareOptionsPicker(items, options, onOptions, onCrop)
+            Spacer(Modifier.size(if (short) 8.dp else 16.dp))
+            ShareOptionsPicker(items, options, onOptions, onCrop, short)
         }
-        Spacer(Modifier.size(12.dp))
+        Spacer(Modifier.size(if (short) 8.dp else 12.dp))
         Text(
             "The app you share with keeps its own copy, outside the vault.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(Modifier.size(16.dp))
+        Spacer(Modifier.size(if (short) 8.dp else 16.dp))
         PrimaryAction("Share", onShare, icon = VaultIcons.Share)
         QuietAction("Cancel", onDismiss, Modifier.align(Alignment.CenterHorizontally))
     }
 }
+
+/** Whether the window is as short as a 320 x 568 dp phone's. */
+@Composable
+private fun shortWindow(): Boolean =
+    with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < SHORT_PAGE_BELOW
 
 /** P9.3: Original / Smaller / Smallest for photos, and crop for a single photo. */
 @Composable
@@ -74,7 +96,12 @@ private fun ShareOptionsPicker(
     options: com.cairnlabs.core.share.ShareOptions,
     onOptions: (com.cairnlabs.core.share.ShareOptions) -> Unit,
     onCrop: (() -> Unit)?,
+    short: Boolean,
 ) {
+    if (emberUi()) {
+        EmberShareOptions(items, options, onOptions, onCrop, short)
+        return
+    }
     Column {
         Text("Photo size", style = MaterialTheme.typography.labelLarge)
         for (size in com.cairnlabs.core.share.ShareSize.entries) {
@@ -101,6 +128,45 @@ private fun ShareOptionsPicker(
                 if (options.crop != null || options.rotation != 0) {
                     VaultTextButton(onClick = { onOptions(options.copy(crop = null, rotation = 0)) }) { Text("No crop") }
                 }
+            }
+        }
+    }
+}
+
+/** Ember's size and crop choices: a card of option rows under a quiet label, the crop as small pills. Same choices. */
+@Composable
+private fun EmberShareOptions(
+    items: List<ItemV2>,
+    options: com.cairnlabs.core.share.ShareOptions,
+    onOptions: (com.cairnlabs.core.share.ShareOptions) -> Unit,
+    onCrop: (() -> Unit)?,
+    short: Boolean,
+) {
+    val c = Ember.colors
+    val sizes = com.cairnlabs.core.share.ShareSize.entries
+    Column {
+        Text("Photo size", style = Ember.type.sectionLabel, color = c.textLabel, modifier = Modifier.padding(start = 4.dp, bottom = if (short) 4.dp else 8.dp))
+        Column(Modifier.fillMaxWidth().clip(EmberShapes.Md).background(c.surface1)) {
+            sizes.forEachIndexed { i, size ->
+                if (i > 0) EmberGroupDivider()
+                val chosen = options.size == size
+                EmberOptionRow(
+                    title = size.label,
+                    selected = chosen,
+                    onClick = { onOptions(options.copy(size = size)) },
+                    description = size.detail,
+                    modifier = Modifier.semantics { selected = chosen },
+                )
+            }
+        }
+        if (items.any { it.mediaType == ItemV2.MEDIA_VIDEO }) {
+            Text("Videos are sent at their own size.", style = Ember.type.help, color = c.textTertiary, modifier = Modifier.padding(start = 4.dp, top = 8.dp))
+        }
+        if (onCrop != null) {
+            val cropped = options.crop != null || options.rotation != 0
+            Row(Modifier.padding(top = if (short) 8.dp else 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                EmberSmallPill(if (cropped) "Change the crop" else "Crop first", onCrop)
+                if (cropped) EmberSmallPill("No crop", { onOptions(options.copy(crop = null, rotation = 0)) })
             }
         }
     }

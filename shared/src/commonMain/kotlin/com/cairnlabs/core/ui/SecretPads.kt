@@ -69,6 +69,10 @@ import com.cairnlabs.core.unlock.PinRules
 import com.cairnlabs.core.unlock.SecretEntry
 import kotlin.math.ceil
 import kotlin.math.sqrt
+import androidx.compose.material3.ripple
+import androidx.compose.ui.text.font.FontWeight
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.emberUi
 
 /**
  * Registers a callback for "the app went to the background" and returns a
@@ -255,9 +259,12 @@ fun PatternPad(
     val currentOnPattern by rememberUpdatedState(onPattern)
     val currentOnTooShort by rememberUpdatedState(onTooShort)
     val currentOnStart by rememberUpdatedState(onStart)
-    val dotColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val activeColor = MaterialTheme.colorScheme.primary
-    val errorColor = MaterialTheme.colorScheme.error
+    // Ember (Android): the dots in a colour that reads at 3:1, the trail in the text colour, rose when wrong. Colours
+    // only: nothing here moves for which dots are on (DESIGN principle 4).
+    val ember = emberUi()
+    val dotColor = if (ember) emberPatternDot() else MaterialTheme.colorScheme.onSurfaceVariant
+    val activeColor = if (ember) Ember.colors.textPrimary else MaterialTheme.colorScheme.primary
+    val errorColor = if (ember) Ember.colors.danger else MaterialTheme.colorScheme.error
     // Haptics fire from the gesture and store nothing (docs/DESIGN.md principle 4).
     val haptic = LocalHapticFeedback.current
     val shake = rememberShake()
@@ -333,26 +340,54 @@ fun PatternPad(
         )
         val trail = if (state.showError) errorColor else activeColor
         val entry = state.entry
-        // A soft light under the finger, so the pad answers the touch even with the trail hidden.
-        state.finger?.let { drawCircle(trail.copy(alpha = 0.10f), radius = cell * 0.36f, center = it) }
-        if (showTrail && entry.length > 0) {
-            val stroke = cell * 0.045f
-            for (i in 1 until entry.length) {
-                drawLine(trail.copy(alpha = 0.85f), centre(entry.dotAt(i - 1)), centre(entry.dotAt(i)), stroke, StrokeCap.Round)
+        if (ember) {
+            // Ember's pattern lock (adapting.md): 14 dp dots, 20 dp once touched with a 56 dp halo at 12%, a 4 dp
+            // trail at 85%. Each size is capped by the cell, so a small pad keeps its dots apart.
+            val halo = minOf(28.dp.toPx(), cell * 0.36f)
+            val on = minOf(10.dp.toPx(), cell * 0.12f)
+            val off = minOf(7.dp.toPx(), cell * 0.085f)
+            val stroke = minOf(4.dp.toPx(), cell * 0.05f)
+            state.finger?.let { drawCircle(trail.copy(alpha = 0.12f), radius = halo, center = it) }
+            if (showTrail && entry.length > 0) {
+                for (i in 1 until entry.length) {
+                    drawLine(trail.copy(alpha = 0.85f), centre(entry.dotAt(i - 1)), centre(entry.dotAt(i)), stroke, StrokeCap.Round)
+                }
+                state.finger?.let { drawLine(trail.copy(alpha = 0.5f), centre(entry.dotAt(entry.length - 1)), it, stroke, StrokeCap.Round) }
             }
-            state.finger?.let { drawLine(trail.copy(alpha = 0.5f), centre(entry.dotAt(entry.length - 1)), it, stroke, StrokeCap.Round) }
-        }
-        for (dot in 0 until PatternGrid.DOTS) {
-            val on = showTrail && entry.containsDot(dot)
-            if (on) {
-                drawCircle(trail.copy(alpha = 0.16f), radius = cell * 0.24f, center = centre(dot))
-                drawCircle(trail, radius = cell * 0.085f, center = centre(dot))
-            } else {
-                drawCircle(dotColor.copy(alpha = 0.55f), radius = cell * 0.055f, center = centre(dot))
+            for (dot in 0 until PatternGrid.DOTS) {
+                if (showTrail && entry.containsDot(dot)) {
+                    drawCircle(trail.copy(alpha = 0.12f), radius = halo, center = centre(dot))
+                    drawCircle(trail, radius = on, center = centre(dot))
+                } else {
+                    drawCircle(dotColor, radius = off, center = centre(dot))
+                }
+            }
+        } else {
+            // A soft light under the finger, so the pad answers the touch even with the trail hidden.
+            state.finger?.let { drawCircle(trail.copy(alpha = 0.10f), radius = cell * 0.36f, center = it) }
+            if (showTrail && entry.length > 0) {
+                val stroke = cell * 0.045f
+                for (i in 1 until entry.length) {
+                    drawLine(trail.copy(alpha = 0.85f), centre(entry.dotAt(i - 1)), centre(entry.dotAt(i)), stroke, StrokeCap.Round)
+                }
+                state.finger?.let { drawLine(trail.copy(alpha = 0.5f), centre(entry.dotAt(entry.length - 1)), it, stroke, StrokeCap.Round) }
+            }
+            for (dot in 0 until PatternGrid.DOTS) {
+                val on = showTrail && entry.containsDot(dot)
+                if (on) {
+                    drawCircle(trail.copy(alpha = 0.16f), radius = cell * 0.24f, center = centre(dot))
+                    drawCircle(trail, radius = cell * 0.085f, center = centre(dot))
+                } else {
+                    drawCircle(dotColor.copy(alpha = 0.55f), radius = cell * 0.055f, center = centre(dot))
+                }
             }
         }
     }
 }
+
+/** An untouched pattern dot on Ember: the switch's off edge on light, the tertiary text on dark (both 3:1 or more). */
+@Composable
+private fun emberPatternDot(): Color = Ember.colors.toggleOffEdge
 
 /**
  * The PIN pad (P5.1): the app's own keys, never the system keyboard, so no
@@ -375,6 +410,14 @@ fun PinPad(
     compact: Boolean = false,
     /** The ✓ turns on from this many digits (P26.8 review: setup's repeat waits for the first PIN's length). */
     okFrom: Int = PinRules.MIN_DIGITS,
+    /**
+     * P36.10: the first PIN of first-run setup only (Ember), where the page may say how long a PIN can be: a plus after
+     * the circles while more digits fit, and the ✓ in orange once it can be pressed. Never on a pad that opens
+     * something. It follows how many digits there are, never which.
+     */
+    choosing: Boolean = false,
+    /** P36.10: what setup says under the circles, in a room of its own, so the keys never move for it. */
+    underDots: (@Composable () -> Unit)? = null,
 ) {
     val length = state.length
     val haptic = LocalHapticFeedback.current
@@ -385,13 +428,17 @@ fun PinPad(
             shake.shake()
         }
     }
+    val ember = emberUi()
     // P32.12: four rows of keys, each giving up a share of what the page is too tall by.
     val fit = rememberPadFit(KEY_MOST, KEY_LEAST, rows = 4)
     val keySize = fit.size
+    val tight = compact || LocalShortPage.current
     Column(modifier = modifier.widthIn(max = 340.dp).onSizeChanged { fit.measured = keySize.value }, horizontalAlignment = Alignment.CenterHorizontally) {
         if (showDots) {
-            PinDots(length, state.showError, shake.modifier)
-            Spacer(Modifier.height(if (compact) 10.dp else 20.dp))
+            if (ember && choosing) ChoosingPinDots(length, state.showError, shake.modifier)
+            else if (ember) EmberPinDots(length, state.showError, shake.modifier) else PinDots(length, state.showError, shake.modifier)
+            underDots?.invoke()
+            Spacer(Modifier.height(if (tight) 10.dp else 20.dp))
         }
         // The digits sit in the places of state.order (P15.5); Delete and OK keep their corners.
         val d = state.order.map { it.toString() }
@@ -399,7 +446,7 @@ fun PinPad(
         val last = listOf(DELETE, d[9], OK)
         val rows = listOf(d.subList(0, 3), d.subList(3, 6), d.subList(6, 9), last)
         for (row in rows) {
-            Row(Modifier.fillMaxWidth().padding(vertical = if (compact) 3.dp else 7.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+            Row(Modifier.fillMaxWidth().padding(vertical = if (tight) 3.dp else 7.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                 for (key in row) {
                     if (key == BLANK) {
                         Spacer(Modifier.size(keySize))
@@ -410,7 +457,7 @@ fun PinPad(
                         OK -> length >= maxOf(okFrom, PinRules.MIN_DIGITS)
                         else -> length < PinRules.MAX_DIGITS
                     }
-                    PinKey(label = key, enabled = keyEnabled, quiet = state.shuffled, size = keySize) {
+                    val press: () -> Unit = press@{
                         haptic.performHapticFeedback(if (key == OK) HapticFeedbackType.Confirm else HapticFeedbackType.VirtualKey)
                         state.showError = false
                         when (key) {
@@ -420,12 +467,14 @@ fun PinPad(
                                 state.entry.clear()
                                 state.revision++
                                 onPin(pin)
-                                return@PinKey
+                                return@press
                             }
                             else -> state.entry.appendDigit(key[0] - '0')
                         }
                         state.revision++
                     }
+                    if (ember) EmberPinKey(label = key, enabled = keyEnabled, quiet = state.shuffled, size = keySize, orangeOk = choosing, onClick = press)
+                    else PinKey(label = key, enabled = keyEnabled, quiet = state.shuffled, size = keySize, onClick = press)
                 }
             }
         }
@@ -436,9 +485,9 @@ private const val DELETE = "⌫"
 private const val OK = "OK"
 private const val BLANK = ""
 
-/** P32.12: a PIN key on a tall phone, and the least it shrinks to on a short one (still well over a 48 dp target). */
+/** P32.12: a PIN key on a tall phone, and the least it shrinks to on a short one (P36.1: 48 dp, the smallest target). */
 internal val KEY_MOST = 76.dp
-internal val KEY_LEAST = 56.dp
+internal val KEY_LEAST = 48.dp
 
 /** P32.12: the pattern pad's side, its 12 dp margin included, and the least it shrinks to. */
 internal val PATTERN_MOST = 320.dp
@@ -574,6 +623,117 @@ private fun PinKey(label: String, enabled: Boolean, quiet: Boolean, size: Dp = K
                     modifier = Modifier.clearAndSetSemantics { },
                 )
             }
+        }
+    }
+}
+
+/**
+ * Ember's PIN dots (Android): 12 dp circles, an outline in a 3:1 grey while empty, filled in the text colour,
+ * rose after a wrong try. They fill at once: nothing on this pad moves for what is typed (DESIGN principle 4). Kept
+ * narrow enough for the longest PIN (16 dots).
+ */
+@Composable
+private fun EmberPinDots(length: Int, error: Boolean, modifier: Modifier) {
+    val c = Ember.colors
+    val filled = if (error) c.danger else c.textPrimary
+    val empty = if (error) c.danger else emberPatternDot()
+    val shown = maxOf(length, PinRules.MIN_DIGITS)
+    // P36.12: one drawn row, so 16 circles also fit a 320 dp phone.
+    Canvas(modifier.fillMaxWidth().height(36.dp).semantics { contentDescription = "$length digits entered" }) {
+        val mark = 12.dp.toPx()
+        val gap = choosingGap(size.width, shown, mark, 14.dp.toPx())
+        val from = (size.width - shown * mark - (shown - 1) * gap) / 2 + mark / 2
+        repeat(shown) { i ->
+            val at = Offset(from + i * (mark + gap), size.height / 2)
+            if (i < length) drawCircle(filled, radius = mark / 2, center = at)
+            else drawCircle(empty, radius = mark / 2 - 0.75.dp.toPx(), center = at, style = Stroke(1.5.dp.toPx()))
+        }
+    }
+}
+
+/** P36.10: how many circles setup's first PIN shows, and whether a plus follows them: six at least, one more per digit. */
+internal fun choosingCircles(length: Int): Pair<Int, Boolean> =
+    length.coerceIn(PinRules.MIN_DIGITS, PinRules.MAX_DIGITS) to (length < PinRules.MAX_DIGITS)
+
+/** The gap between [count] marks of [mark] that fits them in [width], at most [most]; all in px. */
+internal fun choosingGap(width: Float, count: Int, mark: Float, most: Float): Float =
+    if (count < 2) 0f else ((width - count * mark) / (count - 1)).coerceIn(0f, most)
+
+/** P36.10: [EmberPinDots] for choosing a PIN: the same circles, drawn as one row that always fits, and the plus. */
+@Composable
+private fun ChoosingPinDots(length: Int, error: Boolean, modifier: Modifier) {
+    val c = Ember.colors
+    val filled = if (error) c.danger else c.textPrimary
+    val empty = if (error) c.danger else emberPatternDot()
+    val (circles, plus) = choosingCircles(length)
+    Canvas(modifier.fillMaxWidth().height(36.dp).semantics { contentDescription = "$length digits entered" }) {
+        val mark = 12.dp.toPx()
+        val count = circles + if (plus) 1 else 0
+        val gap = choosingGap(size.width, count, mark, 14.dp.toPx())
+        var x = (size.width - count * mark - (count - 1) * gap) / 2 + mark / 2
+        val y = size.height / 2
+        repeat(circles) { i ->
+            if (i < length) drawCircle(filled, radius = mark / 2, center = Offset(x, y))
+            else drawCircle(empty, radius = mark / 2 - 0.75.dp.toPx(), center = Offset(x, y), style = Stroke(1.5.dp.toPx()))
+            x += mark + gap
+        }
+        if (plus) {
+            val arm = 5.dp.toPx()
+            val line = 2.dp.toPx()
+            drawLine(empty, Offset(x - arm, y), Offset(x + arm, y), line, StrokeCap.Round)
+            drawLine(empty, Offset(x, y - arm), Offset(x, y + arm), line, StrokeCap.Round)
+        }
+    }
+}
+
+/** A digit's size in sp on a key of [size]: 32 on the largest, 24 on the smallest. */
+internal fun emberDigitSize(size: Dp): Float = 24f + 8f * ((size - KEY_LEAST) / (KEY_MOST - KEY_LEAST)).coerceIn(0f, 1f)
+
+/**
+ * Ember's PIN key (Android): a circle of the pad's fitted size (P32.12) with nothing drawn round a digit (P36.12, the prototype's keys), the ✓ in
+ * the inverse fill once it can be pressed. A press shows only the ink ripple: no shape change, no scale, and none at all
+ * on a shuffled digit, so a pressed place is not shown (P15.5).
+ */
+@Composable
+private fun EmberPinKey(label: String, enabled: Boolean, quiet: Boolean, size: Dp = KEY_MOST, orangeOk: Boolean = false, onClick: () -> Unit) {
+    val c = Ember.colors
+    val isDelete = label == DELETE
+    val isOk = label == OK
+    val digit = !isDelete && !isOk
+    val content = when {
+        !enabled -> c.textDisabled
+        isOk -> if (orangeOk) c.onCoral else c.onInverse
+        else -> c.textPrimary
+    }
+    val ink = (if (c.isDark) Color.White else Color.Black).copy(alpha = 0.08f)
+    val ground = when {
+        isOk && enabled -> Modifier.background(if (orangeOk) c.coral else c.inverse, CircleShape)
+        else -> Modifier
+    }
+    Box(
+        Modifier.size(size)
+            .semantics { contentDescription = if (isDelete) "Delete" else if (isOk) "OK" else label }
+            .then(ground)
+            .clip(CircleShape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = if (quiet && digit) null else ripple(color = ink),
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            isDelete -> Icon(VaultIcons.Backspace, contentDescription = null, tint = content, modifier = Modifier.size(26.dp))
+            isOk -> Icon(VaultIcons.Check, contentDescription = null, tint = content, modifier = Modifier.size(28.dp))
+            else -> Text(
+                text = label,
+                color = content,
+                // A smaller key has a smaller digit, so none is cut at the largest text.
+                style = Ember.type.pageTitle.copy(fontSize = emberDigitSize(size).sp, lineHeight = (emberDigitSize(size) * 1.2f).sp, fontWeight = FontWeight.Medium),
+                modifier = Modifier.clearAndSetSemantics { },
+            )
         }
     }
 }

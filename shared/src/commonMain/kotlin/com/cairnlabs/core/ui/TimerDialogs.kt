@@ -2,6 +2,8 @@ package com.cairnlabs.core.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -17,12 +19,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.cairnlabs.core.format.v2.ItemV2
 import com.cairnlabs.core.gallery.TimerActions
 import com.cairnlabs.core.gallery.Timers
 import com.cairnlabs.core.notes.JournalDays
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberGroupDivider
+import com.cairnlabs.core.ui.ember.EmberSettingsRow
+import com.cairnlabs.core.ui.ember.EmberShapes
+import com.cairnlabs.core.ui.ember.EmberTrailing
+import com.cairnlabs.core.ui.ember.emberUi
 import com.cairnlabs.core.ui.theme.VaultIcons
 
 /**
@@ -41,7 +50,15 @@ internal fun timerEntries(items: List<ItemV2>): List<Pair<String, (() -> Unit)?>
 internal fun timerLine(item: ItemV2): String? {
     if (!item.hasTimer) return null
     val zone = LocalTimerActions.current?.zoneOffsetMs ?: { 0 }
-    return "Deleted for good on " + Timers.describe(item.deleteAfter, zone(item.deleteAfter))
+    return "Deleted for good on " + timerClock()(Timers.describe(item.deleteAfter, zone(item.deleteAfter)))
+}
+
+/** A timer's time as it is written: under Ember by the phone's 12 or 24 hour setting, else 24 hour. */
+@Composable
+private fun timerClock(): (String) -> String {
+    if (!emberUi()) return { it }
+    val is24 = uses24HourClock()
+    return { clockStamp(it, is24) }
 }
 
 /** The small timer badge on a tile: a soft dark disc so it reads on any picture, as the favourite star does. */
@@ -111,7 +128,10 @@ private fun DeleteAfterSheet(ids: List<com.cairnlabs.core.format.ObjectId>, time
     val today = remember { timers.today() }
     var month by remember { mutableStateOf(JournalDays.monthOf(today + 1)) }
     VaultSheet(onDismiss = timers::cancel, title = if (picking) "Delete on…" else "Delete after…") {
-        if (!picking) {
+        if (!picking && emberUi()) {
+            EmberDeleteAfterChoices(count, warning, timers, onPick = { picking = true })
+            QuietAction("Cancel", timers::cancel, Modifier.align(Alignment.CenterHorizontally))
+        } else if (!picking) {
             Text(deleteAfterPromise(count), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             warning?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp)) }
             Spacer(Modifier.size(8.dp))
@@ -129,8 +149,9 @@ private fun DeleteAfterSheet(ids: List<com.cairnlabs.core.format.ObjectId>, time
                 onSelect = { if (Timers.canPick(it, today)) day = it },
                 onMonth = { month = it },
             )
+            val clock = timerClock()
             Text(
-                day?.let { Timers.pickedLine(it, timers.now(), timers.zoneOffsetMs) } ?: "Choose a day after today.",
+                day?.let { Timers.pickedLine(it, timers.now(), timers.zoneOffsetMs, clock) } ?: "Choose a day after today.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 12.dp),
@@ -139,4 +160,21 @@ private fun DeleteAfterSheet(ids: List<com.cairnlabs.core.format.ObjectId>, time
             QuietAction("Back", { picking = false }, Modifier.align(Alignment.CenterHorizontally))
         }
     }
+}
+
+/** Ember's "Delete after…" choices: the promise, the warning in red, and the presets as one settings card. */
+@Composable
+private fun EmberDeleteAfterChoices(count: Int, warning: String?, timers: TimerActions, onPick: () -> Unit) {
+    val c = Ember.colors
+    Text(deleteAfterPromise(count), style = Ember.type.meta, color = c.textSecondary)
+    warning?.let { Text(it, style = Ember.type.meta, color = c.danger, modifier = Modifier.padding(top = 8.dp)) }
+    Spacer(Modifier.size(16.dp))
+    Column(Modifier.fillMaxWidth().clip(EmberShapes.Md).background(c.surface1)) {
+        for (preset in Timers.Preset.entries) {
+            EmberSettingsRow(preset.label, onClick = { timers.set(preset) }, icon = VaultIcons.Timer, trailing = EmberTrailing.None)
+            EmberGroupDivider()
+        }
+        EmberSettingsRow("Pick a date", onClick = onPick, icon = VaultIcons.Timer, trailing = EmberTrailing.Chevron)
+    }
+    Spacer(Modifier.size(8.dp))
 }

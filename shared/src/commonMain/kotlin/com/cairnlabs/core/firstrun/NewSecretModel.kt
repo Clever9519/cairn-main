@@ -6,7 +6,8 @@ import androidx.compose.runtime.setValue
 import com.cairnlabs.core.ui.EntryHint
 import com.cairnlabs.core.ui.SecretPurpose
 import com.cairnlabs.core.ui.choosesKindHere
-import com.cairnlabs.core.ui.entryHint
+import com.cairnlabs.core.ui.choosingCircles
+import com.cairnlabs.core.ui.freshEntryHint
 import com.cairnlabs.core.ui.repeatAutoSubmits
 import com.cairnlabs.core.ui.secretEyebrow
 import com.cairnlabs.core.ui.setupEntryBody
@@ -72,6 +73,12 @@ class NewSecretModel(
     val title: String get() = setupEntryTitle(purpose, confirming(), pattern)
     val body: String get() = setupEntryBody(purpose, confirming(), pattern)
 
+    /** P33.22: the circles a new PIN shows: six, then one more per digit, up to the longest. */
+    val pinCircles: Int get() = choosingCircles(pin?.length ?: 0).first
+
+    /** P33.22: a plus follows the circles while more digits fit. */
+    val pinPlus: Boolean get() = choosingCircles(pin?.length ?: 0).second
+
     /** The line under the dots, or null. */
     val hint: EntryHint?
         get() {
@@ -80,7 +87,7 @@ class NewSecretModel(
             if (refused() && !c && !warned && !tooShort && untouched) {
                 return EntryHint(com.cairnlabs.core.protection.DecoySetupFlow.IN_USE, com.cairnlabs.core.ui.Tone.ERROR)
             }
-            return entryHint(
+            return freshEntryHint(
                 mismatch = flow.choice.mismatch,
                 tooShort = tooShort,
                 confirming = c,

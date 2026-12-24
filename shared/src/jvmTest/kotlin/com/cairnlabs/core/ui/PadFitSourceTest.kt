@@ -1,5 +1,6 @@
 package com.cairnlabs.core.ui
 
+import androidx.compose.ui.unit.dp
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertFalse
@@ -47,5 +48,26 @@ class PadFitSourceTest {
         // P32.13: a digit key is an input, so it takes the Raised colour, which shows on the light page.
         assertTrue("else -> scheme.surfaceContainerHighest" in key)
         assertFalse("pressScale" in key, "the secret keys gain no motion (principle 4)")
+    }
+
+    @Test
+    fun onA320By568PhoneThePinPadsLastRowIsOnScreen() {
+        // P36.1: 568 dp less a 24 dp status bar and a 48 dp navigation bar, with three buttons.
+        val room = 568f - 24f - 48f
+        assertTrue(room.dp < SHORT_PAGE_BELOW, "this phone gets the short page")
+        assertTrue(KEY_LEAST >= 48.dp, "a 48 dp target at least")
+        val pads = code("SecretPads.kt")
+        assertTrue("val tight = compact || LocalShortPage.current" in pads, "the unlock screen's pad is the tight one there")
+        assertTrue("if (tight) 10.dp else 20.dp" in pads && "if (tight) 3.dp else 7.dp" in pads)
+        // Dots, the gap, four rows of the smallest keys.
+        val pinPad = 36f + 10f + 4 * (KEY_LEAST.value + 6f)
+        // The lock screen down to the pad's foot: padding, mark, gap, name, gap, status line.
+        assertTrue("Modifier.size(if (short) SHORT_MARK else 112.dp)" in code("UnlockScreens.kt"))
+        assertTrue(16f + SHORT_MARK.value + 4f + 27f + 6f + 32f + pinPad <= room, "lock screen")
+        // Setup's: padding, step bar, gap, title, the hint's room, with the cat gone and the text under the pad.
+        val setup = code("SetupScreens.kt")
+        assertTrue("if (!short) {\n            Cat(CatPose.CoveringEyes(" in setup)
+        assertTrue("if (!short) Body(setupEntryBody(purpose, page, pattern))" in setup)
+        assertTrue(16f + 32f + 4f + 44f + 80f + pinPad <= room, "setup")
     }
 }

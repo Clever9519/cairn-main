@@ -95,7 +95,7 @@ class ProtectionModel(
             "The digits take new places each time the keypad is shown and after each wrong PIN, so a glance at your thumb tells nothing."
 
         /** The Settings switch (P15.6, plan D6; settings flag bit 5), in every area alike, off by default. */
-        const val PANIC_LOCK_TITLE = "Lock by turning over"
+        const val PANIC_LOCK_TITLE = "Shake to lock"
         const val PANIC_LOCK_DETAIL =
             "Laying the phone screen down, or a hard shake, locks the open vault at once. A sound recording is saved first; a video being recorded is lost."
 

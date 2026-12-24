@@ -14,12 +14,13 @@ class Phase26CameraSourceTest {
     private fun text(path: String) = main.resolve(path).readText().replace("\r\n", "\n")
 
     @Test
-    fun thePhoneCameraIsAnIconWithItsWordsOnALongPress() {
+    fun thePhoneCameraSaysItsNameUnderItsIcon() {
         val camera = text("ui/CameraScreen.kt")
         val button = camera.substringAfter("private fun PhoneCameraButton(").substringBefore("/** The words under the phone camera button")
         assertTrue("onLongClick = { words = true }" in button)
-        assertTrue("PhoneCameraWords(shown = words)" in button, "the words show only after the long press")
-        assertTrue("PHONE_CAMERA_BUTTON" in button, "a screen reader hears the label on long press")
+        // P36.16: the new look says the name all the time; the old one only after the long press.
+        assertTrue("PhoneCameraWords(shown = ember || words)" in button)
+        assertTrue("PHONE_CAMERA_BUTTON" in button, "a screen reader hears the label on the old look's long press")
         assertFalse("PhoneCameraWords(shown = true)" in camera)
     }
 

@@ -130,7 +130,7 @@ class Main : ComponentActivity() {
 
     /**
      * Back closes the viewer while it is open (P6.3); otherwise the default, leaving the app. On Android 14 and
-     * later the gesture's progress goes to the owner's preview, if it set one (P22.4: only the viewer does).
+     * later the gesture's progress goes to the owner's preview, if it set one (P22.4 the viewer, P36.4 pages).
      */
     private val back = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() = (application as App).host.onBack()
@@ -169,6 +169,16 @@ class Main : ComponentActivity() {
     }
 
     /** While a video plays (P6.4), through the window rather than a wake lock. */
+    /** P36.13: sideways on tablets and open foldables only. */
+    private val turning = com.cairnlabs.core.ScreenTurning(this)
+    private val keepUpright: (Boolean) -> Unit = { on -> turning.keepUpright = on }
+
+    /** A fold, a turn, a resize or another display: the window stays; only whether it may turn is asked again. */
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        turning.changed()
+    }
+
     private val keepScreenOn: (Boolean) -> Unit = { on ->
         if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
@@ -234,6 +244,8 @@ class Main : ComponentActivity() {
         host.systemBars = systemBars
         host.lightSystemBars = lightSystemBars
         host.keepScreenOn = keepScreenOn
+        host.keepUpright = keepUpright
+        turning.apply()
         host.fullBrightness = fullBrightness
         host.requestPermission = askPermission
         host.launchPhoneCamera = launchPhoneCamera
@@ -336,6 +348,7 @@ class Main : ComponentActivity() {
         if (host.systemBars === systemBars) host.systemBars = null
         if (host.lightSystemBars === lightSystemBars) host.lightSystemBars = null
         if (host.keepScreenOn === keepScreenOn) host.keepScreenOn = null
+        if (host.keepUpright === keepUpright) host.keepUpright = null
         if (host.fullBrightness === fullBrightness) host.fullBrightness = null
         if (host.requestPermission === askPermission) host.requestPermission = null
         if (host.launchPhoneCamera === launchPhoneCamera) host.launchPhoneCamera = null

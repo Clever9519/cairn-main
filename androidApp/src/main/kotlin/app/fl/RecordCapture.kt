@@ -20,6 +20,8 @@ import com.cairnlabs.core.ui.LockedCameraStart
 import com.cairnlabs.core.ui.LockedRecorderScreen
 import com.cairnlabs.core.ui.lockedStart
 import com.cairnlabs.core.ui.LockedRecorderTheme
+import com.cairnlabs.core.ui.ember.EmberRoot
+import com.cairnlabs.core.ui.ember.rememberAppearance
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
 
@@ -91,6 +93,8 @@ class RecordCapture : LockedWindow() {
         val swept = mutableStateOf(app.launchSwept)
         if (!swept.value) app.vaultIo.execute { main.post { swept.value = true } }
         setContent {
+            // Ember (Android): the flag, Reduce motion and the Light / Dark / System choice, as the vault's recorder.
+            EmberRoot(rememberAppearance(app.host)) {
             // P32.4: as the vault's recorder: the phone's light or dark theme, the bundled font, bar icons to match.
             LockedRecorderTheme(
                 font = app.host.brandFont,
@@ -109,6 +113,7 @@ class RecordCapture : LockedWindow() {
                     ready = swept.value,
                     onOpenApp = ::openAppForPro,
                 )
+            }
             }
         }
     }

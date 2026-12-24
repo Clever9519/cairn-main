@@ -69,10 +69,16 @@ class FilesTabModel(
     var problem by mutableStateOf<FileProblem?>(null)
         private set
 
-    var selection by mutableStateOf<Set<ObjectId>>(emptySet())
-        private set
+    /** What is chosen, always among the rows on screen ([FilesLibrary.choice], P36.7). */
+    val selection: Set<ObjectId> get() = library.choice.ids
 
-    val selecting: Boolean get() = selection.isNotEmpty()
+    val selecting: Boolean get() = library.choice.selecting
+
+    /** The list is choosing: something is chosen, or "Select" was tapped (P36.7). */
+    val choosing: Boolean get() = library.choice.choosing
+
+    /** "Select" in the ⋮ menu (P36.7): nothing is chosen yet. */
+    fun startChoosing() = library.choice.start()
 
     /** The selected files, in the list's order. */
     val selectedItems: List<ItemV2> get() = library.rows.map { it.item }.filter { it.id in selection }
@@ -97,7 +103,6 @@ class FilesTabModel(
         fileIntoFolder()
         library.refresh()
         val present = vault.items.associateBy { it.id }
-        if (selection.any { it !in present }) selection = selection.filterTo(HashSet()) { it in present }
         reader?.let { open ->
             val now = present[open.item.id]
             when {
@@ -182,17 +187,11 @@ class FilesTabModel(
     // ---- Selection -------------------------------------------------------------------
 
     /** Long-press, and taps while selecting. */
-    fun toggle(id: ObjectId) {
-        selection = if (id in selection) selection - id else selection + id
-    }
+    fun toggle(id: ObjectId) = library.choice.toggle(id)
 
-    fun selectAll() {
-        selection = library.rows.mapTo(HashSet()) { it.item.id }
-    }
+    fun selectAll() = library.choice.all(library.rows.map { it.item.id })
 
-    fun clearSelection() {
-        selection = emptySet()
-    }
+    fun clearSelection() = library.choice.clear()
 
     // ---- Adding, and the originals ---------------------------------------------------
 
@@ -280,7 +279,7 @@ class FilesTabModel(
             val ok = !vault.isLocked && runCatching(work).isSuccess
             main {
                 if (disposed || vault.isLocked) return@main
-                if (!ok) problem = FileProblem.FOLDER_NOT_CHANGED else selection = emptySet()
+                if (!ok) problem = FileProblem.FOLDER_NOT_CHANGED else clearSelection()
                 library.refresh()
                 if (ok) onDone()
             }
@@ -340,7 +339,7 @@ class FilesTabModel(
             val ok = !vault.isLocked && runCatching(work).isSuccess
             main {
                 if (disposed || vault.isLocked) return@main
-                if (!ok) problem = FileProblem.NOT_CHANGED else selection = emptySet()
+                if (!ok) problem = FileProblem.NOT_CHANGED else clearSelection()
                 refresh()
             }
         }

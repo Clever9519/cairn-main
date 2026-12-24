@@ -38,14 +38,23 @@ struct NewSecretPage: View {
                     PageBody(text: model.body)
                     if let note = model.note { PageBody(text: note) }
                     if let note = model.screenReaderNote { NoticeLine(text: note) }
-                    hint
                     if let pin {
-                        PinDots(count: Int(pin.length), error: pin.showError).padding(.vertical, 6)
+                        // P33.22: choosing shows six circles and a plus; the repeat keeps the plain dots.
+                        if confirming {
+                            PinDots(count: Int(pin.length), error: pin.showError).padding(.vertical, 6)
+                        } else {
+                            NewPinDots(
+                                count: Int(pin.length), circles: Int(model.pinCircles), plus: model.pinPlus, error: pin.showError
+                            )
+                            .padding(.vertical, 6)
+                        }
+                        hint
                         PinPadView(
                             pad: pin, watch: watch, okEnabled: model.okEnabled, enabled: true, key: short ? 64 : 78,
                             onPress: { model.press(place: $0) }, onDelete: { model.delete() }, onOK: { model.ok() }
                         )
                     } else if let pattern {
+                        hint
                         PatternPadView(
                             pad: pattern, watch: watch, showTrail: true, enabled: true,
                             onBegin: { model.patternBegin() }, onTouch: { model.patternTouch(dot: $0) }, onEnd: { model.patternEnd() },
@@ -78,7 +87,7 @@ struct NewSecretPage: View {
         .onGeometryChange(for: Bool.self) { $0.size.height < 700 } action: { short = $0 }
     }
 
-    /// The line under the title: the strength of a new PIN as it is typed, a warning, or a mismatch.
+    /// The line by the dots: under a PIN's circles, over the pattern pad. The strength of a new PIN as it is typed, a warning, or a mismatch.
     @ViewBuilder private var hint: some View {
         if let hint = model.hint {
             VStack(spacing: 2) {

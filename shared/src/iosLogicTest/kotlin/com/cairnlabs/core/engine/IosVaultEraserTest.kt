@@ -33,11 +33,14 @@ class IosVaultEraserTest {
     fun eraseDeletesEveryKeychainItemAndTheVault() {
         AppVaults.create(files).close()
         com.cairnlabs.core.files.OriginalsChoice(files).write(offers = false)
+        // P33.22: Get Started's ticks go too, so nothing says that a vault was here.
+        com.cairnlabs.core.guide.GuideStore(files).write(com.cairnlabs.core.guide.GuideState(finished = true))
         assertTrue(files.exists(VaultPaths.LIVE))
         assertTrue(iosVaultEraser(files, keychain).erase())
         assertEquals(1, keychain.deleteAlls)
         assertTrue(keychain.items.isEmpty())
         assertTrue(com.cairnlabs.core.files.OriginalsChoice(files).offers())
+        assertFalse(files.exists(com.cairnlabs.core.guide.GuideStore.PATH))
         assertFalse(files.exists(VaultPaths.LIVE))
         assertFalse(files.exists(VaultEraser.PENDING))
     }

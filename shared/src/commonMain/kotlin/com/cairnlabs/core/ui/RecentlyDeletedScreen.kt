@@ -1,5 +1,6 @@
 package com.cairnlabs.core.ui
 
+import com.cairnlabs.core.ui.ember.EmberBarButtons
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -76,6 +77,19 @@ import com.cairnlabs.core.ui.theme.VaultDark
 import com.cairnlabs.core.ui.theme.VaultIcons
 import com.cairnlabs.core.ui.theme.pressScale
 import com.cairnlabs.core.ui.theme.tabular
+import androidx.compose.animation.ExitTransition
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberDangerText
+import com.cairnlabs.core.ui.ember.EmberDarkColors
+import com.cairnlabs.core.ui.ember.EmberEmptyState
+import com.cairnlabs.core.ui.ember.EmberMotion
+import com.cairnlabs.core.ui.ember.emberClickable
+import com.cairnlabs.core.ui.ember.emberFloating
+import com.cairnlabs.core.ui.ember.emberReduced
+import com.cairnlabs.core.ui.ember.emberUi
 
 /** The line under the title, and in the confirmations: what Recently deleted is, said plainly. */
 internal const val KEPT_FOR_30_DAYS = "Kept for 30 days, then deleted for good. Delete now to remove at once."
@@ -102,6 +116,10 @@ fun RecentlyDeletedScreen(
     var confirmEmpty by remember { mutableStateOf(false) }
     val items = model.items
     val selecting = model.selection.isNotEmpty()
+    // Ember (Android): the A: grid look (2 dp gaps), an Ember empty state, and a floating selection pill whose
+    // destructive action is danger text. Nothing here cascades or cross-fades: the tiles are the vault's own items.
+    val ember = emberUi()
+    val reduced = emberReduced()
     Column(
         modifier
             .fillMaxSize()
@@ -109,27 +127,31 @@ fun RecentlyDeletedScreen(
     ) {
         TopAppBar(
             title = { Text(if (selecting) "${model.selection.size} selected" else "Recently deleted") },
-            navigationIcon = {
+            navigationIcon = { EmberBarButtons {
                 if (selecting) {
                     VaultIconButton(onClick = model::clearSelection) { Icon(VaultIcons.Close, contentDescription = "Clear selection") }
                 } else {
                     VaultIconButton(onClick = onBack) { Icon(VaultIcons.ArrowBack, contentDescription = "Back") }
                 }
-            },
-            actions = {
+            }},
+            actions = { EmberBarButtons {
                 if (!selecting) {
                     MoreMenu(
                         enabled = items.isNotEmpty() && !model.busy,
                         entries = listOf("Empty" to { confirmEmpty = true }),
                     )
                 }
-            },
+            }},
             colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
         )
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (items.isEmpty()) {
                 StepColumn(centerVertically = true) {
-                    EmptyState(CatPose.Asleep, "Nothing here", body = "Deleted items wait here for 30 days.", bubble = VaultIcons.Delete)
+                    if (ember) {
+                        EmberEmptyState(VaultIcons.Delete, "Nothing here", pose = CatPose.Mood(CatMood.ASLEEP), body = "Deleted items wait here for 30 days.", tint = Ember.colors.tints.amber)
+                    } else {
+                        EmptyState(CatPose.Asleep, "Nothing here", body = "Deleted items wait here for 30 days.", bubble = VaultIcons.Delete)
+                    }
                 }
             } else {
                 // With large text the tiles grow, so each still has room to say its days left.
@@ -145,10 +167,11 @@ fun RecentlyDeletedScreen(
                 }
                 LazyVerticalGrid(
                     state = grid,
-                    columns = GridCells.Adaptive(minSize = tileMin),
-                    contentPadding = PaddingValues(start = 3.dp, end = 3.dp, bottom = 32.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    // Ember (Android): the Photos grid's even columns, growing with the text size as before.
+                    columns = if (emberUi()) EqualCells(minSize = tileMin * (88f / 108f)) else GridCells.Adaptive(minSize = tileMin),
+                    contentPadding = if (ember) PaddingValues(start = 2.dp, end = 2.dp, bottom = 32.dp) else PaddingValues(start = 3.dp, end = 3.dp, bottom = 32.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (ember) 2.dp else 3.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (ember) 2.dp else 3.dp),
                     // The selection bar below keeps clear of the navigation bar itself.
                     modifier = Modifier.fillMaxSize().then(if (selecting) Modifier else Modifier.navigationBarsPadding()).then(
                         // The grid ends above the navigation bar and the selection bar, so nothing covers its bottom.
@@ -156,7 +179,10 @@ fun RecentlyDeletedScreen(
                     ),
                 ) {
                     item(key = "about", span = { GridItemSpan(maxLineSpan) }) {
-                        Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(
+                            Modifier.padding(horizontal = if (ember) 16.dp else 14.dp, vertical = if (ember) 12.dp else 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (ember) 4.dp else 6.dp),
+                        ) {
                             Text(
                                 KEPT_FOR_30_DAYS,
                                 style = MaterialTheme.typography.bodyMedium,
@@ -165,7 +191,7 @@ fun RecentlyDeletedScreen(
                             Text(
                                 deletedCountLine(items.size),
                                 style = MaterialTheme.typography.bodySmall.tabular(),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (ember) Ember.colors.textTertiary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
@@ -191,7 +217,16 @@ fun RecentlyDeletedScreen(
                 }
             }
         }
-        if (selecting) {
+        if (ember) {
+            // Rises in from the bottom edge; it leaves at once, with the selection.
+            AnimatedVisibility(visible = selecting, enter = EmberMotion.riseUp(reduced), exit = ExitTransition.None) {
+                EmberDeletedSelectionBar(
+                    enabled = !model.busy,
+                    onRestore = { model.restoreSelected() },
+                    onDelete = { confirmDeleteNow = true },
+                )
+            }
+        } else if (selecting) {
             DeletedSelectionBar(
                 enabled = !model.busy,
                 onRestore = { model.restoreSelected() },
@@ -241,6 +276,39 @@ private fun DeletedSelectionBar(enabled: Boolean, onRestore: () -> Unit, onDelet
     }
 }
 
+/**
+ * Ember's selection actions (adapting.md "Grid gallery and multi-select", components.md 35): one floating pill over
+ * the canvas, Restore in primary text and Delete now as danger text, never two equal pills. Delete now still asks.
+ */
+@Composable
+private fun EmberDeletedSelectionBar(enabled: Boolean, onRestore: () -> Unit, onDelete: () -> Unit) {
+    val c = Ember.colors
+    Row(
+        Modifier
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .emberFloating(CircleShape, c.chrome)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.weight(1f).heightIn(min = 48.dp).emberClickable(CircleShape, enabled = enabled, onClick = onRestore),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                "Restore",
+                style = Ember.type.label.copy(fontSize = Ember.type.body.fontSize),
+                color = if (enabled) c.textPrimary else c.textDisabled,
+                maxLines = 1,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        EmberDangerText("Delete now", onDelete, Modifier.weight(1f), enabled = enabled)
+    }
+}
+
 @Composable
 private fun DeletedTile(
     item: ItemV2,
@@ -255,8 +323,9 @@ private fun DeletedTile(
     val haptic = LocalHapticFeedback.current
     val daysLeft = RecentlyDeleted.daysLeft(item.deletedAt, model.now())
     val label = kindName(item)
-    // As on the Photos grid (P21.5): a selected tile draws in and rounds its corners.
-    val scale by animateFloatAsState(if (selected) 0.86f else 1f, VaultMotion.move(), label = "tile scale")
+    val ember = emberUi()
+    // As on the Photos grid (P21.5): a selected tile draws in and rounds its corners (Ember: to 0.92, adapting.md).
+    val scale by animateFloatAsState(if (selected) (if (ember) 0.92f else 0.86f) else 1f, VaultMotion.move(), label = "tile scale")
     val corner by animateDpAsState(if (selected) 18.dp else 4.dp, VaultMotion.move(), label = "tile corner")
     Box(
         Modifier
@@ -287,7 +356,7 @@ private fun DeletedTile(
                     alpha = if (tiles != null && tiles.hiddenId == item.id) 0f else 1f
                 }
                 .clip(RoundedCornerShape(corner))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                .background(if (ember) Ember.colors.placeholder else MaterialTheme.colorScheme.surfaceContainerHigh),
         ) {
             val image = thumbnail.image
             if (picture && image != null) {
@@ -301,7 +370,7 @@ private fun DeletedTile(
                     if (!picture) {
                         Text(
                             label,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = if (ember) Ember.type.caption else MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -320,16 +389,19 @@ private fun DeletedTile(
             }
             // How long it has left; rose once it is nearly gone. Fixed colours: it sits on any picture.
             val soon = deletedSoon(daysLeft)
+            // Ember: status is coloured text, never a fill (components.md 17): the dark theme's danger on the same dark pill.
+            val soonInk = if (ember) EmberDarkColors.danger else VaultDark.onError
+            val soonFill = if (ember) Color.Black.copy(alpha = 0.6f) else VaultDark.error
             Text(
                 daysLeftText(daysLeft),
                 style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp).tabular(),
-                color = if (soon) VaultDark.onError else Color.White,
+                color = if (soon) soonInk else Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(6.dp)
-                    .background(if (soon) VaultDark.error else Color.Black.copy(alpha = 0.6f), CircleShape)
+                    .background(if (soon) soonFill else Color.Black.copy(alpha = 0.6f), CircleShape)
                     .padding(horizontal = 7.dp, vertical = 2.dp),
             )
         }
@@ -341,8 +413,11 @@ private fun DeletedTile(
             modifier = Modifier.align(Alignment.TopStart).padding(7.dp),
         ) {
             if (selected) {
-                Box(Modifier.size(24.dp).background(MaterialTheme.colorScheme.primary, CircleShape), contentAlignment = Alignment.Center) {
-                    Icon(VaultIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(18.dp))
+                // Ember: the check circle is the inverse of the canvas, not coral (adapting.md "Grid gallery").
+                val fill = if (ember) Ember.colors.inverse else MaterialTheme.colorScheme.primary
+                val tick = if (ember) Ember.colors.onInverse else MaterialTheme.colorScheme.onPrimary
+                Box(Modifier.size(24.dp).background(fill, CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(VaultIcons.Check, contentDescription = null, tint = tick, modifier = Modifier.size(18.dp))
                 }
             } else {
                 Box(Modifier.size(24.dp).background(Color.Black.copy(alpha = 0.25f), CircleShape).border(2.dp, Color.White, CircleShape))

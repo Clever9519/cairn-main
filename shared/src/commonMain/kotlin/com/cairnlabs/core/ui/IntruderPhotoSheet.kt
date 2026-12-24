@@ -23,10 +23,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.cairnlabs.core.intruder.IntruderPhoto
 import com.cairnlabs.core.settings.AppSettings
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberShapes
+import com.cairnlabs.core.ui.ember.emberUi
 import com.cairnlabs.core.ui.theme.VaultIcons
 
 /** The sheet's choices: Off, then each count the settings file can hold (P17.4). */
@@ -64,7 +68,26 @@ internal fun IntruderPhotoSheet(
         Text(IntruderPhoto.SHORT, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
         Spacer(Modifier.height(14.dp))
         // The one radio list (M2); no second "Off". It applies at once and stays open, so the camera card can show.
-        ListGroup(Modifier.selectableGroup()) {
+        if (emberUi()) {
+            // Ember's selection list (skill 26): the chosen count in the link colour with a check, no radio.
+            val c = Ember.colors
+            Column(Modifier.fillMaxWidth().clip(EmberShapes.Md).background(c.surface1).selectableGroup()) {
+                for (n in intruderChoices()) {
+                    val picked = n == after
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .selectable(selected = picked, role = Role.RadioButton, onClick = { if (n != after) onChoose(n) })
+                            .heightIn(min = 56.dp)
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(IntruderPhoto.choiceLabel(n), style = Ember.type.body, color = if (picked) c.link else c.textPrimary, modifier = Modifier.weight(1f))
+                        if (picked) androidx.compose.material3.Icon(VaultIcons.Check, contentDescription = null, tint = c.link, modifier = Modifier.size(22.dp))
+                    }
+                }
+            }
+        } else ListGroup(Modifier.selectableGroup()) {
             for (n in intruderChoices()) {
                 Row(
                     Modifier

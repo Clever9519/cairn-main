@@ -27,6 +27,7 @@ internal class FakeScanPlatform : ScanPlatform {
     val jpegsSeen = mutableListOf<ByteArray>()
     var pdfOk = true
     var photosDecoded = 0
+    val photoIds = mutableListOf<com.cairnlabs.core.format.ObjectId>()
     var lastSpecs: List<ScanPageSpec> = emptyList()
     val thumbnails = mutableListOf<FakeScanImage>()
     var pagesWritten = 0
@@ -47,6 +48,7 @@ internal class FakeScanPlatform : ScanPlatform {
 
     override fun decodePhoto(vault: UnlockedVaultV2, item: ItemV2): ScanImage? {
         photosDecoded++
+        photoIds += item.id
         return FakeScanImage(1654, 1240).also { decoded += it }
     }
 

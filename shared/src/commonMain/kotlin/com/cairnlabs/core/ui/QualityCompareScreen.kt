@@ -36,6 +36,8 @@ import androidx.compose.ui.unit.dp
 import com.cairnlabs.core.quality.PhotoQuality
 import com.cairnlabs.core.quality.QualityCompareModel
 import com.cairnlabs.core.quality.QualitySample
+import com.cairnlabs.core.ui.ember.emberUi
+import com.cairnlabs.core.ui.theme.DarkChrome
 import com.cairnlabs.core.ui.theme.VaultIcons
 
 /**
@@ -53,6 +55,16 @@ fun QualityCompareScreen(
 ) {
     holdBack(onClose)
     DisposableEffect(model) { onDispose { model.close() } }
+    // Ember (Android): black in both themes, so it takes the viewer's dark chrome (a cream button, readable coral).
+    if (emberUi()) DarkChrome { QualityCompare(model, onClose, onChoose) } else QualityCompare(model, onClose, onChoose)
+}
+
+@Composable
+private fun QualityCompare(
+    model: QualityCompareModel<ImageBitmap>,
+    onClose: () -> Unit,
+    onChoose: ((PhotoQuality) -> Unit)?,
+) {
     val shown = model.samples.first { it.quality == model.shown }
     Column(
         Modifier.fillMaxSize().background(Color.Black)

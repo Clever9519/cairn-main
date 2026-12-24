@@ -78,7 +78,7 @@ private struct CameraRoot: View {
             }
         }
         // The camera is dark, status bar included; the scanner's pages follow the phone.
-        .preferredColorScheme(camera.scan.reviewing ? nil : .dark)
+        .preferredColorScheme(camera.scan.reviewing && camera.scan.step != 2 ? nil : .dark)
         // Both buttons answer it, so the alert itself never does (the shared code waits for one of the two).
         .alert(camera.discardTitle, isPresented: Binding(get: { camera.discardAsked }, set: { _ in })) {
             Button(W.DISCARD, role: .destructive) { camera.discard() }

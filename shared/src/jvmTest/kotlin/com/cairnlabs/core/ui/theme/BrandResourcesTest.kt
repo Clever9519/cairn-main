@@ -142,9 +142,9 @@ class BrandResourcesTest {
     }
 
     @Test
-    fun interIsBundledInFourWeightsWithItsLicenceAndNothingElse() {
+    fun interIsBundledInSixWeightsWithItsLicenceAndNothingElse() {
         val fonts = main.resolve("assets/fonts")
-        val weights = listOf("Regular", "Medium", "SemiBold", "Bold").map { "Inter-$it.ttf" }
+        val weights = listOf("Regular", "Medium", "SemiBold", "Bold", "ExtraBold", "Black").map { "Inter-$it.ttf" }
         assertEquals((weights + "Inter_OFL.txt").sorted(), fonts.list()!!.sorted())
         for (name in weights) {
             val head = fonts.resolve(name).inputStream().use { it.readNBytes(4) }

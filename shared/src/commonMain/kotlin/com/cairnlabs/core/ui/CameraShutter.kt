@@ -44,6 +44,11 @@ import com.cairnlabs.core.format.v2.ItemV2
 import com.cairnlabs.core.gallery.ThumbnailRequests
 import com.cairnlabs.core.ui.theme.Brand
 import com.cairnlabs.core.ui.theme.pressScale
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberMotion
+import com.cairnlabs.core.ui.ember.emberPress
+import com.cairnlabs.core.ui.ember.emberUi
+import androidx.compose.ui.graphics.drawscope.Stroke
 
 /** P21.6: the shutter's outer ring, as the board's (84 dp, a 4 dp white ring). */
 internal val ShutterSize = 84.dp
@@ -77,6 +82,10 @@ internal fun shutterLook(mode: CaptureMode, counting: Boolean, recording: Boolea
 /** The shutter and the record button (P7.3; P8.3; one button since P22.9). It acts on the release, with no delay. */
 @Composable
 internal fun Shutter(look: ShutterLook, enabled: Boolean, onClick: () -> Unit, progress: Float = 0f) {
+    if (emberUi()) {
+        EmberShutter(look, enabled, onClick, progress)
+        return
+    }
     val across = animateDpAsState(look.across, VaultMotion.snappy(), label = "shutter size")
     val corner = animateDpAsState(look.corner, VaultMotion.snappy(), label = "shutter corner")
     val color = animateColorAsState(look.color, VaultMotion.fadeIn(), label = "shutter colour")
@@ -115,6 +124,12 @@ internal fun Shutter(look: ShutterLook, enabled: Boolean, onClick: () -> Unit, p
 /** A round glass button beside the shutter: pause, or a photo while recording (P8.4). */
 @Composable
 internal fun RoundControl(icon: ImageVector, description: String, enabled: Boolean, onClick: () -> Unit) {
+    if (emberUi()) {
+        EmberCameraButton(description, onClick, enabled = enabled, size = SideSize) { tint ->
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp))
+        }
+        return
+    }
     VaultIconButton(
         onClick = onClick,
         enabled = enabled,
@@ -126,12 +141,13 @@ internal fun RoundControl(icon: ImageVector, description: String, enabled: Boole
 /** Where the last shot will be: a faint square with the vault's own mark in it (P26.5, H6), before the first one. */
 @Composable
 internal fun EmptyShot(modifier: Modifier = Modifier) {
+    val ember = emberUi()
     Box(
         modifier
             .size(SideSize)
             .clip(LastShotShape)
-            .background(Color.White.copy(alpha = 0.08f))
-            .border(2.dp, Color.White.copy(alpha = 0.3f), LastShotShape),
+            .background(if (ember) EmberCameraGlass else Color.White.copy(alpha = 0.08f))
+            .border(if (ember) 1.dp else 2.dp, if (ember) Ember.colors.hairline else Color.White.copy(alpha = 0.3f), LastShotShape),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -189,7 +205,8 @@ private fun ShotLayer(item: ItemV2, thumbnails: ThumbnailRequests<ImageBitmap>, 
     val thumbnail = rememberTileThumbnail(item.id, item.thumbId, thumbnails)
     val ready = thumbnail.image != null || thumbnail.missing
     val pop = remember { Animatable(0.6f) }
-    val spec = VaultMotion.snappy<Float>()
+    val ember = emberUi()
+    val spec: androidx.compose.animation.core.FiniteAnimationSpec<Float> = if (ember) EmberMotion.springMenu() else VaultMotion.snappy()
     LaunchedEffect(ready) {
         if (ready) {
             onArrived()
@@ -206,10 +223,69 @@ private fun ShotLayer(item: ItemV2, thumbnails: ThumbnailRequests<ImageBitmap>, 
                 scaleY = pop.value
             }
             .clip(LastShotShape)
-            .background(Color(0xFF302622))
+            .background(if (ember) Ember.colors.surface2 else Color(0xFF302622))
             .border(2.dp, Color.White.copy(alpha = 0.9f), LastShotShape),
         contentAlignment = Alignment.Center,
     ) {
         thumbnail.image?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+    }
+}
+
+// ---- Ember (Android only) --------------------------------------------------------------------------------------
+
+/** Ember's shutter ring: 76 dp across with a 4 dp ring, inside the 84 dp the row keeps for it. */
+private val EmberRing = 76.dp
+private val EmberRingWidth = 4.dp
+
+/** The shape inside Ember's ring for [look]: across, corner, and whether it is the capture colour (coral). */
+private fun emberInner(look: ShutterLook): Triple<Dp, Dp, Boolean> = when (look) {
+    ShutterLook.PHOTO -> Triple(62.dp, 31.dp, false)
+    ShutterLook.COUNTING -> Triple(28.dp, 8.dp, false)
+    ShutterLook.VIDEO -> Triple(62.dp, 31.dp, true)
+    ShutterLook.RECORDING -> Triple(28.dp, 8.dp, true)
+}
+
+/**
+ * Ember's shutter (adapting.md "Camera"): a white ring with the inverse fill inside it; in Video the fill is coral, and
+ * it morphs into a 28 dp rounded square while recording (or while the timer counts). Pressed, it shrinks to 0.9 and
+ * springs back (motion.md "Press"). It acts on the release, with no delay, as before.
+ */
+@Composable
+private fun EmberShutter(look: ShutterLook, enabled: Boolean, onClick: () -> Unit, progress: Float) {
+    val c = Ember.colors
+    val (inner, round, capture) = emberInner(look)
+    val across = animateDpAsState(inner, EmberMotion.springIndicator(), label = "shutter size")
+    val corner = animateDpAsState(round, EmberMotion.springIndicator(), label = "shutter corner")
+    val color = animateColorAsState(if (capture) c.coral else c.inverse, EmberMotion.quick(), label = "shutter colour")
+    val ring = c.inverse
+    Box(
+        Modifier
+            .size(ShutterSize)
+            .emberPress(enabled, pressed = SHUTTER_PRESSED)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.5f }
+            .clip(CircleShape)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = look.says },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.size(EmberRing)) {
+            val width = EmberRingWidth.toPx()
+            drawCircle(ring, radius = size.minDimension / 2 - width / 2, style = Stroke(width))
+            // Auto scan's ring (P34.5), in coral over the white one, from the top round to full.
+            if (progress > 0f) {
+                drawArc(
+                    c.coral,
+                    startAngle = -90f,
+                    sweepAngle = 360f * progress.coerceAtMost(1f),
+                    useCenter = false,
+                    topLeft = Offset(width / 2f, width / 2f),
+                    size = Size(size.width - width, size.height - width),
+                    style = Stroke(width, cap = androidx.compose.ui.graphics.StrokeCap.Round),
+                )
+            }
+            val side = across.value.toPx()
+            val r = corner.value.toPx().coerceIn(0f, side / 2)
+            drawRoundRect(color.value, Offset(center.x - side / 2, center.y - side / 2), Size(side, side), CornerRadius(r))
+        }
     }
 }

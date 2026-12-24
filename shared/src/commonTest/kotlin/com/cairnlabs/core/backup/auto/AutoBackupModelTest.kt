@@ -17,6 +17,13 @@ import com.cairnlabs.core.engine.v2.deleteDecoy
 import com.cairnlabs.core.engine.v2.setUpDecoy
 import com.cairnlabs.core.io.FailingFileSystem
 import com.cairnlabs.core.io.MemoryFileSystem
+import com.cairnlabs.core.ui.BackupChanges
+import com.cairnlabs.core.ui.RingKind
+import com.cairnlabs.core.ui.backupChanges
+import com.cairnlabs.core.ui.backupPageView
+import com.cairnlabs.core.ui.backupParts
+import com.cairnlabs.core.ui.backupRing
+import com.cairnlabs.core.ui.beforeFirstBackup
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -654,6 +661,67 @@ class AutoBackupModelTest {
             },
         )
         TestVaultsV2.open(fs).use { v -> sets.afterUnlock(v); assertTrue(sets.owns(v), "the owner is unaffected") }
+    }
+
+    /** P36.8: what the one Backup page is drawn from, in this area: the ring and every part, at each step of a try to turn Drive on. */
+    private fun backupPagesOf(vault: UnlockedVaultV2, connect: (AutoBackupModel) -> Unit): List<Any?> {
+        val m = model(vault)
+        fun shown(): List<Any?> {
+            val view = backupPageView(
+                m, now, wordsSaved = vault.wordsSaved, changes = backupChanges(vault, now), sync = null,
+                wordsRow = true, qualityRow = vault.activeSync != null, driveListRow = true, reminderRow = true,
+            )
+            return listOf(backupRing(view), backupParts(view), view.message, beforeFirstBackup(view))
+        }
+        val pages = mutableListOf<List<Any?>>(shown())
+        m.turnDriveOn()
+        pages.add(shown())
+        connect(m)
+        pages.add(shown())
+        m.refresh()
+        pages.add(shown())
+        return pages
+    }
+
+    /** P36.8: a rename adds no item, so only the sealed head tells that the folder lacks it. */
+    @Test
+    fun theRingIsNotWholeAfterAChangeThatOnlyWentIntoTheSealedHead() = withOwner { v ->
+        val m = model(v)
+        platform.picks += folderA
+        m.turnFolderOn()
+        val album = v.createAlbum("One", now)
+        sets.sealNow(v)
+        fun ringNow() = backupRing(backupPageView(m, now, wordsSaved = true, changes = BackupChanges())).kind
+        store.update { s -> s.copy(folder = s.folder?.copy(headGenerationThere = sets.sealedGeneration(v), lastSuccessAt = now, lastAttemptAt = now)) }
+        m.refresh()
+        assertEquals(RingKind.SAFE, ringNow())
+        v.renameAlbum(album.id, "Two")
+        sets.sealNow(v)
+        assertEquals(RingKind.BEHIND, ringNow())
+    }
+
+    @Test
+    fun aDecoysBackupPageIsThatOfAnyVaultWithBackupOff() {
+        // Any vault: backup off, and a sign-in that did not work.
+        val any = TestVaultsV2.create(MemoryFileSystem()).use { v ->
+            addPhoto(v, 1)
+            backupPagesOf(v) { m ->
+                platform.authorizeFails = true
+                m.confirmDriveNotice()
+                platform.authorizeFails = false
+            }
+        }
+        val owners = listOf<(UnlockedVaultV2) -> Unit>(
+            { },
+            { v ->
+                val m = model(v)
+                platform.picks += folderA
+                m.turnFolderOn()
+                driveOn(m)
+                store.update { s -> s.copy(drive = s.drive?.copy(lastProblem = Problem.SIGNED_OUT), oldDriveSet = OldDriveSet(account, "ab".repeat(16))) }
+            },
+        )
+        for (owner in owners) withDecoyOn(owner, decoy = { d -> assertEquals(any, backupPagesOf(d) { m -> m.confirmDriveNotice() }) })
     }
 
     /** P35.27: nothing on the phone says whose a backup would be, and still only the main vault can turn one on. */

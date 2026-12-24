@@ -54,6 +54,9 @@ if (providers.gradleProperty("vault.allowScreenshots").isPresent) {
     }
 }
 
+/** P36.15: the debug build made for trying the new design on a phone (see buildTypes below). */
+val newLook: Boolean = providers.gradleProperty("vault.debugIdSuffix").orNull == ".newlook"
+
 val uploadKey = UploadKey(
     storeFile = providers.gradleProperty(UploadKey.PROP_STORE_FILE).orNull,
     storePassword = providers.gradleProperty(UploadKey.PROP_STORE_PASSWORD).orNull,
@@ -107,6 +110,9 @@ android {
             // P11.4: `-Pvault.debugIdSuffix=.test` installs a debug build beside the release app on a phone,
             // as "Cairn test", without touching its vault. Without it the debug id is unchanged.
             providers.gradleProperty("vault.debugIdSuffix").orNull?.let { applicationIdSuffix = it }
+            // P36.15: `-Pvault.debugIdSuffix=.newlook` is Owner's try-out of the new design, beside "Cairn test": its own
+            // name (src/newlook), and not debuggable, since a debuggable app stutters and movement is what is being judged.
+            if (newLook) isDebuggable = false
         }
         release {
             // P13.1: never capturable. Not read from any property; the task graph check below refuses the property too.
@@ -122,6 +128,8 @@ android {
             )
         }
     }
+
+    if (newLook) sourceSets.getByName("debug").res.setSrcDirs(listOf("src/newlook/res"))
 
     buildFeatures {
         compose = true

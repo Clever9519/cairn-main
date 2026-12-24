@@ -1,5 +1,6 @@
 package com.cairnlabs.core.ui
 
+import com.cairnlabs.core.ui.ember.EmberBarButtons
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -50,6 +51,9 @@ import com.cairnlabs.core.history.HistoryEvent
 import com.cairnlabs.core.history.HistoryKind
 import com.cairnlabs.core.history.HistoryText
 import com.cairnlabs.core.history.UnlockHistoryModel
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberShapes
+import com.cairnlabs.core.ui.ember.emberUi
 import com.cairnlabs.core.ui.theme.VaultIcons
 
 /** The phone's time of day in its own style, for a history row. */
@@ -119,12 +123,17 @@ fun UnlockHistoryPage(
     ) {
         LargeFlexibleTopAppBar(
             title = { Text(HistoryText.ROW_TITLE) },
-            navigationIcon = { VaultIconButton(onClick = onBack) { Icon(VaultIcons.ArrowBack, contentDescription = "Back") } },
+            navigationIcon = { EmberBarButtons { VaultIconButton(onClick = onBack) { Icon(VaultIcons.ArrowBack, contentDescription = "Back") } }},
             scrollBehavior = appBar,
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface,
-                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-            ),
+            colors = if (emberUi()) {
+                // Ember: the title sits on the canvas; no fill when the list scrolls under it.
+                TopAppBarDefaults.topAppBarColors(containerColor = Ember.colors.bg, scrolledContainerColor = Ember.colors.bg)
+            } else {
+                TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                )
+            },
         )
         Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 16.dp).navigationBarsPadding().padding(bottom = 32.dp)) {
@@ -150,7 +159,7 @@ fun UnlockHistoryPage(
                 when {
                     events == null -> Unit
                     events.isEmpty() -> EmptyState(
-                        pose = CatPose.Asleep,
+                        pose = catPose(CatPose.Asleep, CatMood.ASLEEP),
                         title = HistoryText.EMPTY_ON,
                         body = "New unlocks and wrong tries will show here.",
                         rises = false,
@@ -167,7 +176,8 @@ fun UnlockHistoryPage(
                         }
                         val now = remember(events) { nowMs() }
                         for (day in historyDays(events, now, ::localOffsetMs)) {
-                            Text(
+                            // Ember: each day is a section label over its card (skill 29); the entries hold still.
+                            if (emberUi()) GroupLabel(day.label) else Text(
                                 day.label,
                                 style = MaterialTheme.typography.titleSmall,
                                 modifier = Modifier.padding(start = 4.dp, top = 12.dp, bottom = 8.dp),
@@ -181,7 +191,7 @@ fun UnlockHistoryPage(
                             { confirmClear = true },
                             Modifier.padding(top = 12.dp),
                             enabled = !model.clearing,
-                            color = MaterialTheme.colorScheme.error,
+                            color = if (emberUi()) Ember.colors.danger else MaterialTheme.colorScheme.error,
                         )
                     }
                 }
@@ -199,7 +209,8 @@ private fun Limits() {
             limit,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp),
+            // P36.8, Ember: every line starts on the same edge, short ones too.
+            modifier = (if (emberUi()) Modifier.fillMaxWidth() else Modifier).padding(horizontal = 4.dp, vertical = 3.dp),
         )
     }
 }
@@ -234,7 +245,7 @@ private fun HistoryRow(event: HistoryEvent, photo: ItemV2?, model: UnlockHistory
     }
     // P17.4: the photo this try took, under its row, small; a tap on the row shows it larger.
     if (photo != null) {
-        Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(start = 68.dp, bottom = 12.dp)) {
+        Box(Modifier.fillMaxWidth().background(if (emberUi()) Ember.colors.surface1 else MaterialTheme.colorScheme.surfaceContainer).padding(start = 68.dp, bottom = 12.dp)) {
             IntruderThumbnail(photo, model, 64.dp)
         }
     }
@@ -266,10 +277,11 @@ private fun IntruderThumbnail(photo: ItemV2, model: UnlockHistoryModel, size: Dp
             lease = null
         }
     }
+    val ember = emberUi()
     Box(
         (if (size != null) Modifier.size(size) else Modifier.fillMaxWidth().aspectRatio(1f))
-            .clip(RoundedCornerShape(if (size != null) 12.dp else 20.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clip(if (ember) (if (size != null) EmberShapes.Sm else EmberShapes.Lg) else RoundedCornerShape(if (size != null) 12.dp else 20.dp))
+            .background(if (ember) Ember.colors.surface2 else MaterialTheme.colorScheme.surfaceContainerHigh)
             .semantics { contentDescription = HistoryText.PHOTO_TAKEN },
     ) {
         lease?.value?.let { image ->

@@ -39,11 +39,11 @@ class IosCamera internal constructor(
 ) {
     private val model = handoff.camera
 
-    /** The scanner of this camera (Doc scan), and its pages. */
-    val scan = IosScan(handoff)
-
     /** The corner's picture comes from a grid model of its own: SwiftUI pictures, leased while shown. */
     private val gallery = host.newSwiftGallery(vault)
+
+    /** The scanner of this camera (Doc scan), and its pages. */
+    val scan = IosScan(handoff, vault, gallery)
     private var closed = false
 
     init {

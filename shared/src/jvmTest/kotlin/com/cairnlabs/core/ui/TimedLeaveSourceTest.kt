@@ -31,7 +31,8 @@ class TimedLeaveSourceTest {
     fun theToastAndTheUndoBarUseIt() {
         val toast = body("fun Toast(")
         assertTrue("rememberTimedLeave(TOAST_MS)" in toast && "alpha = leaving.value" in toast)
-        val undo = body("internal fun UndoBar(")
+        assertTrue("UndoPill(" in body("internal fun UndoBar("))
+        val undo = body("internal fun UndoPill(")
         assertTrue("rememberTimedLeave(countdown.remainingMs, key = countdown)" in undo && "alpha = leaving.value" in undo)
         assertFalse("AnimatedVisibility" in toast || "AnimatedVisibility" in undo, "an exit transition would outlive a lock")
     }

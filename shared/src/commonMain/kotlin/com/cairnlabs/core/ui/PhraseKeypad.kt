@@ -29,6 +29,21 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cairnlabs.core.setup.PhraseEntry
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.remember
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.emberFloating
+import com.cairnlabs.core.ui.ember.emberUi
 
 /**
  * The app's own keypad for typing recovery words (P5.2, spec §14): no
@@ -68,7 +83,9 @@ fun PhraseKeypad(
                     entry.clear()
                     onWord(word)
                 }
-                if (word == exact) {
+                if (emberUi()) {
+                    EmberWordChip(word, exact = word == exact, onClick = take)
+                } else if (word == exact) {
                     Button(
                         onClick = take,
                         shapes = ButtonDefaults.shapes(),
@@ -123,6 +140,10 @@ private val ROWS = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
 
 @Composable
 private fun LetterKey(label: String, enabled: Boolean, modifier: Modifier, description: String? = null, onClick: () -> Unit) {
+    if (emberUi()) {
+        EmberLetterKey(label, enabled, modifier, description, onClick)
+        return
+    }
     Surface(
         onClick = onClick,
         enabled = enabled,
@@ -138,5 +159,55 @@ private fun LetterKey(label: String, enabled: Boolean, modifier: Modifier, descr
                 color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
             )
         }
+    }
+}
+
+/** The ink of an Ember press: white or black at 8%. A ripple only: the keys never change size or shape. */
+@Composable
+private fun emberInk(): Color = (if (Ember.colors.isDark) Color.White else Color.Black).copy(alpha = 0.08f)
+
+/**
+ * Ember's word chip (Android): a pill, the whole word in the inverse fill with a tick, the others outlined. No press
+ * scale or shape change: nothing here moves for what is typed.
+ */
+@Composable
+private fun EmberWordChip(word: String, exact: Boolean, onClick: () -> Unit) {
+    val c = Ember.colors
+    val content = if (exact) c.onInverse else c.textPrimary
+    Row(
+        Modifier.height(36.dp)
+            .clip(CircleShape)
+            .then(if (exact) Modifier.background(c.inverse, CircleShape) else Modifier.border(1.dp, c.outline, CircleShape))
+            .clickable(remember { MutableInteractionSource() }, ripple(color = emberInk()), role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (exact) {
+            Icon(VaultIcons.Check, contentDescription = null, tint = content, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+        }
+        Text(word, color = content, style = Ember.type.label.copy(fontWeight = FontWeight.Medium))
+    }
+}
+
+/** Ember's letter key (Android): raised chrome in an 8 dp corner, the letter in the text colour, greyed when it starts no word. */
+@Composable
+private fun EmberLetterKey(label: String, enabled: Boolean, modifier: Modifier, description: String?, onClick: () -> Unit) {
+    val c = Ember.colors
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        modifier.height(48.dp)
+            .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)
+            .emberFloating(shape, if (enabled) c.chromeRaised else c.surface2)
+            .clip(shape)
+            .clickable(remember { MutableInteractionSource() }, ripple(color = emberInk()), enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            modifier = if (description != null) Modifier.clearAndSetSemantics { } else Modifier,
+            text = label,
+            fontSize = 18.sp,
+            color = if (enabled) c.textPrimary else c.textDisabled,
+        )
     }
 }

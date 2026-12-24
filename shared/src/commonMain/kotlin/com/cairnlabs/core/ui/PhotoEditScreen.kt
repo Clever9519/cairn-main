@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -32,6 +35,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -50,6 +54,11 @@ import com.cairnlabs.core.edit.CropAspect
 import com.cairnlabs.core.edit.CropHandle
 import com.cairnlabs.core.edit.NormRect
 import com.cairnlabs.core.edit.PhotoEditModel
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberCircleButton
+import com.cairnlabs.core.ui.ember.EmberShapes
+import com.cairnlabs.core.ui.ember.emberClickable
+import com.cairnlabs.core.ui.ember.emberUi
 import com.cairnlabs.core.ui.theme.DarkChrome
 import com.cairnlabs.core.ui.theme.VaultIcons
 import kotlin.math.hypot
@@ -88,11 +97,21 @@ fun PhotoEditScreen(
     holdBack(close)
     // P12.3b K2: after a Replace the original is in Recently deleted; the editor closes on the new photo.
     if (model.replaced && model.savedAnyway == null) LaunchedEffect(Unit) { onClose() }
+    val ember = emberUi()
     DarkChrome {
         Column(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
-            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                VaultIconButton(onClick = close, enabled = !model.busy) { Icon(VaultIcons.Close, contentDescription = "Cancel", tint = Color.White) }
-                Text(if (onUseCrop != null) "Crop for sharing" else "Edit", color = Color.White, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(start = 4.dp))
+            Row(Modifier.fillMaxWidth().padding(start = if (ember) 8.dp else 4.dp, end = 12.dp, top = if (ember) 4.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (ember) {
+                    EmberCircleButton(VaultIcons.Close, "Cancel", close, enabled = !model.busy, fill = EMBER_EDIT_FILL, tint = Color.White)
+                } else {
+                    VaultIconButton(onClick = close, enabled = !model.busy) { Icon(VaultIcons.Close, contentDescription = "Cancel", tint = Color.White) }
+                }
+                Text(
+                    if (onUseCrop != null) "Crop for sharing" else "Edit",
+                    color = Color.White,
+                    style = if (ember) Ember.type.listTitle else MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f).padding(start = if (ember) 12.dp else 4.dp),
+                )
                 if (onUseCrop != null) {
                     VaultButton(
                         onClick = { onUseCrop(com.cairnlabs.core.edit.CropMath.unrotate(model.crop, model.rotation), model.rotation) },
@@ -123,23 +142,28 @@ fun PhotoEditScreen(
                 Modifier.fillMaxWidth().padding(top = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
             ) {
-                BarAction(
-                    VaultIcons.RotateRight,
-                    "Turn",
-                    model::rotateRight,
-                    Modifier.widthIn(min = 72.dp),
-                    enabled = !model.busy,
-                    tint = Color.White,
-                    description = "Turn a quarter clockwise",
-                )
-                BarAction(
-                    VaultIcons.RestartAlt,
-                    "Reset",
-                    model::reset,
-                    Modifier.widthIn(min = 72.dp),
-                    enabled = model.changed && !model.busy,
-                    tint = Color.White,
-                )
+                if (ember) {
+                    EmberEditTool(VaultIcons.RotateRight, "Turn", model::rotateRight, enabled = !model.busy, description = "Turn a quarter clockwise")
+                    EmberEditTool(VaultIcons.RestartAlt, "Reset", model::reset, enabled = model.changed && !model.busy)
+                } else {
+                    BarAction(
+                        VaultIcons.RotateRight,
+                        "Turn",
+                        model::rotateRight,
+                        Modifier.widthIn(min = 72.dp),
+                        enabled = !model.busy,
+                        tint = Color.White,
+                        description = "Turn a quarter clockwise",
+                    )
+                    BarAction(
+                        VaultIcons.RestartAlt,
+                        "Reset",
+                        model::reset,
+                        Modifier.widthIn(min = 72.dp),
+                        enabled = model.changed && !model.busy,
+                        tint = Color.White,
+                    )
+                }
             }
             Text(
                 if (onUseCrop != null) {
@@ -150,8 +174,8 @@ fun PhotoEditScreen(
                     "Saved as a new JPEG, without location, camera details or other metadata. The original stays unless you replace it."
                 },
                 color = Color.White.copy(alpha = 0.7f),
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                style = if (ember) Ember.type.help else MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = if (ember) 12.dp else 8.dp),
             )
         }
     }
@@ -259,7 +283,11 @@ private fun CropArea(model: PhotoEditModel, image: ImageBitmap) {
         val density = LocalDensity.current
         val handleRadius = with(density) { 28.dp.toPx() }
         // A turn is drawn turning (P22 B11): the layout is already the new one and the layer settles into it.
-        Box(Modifier.size(boxW, boxH).turnSettle((model.rotation / 90) and 3, image.width, image.height, Unit)) {
+        // The new look turns a layer as large as the space, so the page is fitted to the space all the way round.
+        val settle = Modifier.turnSettle((model.rotation / 90) and 3, image.width, image.height, Unit)
+        val ember = com.cairnlabs.core.ui.ember.emberUi()
+        Box(if (ember) Modifier.fillMaxSize().then(settle) else Modifier, contentAlignment = Alignment.Center) {
+        Box(Modifier.size(boxW, boxH).then(if (ember) Modifier else settle)) {
             // Drawn before the turn at the turned box's size swapped, then turned into place.
             val sideways = model.rotation % 180 != 0
             Image(
@@ -323,6 +351,7 @@ private fun CropArea(model: PhotoEditModel, image: ImageBitmap) {
                 }
             }
         }
+        }
     }
 }
 
@@ -338,4 +367,28 @@ private fun handleAt(at: Offset, crop: NormRect, width: Float, height: Float, ra
     if (hypot(nearest.second.x - at.x, nearest.second.y - at.y) <= radius) return nearest.first
     val inside = at.x in crop.left * width..crop.right * width && at.y in crop.top * height..crop.bottom * height
     return if (inside) CropHandle.MOVE else null
+}
+
+/** The fill of Ember's round tools over the editor's black. */
+private val EMBER_EDIT_FILL = Color.White.copy(alpha = 0.12f)
+
+/** Ember's Turn and Reset: a round tool with its word under it, the whole of it one button. */
+@Composable
+private fun EmberEditTool(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit, enabled: Boolean, description: String? = null) {
+    val said = description ?: label
+    Column(
+        Modifier
+            .widthIn(min = 72.dp)
+            .emberClickable(EmberShapes.Md, enabled = enabled, onClick = onClick)
+            .semantics { contentDescription = said }
+            .padding(vertical = 6.dp)
+            .alpha(if (enabled) 1f else 0.4f),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.size(48.dp).background(EMBER_EDIT_FILL, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(label, style = Ember.type.caption, color = Color.White)
+    }
 }

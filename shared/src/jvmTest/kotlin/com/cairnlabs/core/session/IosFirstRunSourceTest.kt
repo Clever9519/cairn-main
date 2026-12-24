@@ -32,7 +32,7 @@ class IosFirstRunSourceTest {
 
     @Test
     fun everyScreenIsThere() {
-        for (name in listOf("AppRoot.swift", "Pads.swift", "Pages.swift", "NewSecretPage.swift", "SetupView.swift", "Words.swift", "UnlockView.swift", "Recovery.swift")) {
+        for (name in listOf("AppRoot.swift", "Pads.swift", "Pages.swift", "NewSecretPage.swift", "SetupView.swift", "Words.swift", "UnlockView.swift", "Recovery.swift", "ProofPage.swift")) {
             assertTrue(name in swift, name)
         }
     }
@@ -131,7 +131,7 @@ class IosFirstRunSourceTest {
     @Test
     fun everyViewThatReadsKotlinReadsItsWatch() {
         val all = swift.values.joinToString("\n")
-        for (view in listOf("struct NewSecretPage", "struct PinPadView", "struct PatternPadView", "struct WordEntryPage", "struct WordEntry:", "struct RestoredView", "struct WordsPage")) {
+        for (view in listOf("struct NewSecretPage", "struct PinPadView", "struct PatternPadView", "struct WordEntryPage", "struct WordEntry:", "struct RestoredView", "struct WordsPage", "struct ProofPage")) {
             val body = all.substringAfter(view).substringAfter("var body: some View {").trimStart()
             assertTrue(body.startsWith("let _ = watch.tick") || body.startsWith("let _ = model.watch.tick"), view)
         }
@@ -160,5 +160,43 @@ class IosFirstRunSourceTest {
         val unlock = swift.getValue("UnlockView.swift")
         assertEquals(1, Regex("useFaceId\\(\\)").findAll(unlock).count())
         assertTrue("model.useFaceId() } label:" in unlock.replace("\n", " ").replace(Regex("\\s+"), " ") || "{ model.useFaceId() }" in unlock)
+    }
+
+    /** P33.22: onboarding, as approved 2026-12-24. */
+    @Test
+    fun onboardingHasFivePagesAndSkipsOnTheFirstFour() {
+        val setup = swift.getValue("SetupView.swift")
+        val welcome = setup.substringAfter("private struct WelcomeView").substringBefore("private struct OnboardingPageView")
+        assertEquals((0..4).toList(), Regex("pageView\\((\\d), shown: page\\)\\.tag\\(\\1\\)").findAll(welcome).map { it.groupValues[1].toInt() }.toList())
+        assertTrue("let last = words.ONBOARDING.count - 1" in welcome)
+        val skip = welcome.substringAfter("Button(words.SKIP)").substringBefore("TabView")
+        assertTrue("flow.continueFromWelcome()" in skip && ".disabled(page >= last)" in skip && ".accessibilityHidden(page >= last)" in skip)
+        assertEquals(2, Regex("flow\\.continueFromWelcome\\(\\)").findAll(welcome).count(), "Skip and Create My Vault")
+    }
+
+    @Test
+    fun theBackupButtonIsOnTheFirstPageOnly() {
+        val setup = swift.getValue("SetupView.swift")
+        assertTrue("let restore = page == 0 && firstRun.sessions.canRestore" in setup)
+        assertEquals(1, Regex("startRestore\\(\\)").findAll(setup).count())
+        assertTrue("notice: first ? firstRun.nav.setupNotice : nil" in setup, "the notices stay on page 1")
+        assertTrue("discarded: first && model.session.flow.phraseDiscarded" in setup)
+    }
+
+    @Test
+    fun theArtIsSilentAndTheCatStandsStill() {
+        val setup = swift.getValue("SetupView.swift")
+        val art = setup.substringAfter("OnboardingArt(index: index").substringBefore("Text(page.title)")
+        assertTrue(".accessibilityHidden(true)" in art)
+        assertTrue("textSize.isAccessibilitySize ? nil : (short ? 140 : 204)" in setup)
+        assertTrue(".accessibilityAddTraits(.isHeader)" in setup && ".accessibilityElement(children: .combine)" in setup)
+        val cat = code(root.resolve("iosApp/Cairn/MoodCat.swift"))
+        assertTrue("accessibilityReduceMotion" in cat && "reduceMotion: reduceMotion" in cat)
+        assertTrue("paused: !moving" in cat && "1.0 / 30.0" in cat)
+        assertTrue("onScreen && active && appActive" in cat)
+        assertTrue("willResignActiveNotification" in cat && ".onDisappear { onScreen = false }" in cat)
+        assertTrue(".accessibilityHidden(true)" in cat)
+        assertTrue("CatPieces.of(mood)" in cat, "the paths are made once")
+        assertFalse("Path(" in cat.substringBefore("private enum CatPieces").substringAfter("struct MoodCat"), "not each frame")
     }
 }

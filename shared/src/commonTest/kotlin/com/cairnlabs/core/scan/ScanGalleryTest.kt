@@ -2,7 +2,9 @@ package com.cairnlabs.core.scan
 
 import com.cairnlabs.core.crypto.VaultCrypto
 import com.cairnlabs.core.engine.v2.AppVaults
+import com.cairnlabs.core.engine.v2.NewItemV2
 import com.cairnlabs.core.engine.v2.UnlockedVaultV2
+import com.cairnlabs.core.format.v2.ItemV2
 import com.cairnlabs.core.imports.PickResult
 import com.cairnlabs.core.io.MemoryFileSystem
 import kotlin.test.AfterTest
@@ -194,6 +196,107 @@ class ScanGalleryTest {
         m.edit(m.session.pages.single().id)
         m.retake()
         assertFalse(m.canPickPhotos, "a retake takes a shot, not photos")
+    }
+
+    // ---- "From the Vault" (iPhone, build 18) ----
+
+    private fun photo(name: String) = vault.addItem(
+        NewItemV2(ItemV2.MEDIA_PHOTO, "image/jpeg", createdAt = 1, addedAt = 1, originalName = name, width = 4, height = 3),
+        com.cairnlabs.core.camera.arraySource(ByteArray(8)), null,
+    )
+
+    @Test
+    fun vaultPhotosBecomePagesInTheOrderChosenAndStayInTheVault() {
+        val m = model(withGallery = true)
+        val a = photo("a.jpg")
+        val b = photo("b.jpg")
+        m.shoot(1)
+        m.chooseFromVault(true)
+        assertTrue(m.choosing)
+        assertFalse(m.canPickPhotos, "one picker at a time")
+        m.addVaultPhotos(listOf(b, a))
+        assertFalse(m.choosing, "choosing closes the list")
+        assertEquals(3, m.pageCount, "they count at once")
+        runWork()
+        assertEquals(3, m.session.pages.size)
+        assertEquals(listOf(b.id, a.id), platform.photoIds)
+        assertEquals(setOf(a.id, b.id), vault.items.map { it.id }.toSet(), "the originals stay")
+        assertNull(m.pickNote)
+    }
+
+    @Test
+    fun onlyTheVaultPhotosThatFitAreOpened() {
+        val m = model()
+        repeat(29) { m.shoot(1) }
+        m.chooseFromVault(true)
+        m.addVaultPhotos(listOf(photo("a.jpg"), photo("b.jpg")))
+        runWork()
+        assertEquals(30, m.session.pages.size)
+        assertEquals(1, platform.photosDecoded)
+        assertEquals("Only 30 pages fit in one scan; 1 photo was left out.", m.pickNote)
+    }
+
+    @Test
+    fun aScanThatEndsWithTheListOpenAddsNothing() {
+        val m = model()
+        val a = photo("a.jpg")
+        m.chooseFromVault(true)
+        m.end()
+        assertFalse(m.choosing)
+        m.addVaultPhotos(listOf(a))
+        runWork()
+        assertEquals(0, platform.photosDecoded)
+        assertEquals(0, m.session.pages.size)
+    }
+
+    /** P36.9 with "From the Vault": photos added end a waiting Undo, and the one-window editor then holds them. */
+    @Test
+    fun photosAddedInTheOneWindowEditorEndAnUndoAndCanBeUndoneThemselves() {
+        val m = model().apply { oneWindow = true }
+        m.shoot(1)
+        m.review()
+        m.deletePage()
+        assertEquals(ScanStep.CAMERA, m.step, "the only page went")
+        assertTrue(m.undo != null && m.session.hasWaiting)
+        m.chooseFromVault(true)
+        assertTrue(m.undo != null, "opening the list changes nothing yet")
+        m.addVaultPhotos(listOf(photo("a.jpg"), photo("b.jpg")))
+        assertNull(m.undo)
+        assertFalse(m.session.hasWaiting, "the deleted page is wiped")
+        runWork()
+        assertEquals(2, m.session.pages.size)
+        assertEquals(m.session.pages.first().id, m.selectedId)
+        m.review()
+        assertEquals(ScanStep.EDIT, m.step, "no Pages page")
+        val ids = m.session.pages.map { it.id }
+        m.deletePage()
+        assertEquals(1, m.pageCount)
+        assertTrue(m.undoLast())
+        assertEquals(ids, m.session.pages.map { it.id })
+    }
+
+    /** On iPhone the camera goes on behind a picker: Auto scan must not take what lies there. */
+    @Test
+    fun noFrameIsLookedAtUnderAPicker() {
+        var looks = 0
+        platform.net = { FakeCornerNet { looks++; null } }
+        val m = model()
+        m.docScanOpen(true)
+        runWork()
+        fun looked(): Boolean {
+            val before = looks
+            m.analyse(com.cairnlabs.core.camera.ScanFrame(IntArray(64 * 64), 64, 64, 0, false, 0))
+            return looks > before
+        }
+        assertTrue(looked(), "on the camera, frames are looked at")
+        m.pickPhotos()
+        assertFalse(looked(), "under Apple's picker")
+        gallery.answer!!(PickResult.Cancelled)
+        assertTrue(looked())
+        m.chooseFromVault(true)
+        assertFalse(looked(), "under the vault's list")
+        m.chooseFromVault(false)
+        assertTrue(looked())
     }
 
     @Test

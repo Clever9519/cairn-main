@@ -58,6 +58,10 @@ import com.cairnlabs.core.ui.theme.VaultIcons
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import androidx.compose.foundation.border
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberMotion
+import com.cairnlabs.core.ui.ember.emberUi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -219,8 +223,10 @@ internal fun PreviewArea(
             }
         }
         FocusOverlay(model, mark, cover)
-        val dim by animateFloatAsState(if (blink) 0.7f else 0f, tween(if (blink) 40 else 160), label = "blink")
-        if (dim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim)))
+        // Ember (Android only): the shutter's quick white flash, 80 ms (adapting.md "Camera"); else the old black blink.
+        val flash = emberUi()
+        val dim by animateFloatAsState(if (blink) 0.7f else 0f, if (flash) EmberMotion.quick(if (blink) 40 else 80) else tween(if (blink) 40 else 160), label = "blink")
+        if (dim > 0f) Box(Modifier.fillMaxSize().background((if (flash) Color.White else Color.Black).copy(alpha = if (flash) dim * 0.6f else dim)))
         PreviewCurtain(model)
     }
 }
@@ -263,6 +269,21 @@ private fun PreviewCurtain(model: CameraModel) {
 /** "Focus locked", at the top of the picture (P8.4). */
 @Composable
 internal fun FocusLockedPill(modifier: Modifier = Modifier) {
+    if (emberUi()) {
+        // Ember: a floating glass pill, the lock in coral (it holds what the camera captures).
+        Row(
+            modifier
+                .background(EmberCameraGlass, CircleShape)
+                .border(1.dp, Ember.colors.hairline, CircleShape)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(VaultIcons.Lock, contentDescription = null, tint = Ember.colors.coralText, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.size(6.dp))
+            Text("Focus locked", color = Color.White, style = Ember.type.caption)
+        }
+        return
+    }
     Row(
         modifier.background(Brand.Ember, CircleShape).padding(horizontal = 12.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -283,7 +304,7 @@ private fun LevelHint(roll: Float, degrees: Int, modifier: Modifier) {
     val haptic = LocalHapticFeedback.current
     val level = degrees == 0
     LaunchedEffect(level) { if (level) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick) }
-    val color = if (level) Brand.Ember else Color.White.copy(alpha = 0.85f)
+    val color = if (level) (if (emberUi()) Ember.colors.coralText else Brand.Ember) else Color.White.copy(alpha = 0.85f)
     Column(modifier.semantics { contentDescription = if (level) "Level" else "Tilted ${abs(degrees)} degrees" }, horizontalAlignment = Alignment.CenterHorizontally) {
         Canvas(Modifier.size(120.dp)) {
             val r = this.size.minDimension / 2

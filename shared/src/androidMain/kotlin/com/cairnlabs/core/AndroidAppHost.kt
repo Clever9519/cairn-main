@@ -62,6 +62,8 @@ class AndroidAppHost(
                 "Medium" to androidx.compose.ui.text.font.FontWeight.Medium,
                 "SemiBold" to androidx.compose.ui.text.font.FontWeight.SemiBold,
                 "Bold" to androidx.compose.ui.text.font.FontWeight.Bold,
+                "ExtraBold" to androidx.compose.ui.text.font.FontWeight.ExtraBold,
+                "Black" to androidx.compose.ui.text.font.FontWeight.Black,
             )
             androidx.compose.ui.text.font.FontFamily(
                 weights.map { (name, weight) ->
@@ -247,6 +249,20 @@ class AndroidAppHost(
     override fun isUnlocked(): Boolean = lock.manager.isUnlocked
 
     override fun lockNow() = lock.lockNow()
+
+    // P36.1: another app, so the vault locks as it goes to the background: no grace is begun. Only the address and subject.
+    override fun emailUs(): Boolean {
+        val address = com.cairnlabs.core.ui.SUPPORT_EMAIL
+        val subject = com.cairnlabs.core.ui.SUPPORT_SUBJECT
+        val intent = android.content.Intent(android.content.Intent.ACTION_SENDTO, android.net.Uri.parse("mailto:$address?subject=$subject"))
+            .putExtra(android.content.Intent.EXTRA_EMAIL, arrayOf(address))
+            .putExtra(android.content.Intent.EXTRA_SUBJECT, subject)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { appContext.startActivity(intent) }.isSuccess
+    }
+
+    override val appVersion: String
+        get() = runCatching { appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName }.getOrNull().orEmpty()
 
     override fun addLockListener(listener: () -> Unit): () -> Unit =
         lock.manager.addLockListener { listener() }
@@ -551,7 +567,11 @@ class AndroidAppHost(
             zoneOffsetMs = { at -> java.util.TimeZone.getDefault().getOffset(at) },
             worker = { task -> vaultIo.execute(task) },
             main = { task -> mainHandler.post(task) },
+            // P36.7: the order and filters live as long as the grid's own: until the lock, never in a file.
+            view = galleryView.audio,
         )
+
+    override fun newNotesLibrary(vault: UnlockedVaultV2) = com.cairnlabs.core.notes.NotesLibrary(vault, view = galleryView.notes)
 
     override fun newJournalLibrary(vault: UnlockedVaultV2) =
         com.cairnlabs.core.notes.JournalLibrary(
@@ -565,6 +585,7 @@ class AndroidAppHost(
             vault = vault,
             now = System::currentTimeMillis,
             zoneOffsetMs = { at -> java.util.TimeZone.getDefault().getOffset(at) },
+            view = galleryView.files,
         )
 
     override fun newFilesTab(
@@ -1029,6 +1050,42 @@ class AndroidAppHost(
         },
     )
 
+    override fun pictureOf(
+        vault: UnlockedVaultV2,
+        item: com.cairnlabs.core.format.v2.ItemV2,
+        onLoaded: (androidx.compose.ui.graphics.ImageBitmap?) -> Unit,
+    ): () -> Unit {
+        // Both caches are the vault's own, so a lock erases what they hold. The page is about as wide as the screen.
+        val photos = com.cairnlabs.core.viewer.AndroidPhotos(vault, appContext.resources.displayMetrics.let { minOf(it.widthPixels, it.heightPixels) }.coerceAtLeast(1))
+        val thumbnails = com.cairnlabs.core.gallery.AndroidThumbnailSource(vault)
+        var gone = false
+        var lease: com.cairnlabs.core.engine.ThumbnailLease<androidx.compose.ui.graphics.ImageBitmap>? = null
+        vaultIo.execute {
+            val shown = runCatching {
+                val photo = if (item.mediaType == com.cairnlabs.core.format.v2.ItemV2.MEDIA_PHOTO) photos.load(item) else null
+                (photo as? com.cairnlabs.core.viewer.PhotoResult.Shown)?.lease ?: thumbnails.lease(item.id)
+            }.getOrNull()
+            mainHandler.post {
+                if (gone) {
+                    vaultIo.execute { runCatching { shown?.close() } }
+                } else {
+                    lease = shown
+                    onLoaded(shown?.value)
+                }
+            }
+        }
+        return {
+            gone = true
+            val held = lease
+            lease = null
+            vaultIo.execute {
+                runCatching { held?.close() }
+                runCatching { photos.close() }
+                runCatching { thumbnails.close() }
+            }
+        }
+    }
+
     override fun newRecentlyDeleted(vault: UnlockedVaultV2) =
         com.cairnlabs.core.gallery.RecentlyDeletedModel(
             vault = vault,
@@ -1058,6 +1115,10 @@ class AndroidAppHost(
 
     override fun setKeepScreenOn(on: Boolean) {
         keepScreenOn?.invoke(on)
+    }
+
+    override fun setKeepUpright(on: Boolean) {
+        keepUpright?.invoke(on)
     }
 
     override fun newShare(vault: UnlockedVaultV2) =
@@ -1742,12 +1803,44 @@ class AndroidAppHost(
     /** Set by `Main` while it exists: keeps the screen on while a video plays. Main thread. */
     var keepScreenOn: ((Boolean) -> Unit)? = null
 
+    /** Set by `Main` while it exists: keeps the window upright on a tablet or an open foldable (P36.13). Main thread. */
+    var keepUpright: ((Boolean) -> Unit)? = null
+
     /** Set by `Main` while it exists: hides or shows the system bars. Main thread. */
     var systemBars: ((Boolean) -> Unit)? = null
 
     override fun setSystemBarsHidden(hidden: Boolean) {
         systemBars?.invoke(hidden)
     }
+
+    // ---- Ember redesign (Android only; docs/android-ember-plan.md) ----
+
+    override val emberUi: Boolean get() = true
+
+    /**
+     * Appearance lives beside `guide` and `pro` in noBackupFilesDir: it is not a secret, it stays on this phone,
+     * and it is read before unlock so the lock screen already wears the chosen theme. Two lines: the theme
+     * mode's name, then "reduce" when Reduce motion is on.
+     */
+    private val appearanceFile by lazy { java.io.File(appContext.noBackupFilesDir, "ember_appearance") }
+
+    private fun appearanceLines(): List<String> =
+        runCatching { if (appearanceFile.exists()) appearanceFile.readText().lines() else emptyList() }.getOrDefault(emptyList())
+
+    private fun writeAppearance(mode: com.cairnlabs.core.ui.ember.ThemeMode, reduce: Boolean) {
+        runCatching { appearanceFile.writeText(mode.name + "\n" + (if (reduce) "reduce" else "full")) }
+    }
+
+    override fun themeMode(): com.cairnlabs.core.ui.ember.ThemeMode {
+        val name = appearanceLines().firstOrNull()?.trim()
+        return com.cairnlabs.core.ui.ember.ThemeMode.entries.firstOrNull { it.name == name } ?: com.cairnlabs.core.ui.ember.ThemeMode.SYSTEM
+    }
+
+    override fun setThemeMode(mode: com.cairnlabs.core.ui.ember.ThemeMode) = writeAppearance(mode, reduceMotion())
+
+    override fun reduceMotion(): Boolean = appearanceLines().getOrNull(1)?.trim() == "reduce"
+
+    override fun setReduceMotion(on: Boolean) = writeAppearance(themeMode(), on)
 
     /** Set by `Main` while it exists: dark bar icons on light screens (P8.2). Main thread. */
     var lightSystemBars: ((Boolean) -> Unit)? = null
@@ -1778,7 +1871,9 @@ class AndroidAppHost(
 
     /** `Main`'s Back callback. */
     fun onBack() {
+        val preview = backPreview
         backHandler?.invoke()
+        preview?.committed()
     }
 
     /** `Main`'s predictive Back callbacks (Android 14 and later), for the owner's preview, if it has one. */

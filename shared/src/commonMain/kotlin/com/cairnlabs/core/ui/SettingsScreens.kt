@@ -1,5 +1,19 @@
 package com.cairnlabs.core.ui
 
+import com.cairnlabs.core.ui.ember.EmberBarButtons
+import com.cairnlabs.core.ui.ember.emberTabPage
+import com.cairnlabs.core.ui.ember.EmberMove
+import com.cairnlabs.core.ui.ember.EmberPlace
+import com.cairnlabs.core.ui.ember.EmberStage
+import com.cairnlabs.core.ui.ember.emberChildMove
+import com.cairnlabs.core.ui.ember.emberList
+import com.cairnlabs.core.ui.ember.EmberAdaptive
+import androidx.compose.runtime.CompositionLocalProvider
+import com.cairnlabs.core.ui.ember.LocalNarrowList
+import com.cairnlabs.core.ui.ember.emberPanes
+import com.cairnlabs.core.ui.ember.emberReadable
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
@@ -53,6 +67,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.Role
@@ -71,7 +87,15 @@ import com.cairnlabs.core.protection.LockdownModel
 import com.cairnlabs.core.protection.ProtectionModel
 import com.cairnlabs.core.settings.AppSettings
 import com.cairnlabs.core.settings.ProtectionInfo
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberAppearanceSection
+import com.cairnlabs.core.ui.ember.EmberKeys
+import com.cairnlabs.core.ui.ember.EmberShapes
+import com.cairnlabs.core.ui.ember.LocalAppearance
+import com.cairnlabs.core.ui.ember.emberOrigin
+import com.cairnlabs.core.ui.ember.emberUi
 import com.cairnlabs.core.ui.theme.VaultIcons
+import com.cairnlabs.core.ui.theme.largeText
 import com.cairnlabs.core.ui.theme.riseIn
 import com.cairnlabs.core.ui.theme.tabular
 import com.cairnlabs.core.unlock.ChangeError
@@ -91,14 +115,19 @@ enum class VaultGroup(val title: String, val intro: String) {
     LOCK("Unlock and lock", "How the vault opens, and when it locks by itself."),
     PRIVACY("Disguise and decoy", "Extra protection for when someone might make you open the app."),
     CAMERA("Camera", "The vault camera saves straight into the vault. Nothing goes to the phone's gallery."),
+    /** P36.8, Ember only: Light, Dark or System and Reduce motion. The phone's, not the vault's. */
+    APPEARANCE("Appearance", ""),
     STORAGE("Storage", "How much room things take, and duplicates to clear."),
     ABOUT("About security", "What protects your things, read from this phone."),
+    /** P36.1: last on the tab. It reads nothing from the vault. */
+    HELP("Help and privacy", "Reach us, and what happens to your data."),
 }
 
 /** The groups the Vault tab lists: every area alike, from the host's abilities and the open area's index (rule 5). */
-internal fun vaultGroups(backup: Boolean, storage: Boolean, privacy: Boolean): List<VaultGroup> =
+internal fun vaultGroups(backup: Boolean, storage: Boolean, privacy: Boolean, appearance: Boolean = false): List<VaultGroup> =
     VaultGroup.entries.filter {
         when (it) {
+            VaultGroup.APPEARANCE -> appearance
             VaultGroup.BACKUP -> backup
             VaultGroup.STORAGE -> storage
             VaultGroup.PRIVACY -> privacy
@@ -111,7 +140,7 @@ internal fun vaultGroups(backup: Boolean, storage: Boolean, privacy: Boolean): L
  * own last backup, its own automatic backup and whether its own words are saved. A decoy gets its own.
  */
 @androidx.compose.runtime.Immutable
-data class VaultHeader(
+internal data class VaultHeader(
     val items: Int,
     /** "Last backup 12 days ago" or "Never backed up" ([BackupReminder.lastBackupText]). */
     val lastBackup: String,
@@ -120,7 +149,50 @@ data class VaultHeader(
     val wordsSaved: Boolean,
     /** A backup of this area has finished at least once (P26.8 review): only then does the card say "backed up". */
     val backedUp: Boolean = false,
+    /** P36.8, Ember: what the Backup page's ring says for this area now ([backupRing]); null: no automatic backup here. */
+    val ring: BackupRing? = null,
 )
+
+/** P36.8: the Vault tab's two groups of rows under Ember. */
+internal const val PROTECTION_LABEL = "Protection"
+internal const val APP_LABEL = "App"
+
+private val PROTECTION_GROUPS = setOf(VaultGroup.BACKUP, VaultGroup.LOCK, VaultGroup.PRIVACY)
+
+/** Ember's labelled groups of rows, in the tab's order; "Help and privacy" stays last. */
+internal fun vaultSections(groups: List<VaultGroup>): List<Pair<String, List<VaultGroup>>> {
+    val (protection, app) = groups.partition { it in PROTECTION_GROUPS }
+    return listOf(PROTECTION_LABEL to protection, APP_LABEL to app).filter { it.second.isNotEmpty() }
+}
+
+/**
+ * Ember's status card (P36.8). It says "Everything is sealed and backed up" only when the Backup page's ring says
+ * "Backed up" ([backupRing]), by the same rule; without the words saved it says what the Backup page says; anything
+ * else that keeps the ring from being whole is said in the ring's words. The other states read as before.
+ */
+internal fun vaultStatus(header: VaultHeader, ring: BackupRing?): VaultStatus {
+    val before = vaultStatus(header)
+    fun told(line: String, tone: Tone = Tone.INFO) = VaultStatus(ring!!.title, line, null, StatusAction.NONE, tone, sealed = false)
+    return when (ring?.kind) {
+        // No automatic backup here: a finished one can't be shown, so never "backed up".
+        null -> if (before.sealed) VaultStatus("Waiting for the first backup", header.autoBackup.orEmpty(), null, StatusAction.NONE, Tone.INFO, false) else before
+        RingKind.NO_WORDS -> VaultStatus(ring.title, ring.line, SAVE_RECOVERY_WORDS, StatusAction.SAVE_WORDS, Tone.WARN, sealed = false)
+        RingKind.UNKNOWN -> told(ring.line)
+        RingKind.OFF -> before
+        RingKind.NEVER -> VaultStatus("Waiting for the first backup", header.autoBackup.orEmpty(), null, StatusAction.NONE, Tone.INFO, false)
+        // The ring's line points at rows of the Backup page; here the row's own line says where it stands.
+        RingKind.PROBLEM -> told(header.autoBackup.orEmpty(), Tone.WARN)
+        RingKind.DELETING, RingKind.RUNNING, RingKind.WAITING, RingKind.BEHIND -> told(ring.line)
+        RingKind.SAFE -> VaultStatus("Everything is sealed and backed up", header.lastBackup, null, StatusAction.NONE, Tone.OK, sealed = true)
+    }
+}
+
+/** The card's cat: on guard (with its shield) only when sealed, careful when something is wrong, else hello. */
+internal fun vaultCardPose(status: VaultStatus): CatPose = when {
+    status.sealed -> CatPose.Mood(CatMood.ON_GUARD)
+    status.tone == Tone.WARN -> CatPose.Mood(CatMood.CAREFUL)
+    else -> CatPose.Mood(CatMood.HELLO)
+}
 
 internal const val VAULT_TAB_TITLE = "Vault"
 internal const val VAULT_TAB_SUBTITLE = "Safety, storage and settings"
@@ -213,7 +285,7 @@ internal fun vaultTabOutline(
  * later parts added (P5.4b, P5.4c). Every area draws the same rows from these inputs (rule 5; [settingsOutline]).
  */
 @Composable
-fun SettingsScreen(
+internal fun SettingsScreen(
     settings: AppSettings,
     onChange: (AppSettings) -> Unit,
     protection: ProtectionInfo?,
@@ -286,7 +358,15 @@ fun SettingsScreen(
     unlockKind: UnlockKind? = null,
     /** The Vault tab's scroll, kept above this screen so Back from Storage finds it where it was (P26.4, M15). */
     tabScrollState: androidx.compose.foundation.ScrollState? = null,
+    /** "Email us" (P36.1): false when there is no mail app. Null greys the row (tests of older screens). */
+    onEmailUs: (() -> Boolean)? = null,
+    /** The app's version, for "Help and privacy". */
+    appVersion: String = "",
+    /** P36.13: only the tab's list, beside a page that has the rest of the window ([openRow] is the row it came from). */
+    listOnly: Boolean = false,
+    openRow: VaultGroup? = null,
 ) {
+    var noMailApp by remember { mutableStateOf(false) }
     var needsPro by remember { mutableStateOf<ProFeature?>(null) }
     /** Runs [action] with Pro; without it, says the feature is part of Pro. */
     fun withPro(feature: ProFeature, action: () -> Unit) {
@@ -349,62 +429,74 @@ fun SettingsScreen(
         )
     }
     if (choosingReminder && onReminderDays != null) {
-        // P26.4 (M2): a radio list that saves on tap. A value that is not among the choices (a later version's) shows too.
-        val options = if (reminderDays in BackupReminder.CHOICES) BackupReminder.CHOICES else BackupReminder.CHOICES + reminderDays
-        ChoiceSheet(
-            title = "Remind me to back up",
-            options = options.map { it to BackupReminder.choiceLabel(it) },
-            current = reminderDays,
-            onChoose = onReminderDays,
-            onDismiss = { choosingReminder = false },
-        )
+        ReminderSheet(reminderDays, onReminderDays, onDismiss = { choosingReminder = false })
     }
-    val groups = vaultGroups(backup = onBackup != null, storage = onStorage != null, privacy = coercion != null)
+    val groups = vaultGroups(
+        backup = onBackup != null, storage = onStorage != null, privacy = coercion != null,
+        appearance = emberUi() && LocalAppearance.current != null,
+    )
     // P25.1: the tab and each group page keep their own scroll and top bar. One shared pair opened a group page
     // mid-way down (where the tab had been scrolled to) with its title collapsed, and Back lost the tab's place.
     val tabBar = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val tabScroll = tabScrollState ?: rememberScrollState()
     val pageBar = key(group) { TopAppBarDefaults.exitUntilCollapsedScrollBehavior() }
     val pageScroll = key(group) { rememberScrollState() }
-    val onTab = group == null
-    val appBar = if (onTab) tabBar else pageBar
-    val scroll = if (onTab) tabScroll else pageScroll
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    Box(modifier.fillMaxSize()) {
+    // P36.13: in a wide window the tab's list stays and a group opens beside it.
+    val panes = emberPanes()
+    val beside = panes.list.takeIf { !listOnly }
+    // A row of the list opens its page in place of the group beside it, so Back from it does not find that group again.
+    fun fromList(open: (() -> Unit)?): (() -> Unit)? =
+        if (open == null || (beside == null && !listOnly)) open else ({ onGroup(null); open() })
+    // The tab's own list for null, else a group's page.
+    val shownGroup = group
+    val pane: @Composable (VaultGroup?, Modifier) -> Unit = { group, modifier ->
+        val onTab = group == null
+        val appBar = if (onTab) tabBar else pageBar
+        val scroll = if (onTab) tabScroll else pageScroll
+        Box(modifier.fillMaxSize()) {
         Column(
             Modifier
                 .fillMaxSize()
+                .then(if (beside == null) Modifier.emberTabPage() else Modifier)
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                 .nestedScroll(appBar.nestedScrollConnection)
                 .glassSource(),
         ) {
-            LargeFlexibleTopAppBar(
+            // P36.13: the title and Back stand over the rows, which are never wider than a line of text.
+            Box(Modifier.emberReadable()) { LargeFlexibleTopAppBar(
                 title = { Text(group?.title ?: VAULT_TAB_TITLE) },
                 subtitle = if (onTab) ({ Text(VAULT_TAB_SUBTITLE) }) else null,
-                navigationIcon = {
+                navigationIcon = { EmberBarButtons {
                     if (!onTab) VaultIconButton(onClick = { onGroup(null) }) { Icon(VaultIcons.ArrowBack, contentDescription = "Back") }
-                },
-                actions = {
+                }},
+                actions = { EmberBarButtons {
                     if (onTab) {
                         LockButton(onLock = onLock, onLockdown = onLockdown)
-                        MoreSlot() // P25.3: the Lock button in the same place as on Photos and Files.
+                        // P25.3: the Lock button in the same place as on Photos and Files. P36.8, Ember: far right.
+                        if (!emberUi()) MoreSlot()
                     }
-                },
+                }},
                 scrollBehavior = appBar,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
-            )
+                colors = if (emberUi()) {
+                    // Ember: the title sits on the canvas; no fill when the list scrolls under it.
+                    TopAppBarDefaults.topAppBarColors(containerColor = Ember.colors.bg, scrolledContainerColor = Ember.colors.bg)
+                } else {
+                    TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    )
+                },
+            ) }
             Box(Modifier.fillMaxSize().verticalScroll(scroll), contentAlignment = Alignment.TopCenter) {
                 Column(
                     Modifier
                         .widthIn(max = 640.dp)
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
-                        .padding(bottom = navBottom + (if (onTab && tabs != null) TABS_HEIGHT else 0.dp) + 32.dp),
+                        .padding(bottom = navBottom + (if (onTab && tabs != null) tabsHeight() else 0.dp) + 32.dp),
                 ) {
-                    if (pagesHeld) NoticeCard(PAGES_HELD, tone = Tone.NEUTRAL, modifier = Modifier.padding(top = 8.dp))
+                    if (pagesHeld && (onTab || beside == null)) NoticeCard(PAGES_HELD, tone = Tone.NEUTRAL, modifier = Modifier.padding(top = 8.dp))
                     when (group) {
                         null -> VaultTabBody(
                             header = header,
@@ -413,9 +505,11 @@ fun SettingsScreen(
                             cameraWhileLocked = cameraWhileLocked,
                             unlockKind = unlockKind,
                             // P21.31: the backup page opens only where it exists.
-                            onSetUpBackups = if (autoBackupDetail != null) page(onAutoBackup) else null,
-                            onRecoveryWords = page(onRecoveryWords),
-                            onStorage = page(onStorage),
+                            onSetUpBackups = if (autoBackupDetail != null) fromList(page(onAutoBackup)) else null,
+                            backupIsOnePage = autoBackupDetail != null,
+                            openRow = openRow ?: shownGroup.takeIf { beside != null },
+                            onRecoveryWords = fromList(page(onRecoveryWords)),
+                            onStorage = fromList(page(onStorage)),
                             onGroup = onGroup,
                             decoyNotice = decoyNotice,
                             onDismissDecoyNotice = onDismissDecoyNotice,
@@ -504,8 +598,10 @@ fun SettingsScreen(
                                     )
                                 }
                                 // The quick-lockdown tip (P15.3 review M7: the long press has no other name on screen).
-                                if (coercion != null) HelpLine(SettingsWords.LOCKDOWN_TIP)
+                                if (coercion != null && !emberUi()) HelpLine(SettingsWords.LOCKDOWN_TIP)
                             }
+                            // P36.8, Ember: under the card, so the card keeps its round corners.
+                            if (coercion != null && emberUi()) HelpLine(SettingsWords.LOCKDOWN_TIP)
                             PageSection("If someone guesses") {
                                 autoWipe()
                                 // P17.4 / P17.5: moved here from "Privacy and disguise": they are about wrong guesses.
@@ -536,7 +632,7 @@ fun SettingsScreen(
                             // P17.2 (plan E1): in every area alike; the switch is the install's (the Capture tile's state).
                             if (coercion != null && cameraWhileLocked != null) {
                                 // P27.7 (S16): one banner above the group, as Disguise and decoy, in place of a tag on every row.
-                                ProBanner(Modifier.padding(top = 4.dp, bottom = 12.dp))
+                                ProBanner(Modifier.padding(top = if (emberUi()) 16.dp else 4.dp, bottom = 12.dp))
                                 PageSection("Locked capture") {
                                     SwitchRow(
                                         icon = VaultIcons.PhotoCamera,
@@ -572,7 +668,7 @@ fun SettingsScreen(
                         }
                         // P26.4 (H2): one banner for the whole page instead of a tag on every row.
                         VaultGroup.PRIVACY -> GroupPage(group, grouped = false) {
-                            ProBanner(Modifier.padding(top = 4.dp, bottom = 12.dp))
+                            ProBanner(Modifier.padding(top = if (emberUi()) 16.dp else 4.dp, bottom = 12.dp))
                             Group {
                             // P15.1 (plan D1): in every area alike (THREAT_MODEL T5).
                             if (coercion != null) {
@@ -598,6 +694,7 @@ fun SettingsScreen(
                         }
                         // Opens the Storage page itself; never shown as a group page.
                         VaultGroup.STORAGE -> Unit
+                        VaultGroup.APPEARANCE -> EmberAppearanceSection(Modifier.emberBleed().padding(top = 8.dp))
                         VaultGroup.ABOUT -> GroupPage(group) {
                             ListRow(
                                 title = OfflineVaultText.TITLE,
@@ -610,10 +707,17 @@ fun SettingsScreen(
                                 ListRow(title = title, value = value, detail = detail)
                             }
                         }
+                        VaultGroup.HELP -> GroupPage(group) {
+                            // Leaving for the mail app locks the vault as leaving always does; a running import waits, as for a page.
+                            HelpAndPrivacyRows(onEmailUs?.takeIf { !pagesHeld }, { noMailApp = true }, appVersion)
+                        }
+                    }
+                    if (group == VaultGroup.HELP && noMailApp) {
+                        NoticeCard(HelpText.noMailApp, tone = Tone.INFO, onDismiss = { noMailApp = false }, modifier = Modifier.padding(top = 10.dp))
                     }
                     if (group == VaultGroup.BACKUP && reminderError) {
                         NoticeCard(
-                            "The reminder could not be changed. Try again.",
+                            REMINDER_NOT_CHANGED,
                             tone = Tone.ERROR,
                             onDismiss = onDismissReminderError,
                             modifier = Modifier.padding(top = 10.dp),
@@ -628,8 +732,34 @@ fun SettingsScreen(
         if (onTab && tabs != null) {
             tabs(Modifier.align(Alignment.BottomCenter))
         }
+        }
+    }
+    val list: @Composable (Modifier) -> Unit = { m ->
+        CompositionLocalProvider(LocalNarrowList provides (panes.list?.let { it < EmberAdaptive.NarrowList } == true)) { pane(null, m) }
+    }
+    if (listOnly) {
+        list(modifier)
+        return
+    }
+    // The group's page keeps its one place here whether the list is beside it or not, so a fold keeps it as it is.
+    Box(if (beside != null) modifier.fillMaxSize().emberTabPage() else modifier.fillMaxSize()) {
+        if (beside != null) list(Modifier.emberList(beside))
+        // Ember: a group is a page of its own, pushed in from the right and back out to it (P36.4).
+        Box(if (beside != null) Modifier.fillMaxSize().padding(start = beside + EmberAdaptive.SideLine).consumeWindowInsets(WindowInsets.safeDrawing.only(WindowInsetsSides.Start)) else Modifier.fillMaxSize()) {
+            EmberStage(
+                EmberPlace.GROUP,
+                key = group?.name ?: "",
+                move = { from, to -> emberChildMove(from, to, open = EmberMove.PUSH, close = EmberMove.BACK) },
+            ) {
+                if (group == null && beside != null) Box(Modifier.fillMaxSize().safeDrawingPadding()) { EmberNothingOpen(VaultTab.VAULT, nothingToPick = false) } else pane(group, Modifier)
+            }
+        }
+        if (beside != null) EmberSideLine(Modifier.padding(start = beside))
     }
 }
+
+/** Vault cards appear together under Ember (P36.4), not one after another. */
+internal fun vaultCardOrder(order: Int, ember: Boolean): Int = if (ember) 0 else order
 
 /** The Vault tab itself (P26.4): the status card, the slim Pro row, then SETTINGS: one row per group. */
 @Composable
@@ -640,6 +770,10 @@ private fun VaultTabBody(
     cameraWhileLocked: Boolean?,
     unlockKind: UnlockKind?,
     onSetUpBackups: (() -> Unit)?,
+    /** P36.8, Ember: the Backup row opens the one Backup page. Without automatic backup it is the group page, as before. */
+    backupIsOnePage: Boolean,
+    /** P36.13: the group open beside this list. */
+    openRow: VaultGroup?,
     onRecoveryWords: (() -> Unit)?,
     onStorage: (() -> Unit)?,
     onGroup: (VaultGroup?) -> Unit,
@@ -647,30 +781,46 @@ private fun VaultTabBody(
     onDismissDecoyNotice: () -> Unit,
     onGetPro: () -> Unit,
 ) {
+    val ember = emberUi()
     if (header != null) {
         Spacer(Modifier.height(8.dp))
-        VaultStatusCard(vaultStatus(header), onSaveWords = onRecoveryWords, onSetUpBackups = onSetUpBackups, modifier = Modifier.riseIn(0))
+        val status = if (ember) vaultStatus(header, header.ring) else vaultStatus(header)
+        VaultStatusCard(status, onSaveWords = onRecoveryWords, onSetUpBackups = onSetUpBackups, modifier = Modifier.riseIn(0))
     }
     // Said once, on this visit, in the parent's own tab only (P15.1).
     if (decoyNotice != null) {
         NoticeCard(decoyNotice, tone = Tone.ERROR, onDismiss = onDismissDecoyNotice, modifier = Modifier.padding(top = 12.dp))
     }
     // P26.3 (upsell A): the slim Pro row sits above the settings, with its status as the value.
-    LocalPro.current?.let { ProCard(it, onGetPro, Modifier.padding(top = 12.dp).riseIn(1)) }
-    GroupLabel(SETTINGS_LABEL, Modifier.riseIn(2))
-    ListGroup(Modifier.riseIn(2)) {
-        for (g in groups) {
-            val (state, tone) = groupValue(g, header, settings, cameraWhileLocked, unlockKind)
-            ListRow(
-                title = g.title,
-                icon = groupIcon(g),
-                tone = tone,
-                detail = state,
-                detailTone = tone,
-                end = RowEnd.Chevron,
-                onClick = if (g == VaultGroup.STORAGE) onStorage else ({ onGroup(g) }),
-                enabled = g != VaultGroup.STORAGE || onStorage != null,
-            )
+    LocalPro.current?.let { ProCard(it, onGetPro, Modifier.padding(top = 12.dp).riseIn(vaultCardOrder(1, ember))) }
+    val appearance = LocalAppearance.current
+    // P36.8: Ember has two labelled groups; the original look keeps its one "Settings" group.
+    val sections = if (ember) vaultSections(groups) else listOf(SETTINGS_LABEL to groups)
+    for ((label, rows) in sections) {
+        GroupLabel(label, Modifier.riseIn(vaultCardOrder(2, ember)))
+        ListGroup(Modifier.riseIn(vaultCardOrder(2, ember))) {
+            for (g in rows) {
+                val (state, tone) = if (g == VaultGroup.APPEARANCE) {
+                    appearance?.mode?.name?.lowercase()?.replaceFirstChar { it.uppercase() } to Tone.NEUTRAL
+                } else {
+                    groupValue(g, header, settings, cameraWhileLocked, unlockKind, ember)
+                }
+                // Rows that open a page of their own wait while an import runs ([PAGES_HELD]); a group opens in place.
+                val ownPage = g == VaultGroup.STORAGE || (ember && g == VaultGroup.BACKUP && backupIsOnePage)
+                val open = if (g == VaultGroup.STORAGE) onStorage else if (ownPage) onSetUpBackups else ({ onGroup(g) })
+                ListRow(
+                    modifier = if (ember) Modifier.emberOrigin(emberGroupKey(g)) else Modifier,
+                    title = g.title,
+                    icon = groupIcon(g),
+                    tone = tone,
+                    detail = state,
+                    detailTone = tone,
+                    end = RowEnd.Chevron,
+                    onClick = open,
+                    enabled = open != null,
+                    open = g == openRow,
+                )
+            }
         }
     }
 }
@@ -679,7 +829,17 @@ private fun VaultTabBody(
 @Composable
 private fun VaultStatusCard(status: VaultStatus, onSaveWords: (() -> Unit)?, onSetUpBackups: (() -> Unit)?, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
-    Surface(color = scheme.surfaceContainer, contentColor = scheme.onSurface, shape = MaterialTheme.shapes.large, modifier = modifier.fillMaxWidth()) {
+    val ember = emberUi()
+    if (ember) {
+        EmberStatusCard(status, onSaveWords, onSetUpBackups, modifier)
+        return
+    }
+    Surface(
+        color = scheme.surfaceContainer,
+        contentColor = scheme.onSurface,
+        shape = MaterialTheme.shapes.large,
+        modifier = modifier.fillMaxWidth(),
+    ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 IconTile(if (status.sealed) VaultIcons.ShieldFilled else VaultIcons.Warning, status.tone, size = 48.dp)
@@ -699,23 +859,56 @@ private fun VaultStatusCard(status: VaultStatus, onSaveWords: (() -> Unit)?, onS
     }
 }
 
+/** P36.8: Ember's status card, with the cat beside its words and the one button under them. */
+@Composable
+private fun EmberStatusCard(status: VaultStatus, onSaveWords: (() -> Unit)?, onSetUpBackups: (() -> Unit)?, modifier: Modifier) {
+    val c = Ember.colors
+    Column(modifier.fillMaxWidth().clip(EmberShapes.Md).background(c.surface1).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        val words: @Composable (Modifier) -> Unit = { place ->
+            Column(place, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(status.headline, style = Ember.type.screenTitle, color = c.textPrimary, modifier = Modifier.semantics { heading() })
+                if (status.sub.isNotEmpty()) Text(status.sub, style = Ember.type.meta.tabular(), color = c.textSecondary)
+            }
+        }
+        // With large text the words take the card's whole width, under the cat.
+        if (largeText()) {
+            Cat(vaultCardPose(status), Modifier.size(88.dp).align(Alignment.CenterHorizontally))
+            words(Modifier.fillMaxWidth())
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Cat(vaultCardPose(status), Modifier.size(88.dp))
+                words(Modifier.weight(1f))
+            }
+        }
+        val button = status.button
+        when (status.action) {
+            StatusAction.SAVE_WORDS -> if (button != null && onSaveWords != null) PrimaryAction(button, onSaveWords)
+            StatusAction.SET_UP_BACKUPS -> if (button != null && onSetUpBackups != null) TonalAction(button, onSetUpBackups)
+            StatusAction.NONE -> Unit
+        }
+    }
+}
+
 /** The short words of the Unlock and lock page (P26.4, H5): one line each; the long text lives on a sheet or is gone. */
 internal object SettingsWords {
     const val RESTORE_TITLE = "Restore a backup"
     const val RESTORE_DETAIL = "Done from the welcome screen"
+    /** What starting fresh on this phone costs. */
+    const val RESTORE_HERE =
+        "To get there on this phone, uninstall the app or clear its storage in the phone's settings, then open it again. " +
+            "That deletes everything in the app on this phone for good, including anything that is not in the backup. " +
+            "Make a new backup first if you want to keep it."
     const val RESTORE_INFO =
         "A backup is restored when the app starts fresh. On the welcome screen, tap \"I already have a backup\", " +
             "choose the backup file or Google Drive, and enter that backup's 12 recovery words.\n\n" +
-            "To get there on this phone, uninstall the app or clear its storage in the phone's settings, then open it again. " +
-            "That deletes everything in the app on this phone for good, including anything that is not in the backup. " +
-            "Make a new backup first if you want to keep it.\n\n" +
+            RESTORE_HERE + "\n\n" +
             "The backup then becomes the vault, and it opens with a new pattern or PIN that you choose."
     const val CHANGE_INFO = "Old copies of the vault still open with the old PIN."
     const val CHANGE_INFO_PATTERN = "Old copies of the vault still open with the old pattern."
     const val RESTART = "Asked once after a restart."
     const val SHUFFLE = "The digits move every time."
     const val TRAIL = "Off hides the lines."
-    const val PANIC = "Or shake it. A video is lost."
+    const val PANIC = "Or lay it face down. A video is lost."
     const val LOCKDOWN_TIP = "Long-press Lock for quick lockdown"
     const val FINGERPRINT = "PIN or pattern still works."
 }
@@ -745,6 +938,10 @@ internal fun <T> ChoiceSheet(
             Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(14.dp))
         }
+        if (emberUi()) {
+            EmberChoiceList(options, current, onChoose, onDismiss)
+            return@VaultSheet
+        }
         ListGroup(Modifier.selectableGroup()) {
             for ((value, label) in options) {
                 Row(
@@ -765,6 +962,21 @@ internal fun <T> ChoiceSheet(
     }
 }
 
+internal const val REMINDER_NOT_CHANGED = "The reminder could not be changed. Try again."
+
+/** P26.4 (M2): a radio list that saves on tap. A value that is not among the choices (a later version's) shows too. */
+@Composable
+internal fun ReminderSheet(days: Long, onChoose: (Long) -> Unit, onDismiss: () -> Unit) {
+    val options = if (days in BackupReminder.CHOICES) BackupReminder.CHOICES else BackupReminder.CHOICES + days
+    ChoiceSheet(
+        title = "Remind me to back up",
+        options = options.map { it to BackupReminder.choiceLabel(it) },
+        current = days,
+        onChoose = onChoose,
+        onDismiss = onDismiss,
+    )
+}
+
 /** A small sheet that says one thing (P26.4, H5): what used to be a paragraph under a row. */
 @Composable
 internal fun InfoSheet(title: String, text: String, onDismiss: () -> Unit) {
@@ -778,6 +990,10 @@ internal fun InfoSheet(title: String, text: String, onDismiss: () -> Unit) {
 /** A group page: its intro, then its rows in one card (or, with [grouped] false, the page's own sections). */
 @Composable
 private fun GroupPage(group: VaultGroup, footer: (@Composable () -> Unit)? = null, grouped: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
+    if (emberUi()) {
+        EmberGroupPage(group, footer, grouped, content)
+        return
+    }
     Text(
         group.intro,
         style = MaterialTheme.typography.bodyMedium,
@@ -799,6 +1015,11 @@ internal const val LOCKDOWN_TIP_TITLE = "Quick lockdown"
 /** A line of help under a row, lined up with the row's text. */
 @Composable
 private fun HelpLine(text: String) {
+    if (emberUi()) {
+        // Ember: help under the card, lined up with the label keyline (skill 29).
+        Text(text, style = Ember.type.help, color = Ember.colors.textTertiary, modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp))
+        return
+    }
     Text(
         text,
         style = MaterialTheme.typography.bodySmall,
@@ -850,6 +1071,8 @@ private fun groupIcon(group: VaultGroup): ImageVector = when (group) {
     VaultGroup.PRIVACY -> VaultIcons.VisibilityOff
     VaultGroup.STORAGE -> VaultIcons.HardDrive
     VaultGroup.ABOUT -> VaultIcons.Info
+    VaultGroup.APPEARANCE -> VaultIcons.Settings
+    VaultGroup.HELP -> VaultIcons.Description
 }
 
 /**
@@ -862,11 +1085,13 @@ internal fun groupValue(
     settings: AppSettings,
     cameraWhileLocked: Boolean?,
     unlockKind: UnlockKind? = null,
+    /** P36.8: Ember's Backup row says "Off" too. */
+    ember: Boolean = false,
 ): Pair<String?, Tone> = when (group) {
     VaultGroup.BACKUP -> when {
         header != null && !header.wordsSaved -> WORDS_NOT_SAVED to Tone.WARN
         header?.autoBackup != null -> "On" to Tone.NEUTRAL
-        else -> null to Tone.NEUTRAL
+        else -> (if (ember && header != null) "Off" else null) to Tone.NEUTRAL
     }
     VaultGroup.LOCK -> (when (unlockKind) {
         UnlockKind.PIN -> "PIN, locks"
@@ -956,10 +1181,15 @@ internal fun settingsOutline(
                 add(coercion?.duressTitle ?: ProtectionModel.DURESS_ROW_TITLE)
                 if (disguise) add(Disguise.ROW_TITLE)
             }
-            VaultGroup.STORAGE -> Unit
+            VaultGroup.STORAGE, VaultGroup.APPEARANCE -> Unit
             VaultGroup.ABOUT -> {
                 add(OfflineVaultText.TITLE)
                 aboutRows(null).forEach { add(it.first) }
+            }
+            VaultGroup.HELP -> {
+                add(HelpText.EMAIL)
+                add(PrivacyPolicyText.TITLE)
+                add(HelpText.VERSION)
             }
         }
     }
@@ -977,6 +1207,16 @@ private fun keyStorageText(level: HardwareSecurityLevel?): String = when (level)
 
 @Composable
 internal fun GroupLabel(text: String, modifier: Modifier = Modifier) {
+    if (emberUi()) {
+        // Ember's section label (skill 29): sentence case, never capitals, on the 32 dp keyline inside a 16 dp page margin.
+        Text(
+            text,
+            style = Ember.type.sectionLabel,
+            color = Ember.colors.textLabel,
+            modifier = modifier.padding(start = 16.dp, top = 24.dp, bottom = 12.dp).semantics { heading() },
+        )
+        return
+    }
     // The section label (P21.1 type scale): small capitals, muted.
     Text(
         text.uppercase(),
@@ -989,6 +1229,11 @@ internal fun GroupLabel(text: String, modifier: Modifier = Modifier) {
 /** A rounded container of rows. */
 @Composable
 internal fun Group(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    if (emberUi()) {
+        // Ember: the same settings card as [ListGroup], so every card on a page splits its rows alike.
+        ListGroup(modifier, content)
+        return
+    }
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.large, modifier = modifier.fillMaxWidth()) {
         Column(Modifier.padding(vertical = 4.dp), content = content)
     }
@@ -1020,22 +1265,82 @@ internal fun SwitchRow(
     }
     // The row and the switch do different things, so the switch takes its own taps (the shared row's look).
     val scheme = MaterialTheme.colorScheme
+    val ember = emberUi()
     Row(
         Modifier
             .fillMaxWidth()
-            .background(scheme.surfaceContainer)
+            .background(if (ember) Ember.colors.surface1 else scheme.surfaceContainer)
             .clickable(enabled = enabled, role = Role.Button, onClick = onRowClick)
-            .heightIn(min = 64.dp)
+            .heightIn(min = if (ember) 56.dp else 64.dp)
             .padding(start = 14.dp, top = 10.dp, end = 12.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         IconTile(icon, Tone.NEUTRAL)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, color = scheme.onSurface)
+            Text(title, style = if (ember) Ember.type.rowTitle else MaterialTheme.typography.titleSmall, color = scheme.onSurface)
             Text(detail, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
         }
         VaultSwitch(checked, onCheckedChange = onCheckedChange, enabled = enabled)
+    }
+}
+
+/** The container key of a group's row on the Vault tab, and of the page it opens (Ember). */
+internal fun emberGroupKey(group: VaultGroup): String = EmberKeys.settings("group:" + group.name.lowercase())
+
+/**
+ * Ember pieces that draw edge to edge (the Appearance section, [EmberSettingsGroup]) bring their own 16 dp margin;
+ * inside a page that already has one, this widens them by that margin on each side so the keylines line up.
+ */
+private fun Modifier.emberBleed(margin: androidx.compose.ui.unit.Dp = 16.dp): Modifier = layout { measurable, constraints ->
+    val extra = margin.roundToPx()
+    if (!constraints.hasBoundedWidth) {
+        val placeable = measurable.measure(constraints)
+        return@layout layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    }
+    val wide = constraints.copy(minWidth = constraints.minWidth + extra * 2, maxWidth = constraints.maxWidth + extra * 2)
+    val placeable = measurable.measure(wide)
+    layout(constraints.maxWidth, placeable.height) { placeable.place(-extra, 0) }
+}
+
+/** Ember's group page: its intro as help text on the keyline, then the same rows and footer as before. */
+@Composable
+private fun EmberGroupPage(group: VaultGroup, footer: (@Composable () -> Unit)?, grouped: Boolean, content: @Composable ColumnScope.() -> Unit) {
+    if (group.intro.isNotEmpty()) Text(
+        group.intro,
+        style = Ember.type.meta,
+        color = Ember.colors.textSecondary,
+        // Under the page title, on its 16 dp keyline (principles.md 2).
+        modifier = Modifier.padding(top = 4.dp, bottom = if (grouped) 20.dp else 0.dp).riseIn(0),
+    )
+    if (grouped) Group(Modifier.riseIn(1), content = content) else Column(Modifier.riseIn(1), content = content)
+    if (footer != null) Box(Modifier.padding(top = 12.dp).riseIn(2)) { footer() }
+}
+
+/**
+ * Ember's "pick one" (skill 26): a surface1 card of rows, the chosen one in the link colour with a check, no radio.
+ * Each row is still selectable as a radio button; a tap saves and closes, as before.
+ */
+@Composable
+private fun <T> EmberChoiceList(options: List<Pair<T, String>>, current: T, onChoose: (T) -> Unit, onDismiss: () -> Unit) {
+    val c = Ember.colors
+    Column(
+        Modifier.fillMaxWidth().clip(EmberShapes.Md).background(c.surface1).selectableGroup(),
+    ) {
+        for ((value, label) in options) {
+            val picked = value == current
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .selectable(selected = picked, role = Role.RadioButton, onClick = { onChoose(value); onDismiss() })
+                    .heightIn(min = 56.dp)
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(label, style = Ember.type.body, color = if (picked) c.link else c.textPrimary, modifier = Modifier.weight(1f))
+                if (picked) Icon(VaultIcons.Check, contentDescription = null, tint = c.link, modifier = Modifier.size(22.dp))
+            }
+        }
     }
 }
 

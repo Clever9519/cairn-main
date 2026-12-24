@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -18,6 +19,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import com.cairnlabs.core.format.v2.ItemV2
 import com.cairnlabs.core.gallery.ItemNotes
+import com.cairnlabs.core.ui.ember.emberUi
 import com.cairnlabs.core.ui.theme.tabular
 
 /** The menu entry that opens the note dialog: "Add note" when there is none, otherwise "Edit note" (P16.3). */
@@ -49,6 +51,7 @@ internal fun ItemNoteDialog(initial: String, onSave: (String) -> Unit, onDismiss
                 minLines = 3,
                 maxLines = 8,
                 shape = MaterialTheme.shapes.small,
+                colors = if (emberUi()) emberFieldColors() else OutlinedTextFieldDefaults.colors(),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, autoCorrectEnabled = false),
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
             )

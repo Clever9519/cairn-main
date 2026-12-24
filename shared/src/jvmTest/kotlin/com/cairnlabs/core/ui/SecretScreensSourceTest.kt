@@ -64,12 +64,12 @@ class SecretScreensSourceTest {
         // P33.7: the choice is the shared model's, and its lock listener clears the pages, the tab, the group and the
         // first camera in one call.
         assertTrue("val screen = app.screen" in rootChoice && "if (screen !in drawnElsewhere) when (screen)" in rootChoice)
-        assertTrue("app.attach()" in app.substringAfter("DisposableEffect(app) {").substringBefore("onDispose"))
+        assertTrue("val remove = app.attach {" in app.substringAfter("DisposableEffect(app) {").substringBefore("onDispose"))
         val nav = code(main.resolve("AppNav.kt"))
-        assertTrue("host.addLockListener { locked() }" in nav)
+        assertTrue(Regex("host\\.addLockListener \\{\\s+first\\(\\)\\s+locked\\(\\)\\s+\\}").containsMatchIn(nav))
         assertTrue("home.locked()" in nav.substringAfter("fun locked() {").substringBefore("\n    }"))
         val locked = nav.substringAfter("class HomeNav").substringAfter("fun locked() {").substringBefore("}")
-        for (field in listOf("page = Page.HOME", "group = null", "ready = false")) assertTrue(field in locked, field)
+        for (field in listOf("page = Page.HOME", "group = null", "ready = false", "start = null")) assertTrue(field in locked, field)
     }
 
     @Test

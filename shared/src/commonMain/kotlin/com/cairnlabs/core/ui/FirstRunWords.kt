@@ -145,7 +145,9 @@ fun entryHint(
     val a = typed ?: return EntryHint("At least ${PinRules.MIN_DIGITS} digits.", Tone.NEUTRAL)
     return when {
         a.length < PinRules.MIN_DIGITS -> EntryHint("At least ${PinRules.MIN_DIGITS} digits.", Tone.NEUTRAL)
-        a.warnings.isNotEmpty() -> EntryHint(EASY_TO_GUESS, Tone.WARN, warningText(mainWarning(a.warnings), UnlockKind.PIN))
+        // P36.1: length alone is not "easy to guess"; a short PIN with no other weakness is told what is safer.
+        (a.warnings - StrengthWarning.SHORT).isNotEmpty() -> EntryHint(EASY_TO_GUESS, Tone.WARN, warningText(mainWarning(a.warnings), UnlockKind.PIN))
+        StrengthWarning.SHORT in a.warnings -> EntryHint("${PinRules.ENCOURAGED_DIGITS} or more digits is safer.", Tone.NEUTRAL)
         a.length >= STRONG_DIGITS -> EntryHint("Strong.", Tone.OK)
         else -> EntryHint("Good.", Tone.OK)
     }
@@ -183,7 +185,7 @@ object SpareKeyText {
 
     const val SKIP_TITLE = "Skip saving your recovery words?"
     fun skipBody(secretName: String) =
-        "Without it, a forgotten $secretName means everything is gone for good. Nobody can bring it back. " +
+        "Without them, a forgotten $secretName means everything is gone for good. Nobody can bring it back. " +
             "You can save them later in the Vault tab, under Backup and recovery."
     const val SKIP_SHOW = "Show my words"
     const val SKIP_CONFIRM = "Skip for now"
@@ -583,6 +585,12 @@ fun iphoneCase(words: String): String {
     }.joinToString(" ")
 }
 
+/** One row of an iPhone onboarding page; [symbol] is its SF Symbol. */
+class IphoneOnboardingRow(val symbol: String, val title: String, val line: String)
+
+/** One iPhone onboarding page. Its picture is drawn by its place. */
+class IphoneOnboardingPage(val title: String, val body: String? = null, val rows: List<IphoneOnboardingRow> = emptyList())
+
 /** The iPhone's own sentences, where Android's name the phone's parts. */
 object IphoneFirstRunWords {
     /** What "Creating your vault" ticks off: the key goes into the Secure Enclave (VAULT_FORMAT §25). */
@@ -595,10 +603,83 @@ object IphoneFirstRunWords {
             "Open Settings › Face ID & Passcode, turn on a passcode, then come back."
     const val CHECK_AGAIN = "Check Again"
 
-    const val WELCOME_3_BODY =
-        "Back up offline to a folder, iCloud or your Google Drive. It's encrypted on your phone before it leaves. " +
-            "Your 12 words bring it all back."
-    const val WELCOME_3_PROOF = "Works in Airplane Mode · No internet needed"
+    /*
+     * P33.22: onboarding's five pages (`SetupView.swift`). A line that says the same on both phones is taken from
+     * Android's (OnboardingEmber.kt); only what names the phone's parts differs. No Pro label until P33.16, and a
+     * backup names only a folder until P33.14.
+     */
+    private fun onThisPhone(words: String) =
+        words.replace("Android Keystore", "Secure Enclave").replace("this phone", "this iPhone").replace("your phone", "your iPhone")
+
+    private fun shared(page: Int, row: Int, symbol: String): IphoneOnboardingRow =
+        ONBOARDING_PAGES[page].rows[row].let { IphoneOnboardingRow(symbol, onThisPhone(it.title), onThisPhone(it.line)) }
+
+    val ONBOARDING: List<IphoneOnboardingPage> = listOf(
+        IphoneOnboardingPage(
+            ONBOARDING_PAGES[0].title,
+            onThisPhone(ONBOARDING_PAGES[0].body.orEmpty()).replace("your gallery", "Photos"),
+        ),
+        IphoneOnboardingPage(
+            ONBOARDING_PAGES[1].title,
+            rows = listOf(shared(1, 0, "lock"), shared(1, 1, "cpu"), shared(1, 2, "chevron.left.forwardslash.chevron.right")),
+        ),
+        IphoneOnboardingPage(
+            ONBOARDING_PAGES[2].title,
+            rows = listOf(
+                shared(2, 0, "person.slash"),
+                shared(2, 1, "externaldrive.badge.xmark"),
+                shared(2, 2, "eye.slash"),
+                // True for this build only: P33.14b (cloud backup) and P33.16 (purchases) change it with the policy.
+                IphoneOnboardingRow("airplane", "Works in Airplane Mode", "This version never connects to the internet"),
+            ),
+        ),
+        // Decoy and duress only (D5): no disguise and no intruder photo on iPhone.
+        IphoneOnboardingPage(
+            ONBOARDING_PAGES[3].title,
+            rows = listOf(shared(3, 0, "square.on.square"), shared(3, 1, "bolt")),
+        ),
+        IphoneOnboardingPage(
+            ONBOARDING_PAGES[4].title,
+            "Turn on backup, to a folder you choose. It is encrypted before it leaves your iPhone.",
+            rows = listOf(shared(4, 0, "key")),
+        ),
+    )
+
+    val HOW_ROWS: List<IphoneOnboardingRow> = HOW_DETAILS.mapIndexed { i, row ->
+        IphoneOnboardingRow(listOf("lock", "cpu", "chevron.left.forwardslash.chevron.right")[i], onThisPhone(row.title), onThisPhone(row.line))
+    }
+
+    val CONTINUE = OnboardingText.CONTINUE
+    val CREATE = iphoneCase(OnboardingText.CREATE)
+    val SKIP = OnboardingText.SKIP
+    val RESTORE = iphoneCase(OnboardingText.RESTORE)
+    val HOW = iphoneCase(OnboardingText.HOW)
+    val HOW_CLOSE = OnboardingText.HOW_CLOSE
+    val LOSE_BOTH = OnboardingText.LOSE_BOTH
+    val KINDS = OnboardingText.KINDS.map(::iphoneCase)
+    val YOU_SEE = OnboardingText.YOU_SEE
+    val IS_STORED = OnboardingText.IS_STORED
+    val STORED = STORED_BYTES
+    val YOUR_PIN = OnboardingText.YOUR_PIN
+    val DECOY_PIN = OnboardingText.DECOY_PIN
+    /** Under page 5's picture: this iPhone, the backup, a new one. */
+    val BACKUP_PATH = listOf(OnboardingText.BACKUP_PATH[0], "Your folder", "New iPhone")
+
+    /*
+     * P33.22: the words pages (setup, the Vault tab, a new decoy). One button at the bottom shows the words and then says
+     * they were written down; it takes no tap for [WORDS_WAIT_MS] after the page comes up and after it changes, as Android's.
+     */
+    fun wordsBody(secretName: String): String = onThisPhone(OnboardingText.wordsBody(secretName))
+    val SHOW_WORDS = iphoneCase(RecoveryWordsText.SHOW)
+    const val WROTE_DOWN = "I Wrote Them Down"
+    val WORDS_HIDDEN = RecoveryWordsText.HIDDEN.replace(RecoveryWordsText.SHOW, SHOW_WORDS)
+    val KEEP_NOTE = RecoveryWordsText.KEEP_NOTE.replace("your gallery", "Photos")
+    const val WORDS_WAIT_MS = WROTE_DOWN_WAIT_MS.toInt()
+
+    /** P33.22: the message in the first camera's picture, and the proof after its first shot. */
+    const val CAMERA_TITLE = FIRST_CAMERA_TITLE
+    val CAMERA_LINE = FIRST_CAMERA_LINE.replace("Doc scan", "Doc Scan")
+    const val IN_PHOTOS = "Copies in Photos"
 
     /** The unlock board's links (approved 2026-12-21). */
     fun useOther(pattern: Boolean): String = if (pattern) "Use PIN" else "Use Pattern"

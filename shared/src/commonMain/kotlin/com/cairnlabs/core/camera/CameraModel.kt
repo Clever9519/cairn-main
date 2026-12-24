@@ -277,6 +277,9 @@ interface CameraEngine {
     /** How long a tap's focus holds (P8.10). */
     fun setFocusTimeout(timeout: FocusTimeout) {}
 
+    /** The owner has just allowed the microphone, with this engine open: an engine that holds it open takes it now (iPhone). */
+    fun microphoneAllowed() {}
+
     /** Unbinds and closes the camera. Idempotent. */
     fun release()
 }
@@ -484,6 +487,42 @@ class CameraModel(
     private var scanningState by mutableStateOf(false)
 
     val scanOffered: Boolean get() = scan != null
+
+    /** P36.16: the lens and zoom Photo or Video had before Doc scan, to give back; null outside Doc scan. */
+    private var beforeScan: Pair<Lens, Float>? = null
+
+    /** A zoom to set once the lens being opened has said what it can do. */
+    private var zoomDue: Float? = null
+
+    /**
+     * P36.16: Doc scan always reads with the back lens at 1× (a phone with no back lens keeps its front one). Called
+     * before [scanning] is set, so that the new lens is the one that gets the frame listener.
+     */
+    private fun takeScanLens() {
+        beforeScan = lens to (zoomDue ?: zoom)
+        zoomDue = null
+        if (lens != Lens.BACK && hasLens(Lens.BACK)) {
+            lens = Lens.BACK
+            if (engine != null || status == CameraStatus.ERROR) open()
+        } else {
+            zoomTo(1f)
+        }
+    }
+
+    /** Leaving Doc scan: Photo and Video get their own lens and zoom again. */
+    private fun giveBackLens() {
+        val (was, at) = beforeScan ?: return
+        beforeScan = null
+        if (was != lens && hasLens(was)) {
+            lens = was
+            if (engine != null || status == CameraStatus.ERROR) {
+                open()
+                zoomDue = at
+            }
+        } else {
+            zoomTo(at)
+        }
+    }
 
     /** P34.3: Doc scan is open on this camera (told to [scan]); frames go to it from [framesTo]. */
     private var docOpen = false
@@ -732,15 +771,52 @@ class CameraModel(
     /** The screen opened. */
     fun start() {
         if (released) return
+        held = false
         if (permission.granted()) {
             open()
         } else {
             status = CameraStatus.ASKING
             permission.request { granted ->
                 if (released) return@request
-                if (granted) open() else status = CameraStatus.DENIED
+                if (granted) {
+                    open()
+                } else {
+                    forgetEarlyShot()
+                    status = CameraStatus.DENIED
+                }
             }
         }
+    }
+
+    /**
+     * P36.16: the camera waits for its page to finish growing before it opens ([start]). Meanwhile the shutter is
+     * live: a tap opens the camera at once and is taken as soon as the preview is there.
+     */
+    var held by mutableStateOf(false)
+        private set
+    private var early by mutableStateOf(false)
+    private var shotDue = false
+
+    /** The shutter takes a tap before the preview is there: while [held] and while the camera then opens. */
+    val takesEarlyTap: Boolean get() = held || (early && status == CameraStatus.OPENING)
+
+    fun holdStart() {
+        if (engine == null && !released) {
+            held = true
+            early = true
+        }
+    }
+
+    /** A tap on the shutter while it [takesEarlyTap]. */
+    private fun startForShot() {
+        shotDue = true
+        if (held) start()
+    }
+
+    /** The camera was refused, failed, closed or changed to another mode: the early tap is not taken later. */
+    private fun forgetEarlyShot() {
+        early = false
+        shotDue = false
     }
 
     /** "Try again" after a refusal. */
@@ -942,6 +1018,7 @@ class CameraModel(
             stopCountdown()
             return
         }
+        if (takesEarlyTap) return startForShot()
         if (!canShoot) return
         // Refused at the press, not after the countdown.
         if (!scanning && allowance?.check(LimitKind.PHOTOS) == false) return
@@ -1107,6 +1184,7 @@ class CameraModel(
         stopCountdown()
         makerModeFailed = false
         scanning = false
+        giveBackLens()
         if (mode != CaptureMode.PHOTO) selectMode(CaptureMode.PHOTO)
         if (mode != CaptureMode.PHOTO) return
         makerMode = m
@@ -1124,6 +1202,7 @@ class CameraModel(
             makerMode = null
             engine?.setMakerMode(null)
         }
+        takeScanLens()
         scanning = true
     }
 
@@ -1140,6 +1219,7 @@ class CameraModel(
             // Photo again from Scan: the camera's own photo mode.
             stopCountdown()
             scanning = false
+            giveBackLens()
             return
         }
         if (newMode == mode || recording || taking || released) return
@@ -1149,9 +1229,11 @@ class CameraModel(
             makerMode = null
             engine?.setMakerMode(null)
         }
+        forgetEarlyShot()
         mode = newMode
         if (torch) setTorchOn(false)
         engine?.setMode(newMode)
+        giveBackLens()
         syncBrightness()
         val mic = microphone ?: return
         if (newMode == CaptureMode.VIDEO && !micAsked) {
@@ -1159,7 +1241,10 @@ class CameraModel(
             if (mic.granted()) {
                 withoutSound = false
             } else {
-                mic.request { granted -> withoutSound = !granted }
+                mic.request { granted ->
+                    withoutSound = !granted
+                    if (granted && !released) engine?.microphoneAllowed()
+                }
             }
         }
     }
@@ -1206,6 +1291,7 @@ class CameraModel(
 
     /** Starts or stops a recording. */
     fun record() {
+        if (takesEarlyTap) return startForShot()
         val e = engine ?: return
         if (recording) {
             e.stopRecording()
@@ -1284,11 +1370,13 @@ class CameraModel(
             hasLens(lens) -> lens
             hasLens(other(lens)) -> other(lens)
             else -> {
+                forgetEarlyShot()
                 status = CameraStatus.NO_CAMERA
                 return
             }
         }
         lens = chosen
+        zoomDue = null
         previewWidth = 0
         previewHeight = 0
         flashAvailable = false
@@ -1327,6 +1415,7 @@ class CameraModel(
      */
     fun release() {
         released = true
+        forgetEarlyShot()
         stopCountdown()
         pendingClose = null
         cancelCloseWait?.invoke()
@@ -1357,6 +1446,11 @@ class CameraModel(
             if (!current) return
             status = CameraStatus.PREVIEWING
             syncBrightness()
+            val due = shotDue
+            forgetEarlyShot()
+            if (due) {
+                if (mode == CaptureMode.VIDEO) record() else shutter()
+            }
         }
 
         override fun onPreviewSize(width: Int, height: Int) {
@@ -1375,6 +1469,11 @@ class CameraModel(
             zoomMin = min
             zoomMax = max
             zoom = zoom.coerceIn(min, max)
+            zoomDue?.let { due ->
+                zoomDue = null
+                zoom = due.coerceIn(min, max)
+                engine?.setZoom(zoom)
+            }
         }
 
         override fun onExposureRange(min: Int, max: Int, stepEv: Float) {
@@ -1422,6 +1521,7 @@ class CameraModel(
             engine = null
             taking = false
             dropShotHold()
+            forgetEarlyShot()
             status = CameraStatus.ERROR
             syncBrightness()
             finishClose()

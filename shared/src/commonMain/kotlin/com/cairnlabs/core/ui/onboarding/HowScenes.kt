@@ -67,10 +67,12 @@ private class HowShapes {
 @Composable
 internal fun HowDrawing(art: HowArt, t: () -> Float, cat: Boolean, modifier: Modifier = Modifier, rowAbove: () -> Float = { 0f }) {
     val shapes = remember { HowShapes() }
+    val palette = LocalScenePalette.current
     Canvas(modifier.semantics { contentDescription = art.description(cat) }) {
+        scene = palette
         inViewBox(340f, 250f) {
             val now = t()
-            drawOval(WebColors.ember, Offset(18f, 222f), Size(304f, 22f), alpha = 0.28f)
+            drawOval(scene.accent, Offset(18f, 222f), Size(304f, 22f), alpha = 0.28f)
             when (art) {
                 HowArt.SHOOT -> shoot(shapes, now)
                 HowArt.VAULT -> vault(shapes, now, rowAbove())
@@ -79,6 +81,9 @@ internal fun HowDrawing(art: HowArt, t: () -> Float, cat: Boolean, modifier: Mod
         }
     }
 }
+
+/** The palette of the drawing under way: set as each frame starts, read by the parts below (all on one thread). */
+private var scene: ScenePalette = WEB_SCENE
 
 private fun DrawScope.shoot(s: HowShapes, t: Float) {
     for (x in listOf(42f, 186f)) roundRect(WebColors.night, rectOf(x, 30f, 112f, 204f), 19f)
@@ -97,8 +102,8 @@ private fun DrawScope.shoot(s: HowShapes, t: Float) {
         drawPath(s.title, WebColors.umber, style = Stroke(4f, cap = StrokeCap.Round))
         for (line in s.lines) drawPath(line, WebColors.sand, style = Stroke(2.6f, cap = StrokeCap.Round))
     }
-    drawPath(s.corners, WebColors.ember, style = Stroke(3f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-    roundRect(WebColors.ember, rectOf(200f, 105f + HowTimeline.scanLine.at(t), 84f, 3f), 1.5f)
+    drawPath(s.corners, scene.accent, style = Stroke(3f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    roundRect(scene.accent, rectOf(200f, 105f + HowTimeline.scanLine.at(t), 84f, 3f), 1.5f)
     listOf(98f to HowTimeline.press1.at(t), 242f to HowTimeline.press2.at(t)).forEach { (x, press) ->
         drawCircle(WebColors.badgeInk, 16f, Offset(x, 203f), style = Stroke(3f))
         drawCircle(WebColors.badgeInk, 11.5f * press, Offset(x, 203f))
@@ -117,21 +122,21 @@ private fun DrawScope.vault(s: HowShapes, t: Float, rowAbove: Float) {
     }
     val pulse = HowTimeline.disc.at(t)
     withTransform({ scale(pulse, pulse, Offset(115f, 162f)) }) {
-        drawCircle(Brush.linearGradient(listOf(WebColors.emberFrom, WebColors.emberTo), start = Offset(45f, 92f), end = Offset(185f, 232f)), 70f, Offset(115f, 162f))
+        drawCircle(Brush.linearGradient(listOf(scene.accentFrom, scene.accentTo), start = Offset(45f, 92f), end = Offset(185f, 232f)), 70f, Offset(115f, 162f))
         val lock = Stroke(6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        roundRect(WebColors.onEmber, rectOf(92f, 153f, 46f, 36f), 6f, style = lock)
-        drawPath(s.shackle, WebColors.onEmber, style = lock)
-        drawPath(s.keyhole, WebColors.onEmber, style = lock)
+        roundRect(scene.onAccent, rectOf(92f, 153f, 46f, 36f), 6f, style = lock)
+        drawPath(s.shackle, scene.onAccent, style = lock)
+        drawPath(s.keyhole, scene.onAccent, style = lock)
     }
     val line = Stroke(2.4f, join = StrokeJoin.Round)
     withTransform({ translate(268f, 64f) }) {
-        roundRect(WebColors.umber2, rectOf(-29f, -24f, 58f, 46f), 9f, style = line)
-        drawPath(s.mountains, WebColors.umber2, style = line)
-        drawCircle(WebColors.umber2, 4f, Offset(11f, -11f), style = line)
+        roundRect(scene.quietOnGround, rectOf(-29f, -24f, 58f, 46f), 9f, style = line)
+        drawPath(s.mountains, scene.quietOnGround, style = line)
+        drawCircle(scene.quietOnGround, 4f, Offset(11f, -11f), style = line)
         cross(s, HowTimeline.cross1.at(t))
     }
     withTransform({ translate(268f, 168f) }) {
-        drawPath(s.cloud, WebColors.umber2, style = line)
+        drawPath(s.cloud, scene.quietOnGround, style = line)
         cross(s, HowTimeline.cross2.at(t))
     }
 }
@@ -193,7 +198,7 @@ private fun DrawScope.you(s: HowShapes, t: Float, cat: Boolean) {
         drawOval(WebColors.skin, Offset(90f, 162.5f), Size(18f, 11f))
         drawOval(WebColors.skin, Offset(152f, 162.5f), Size(18f, 11f))
         roundRect(WebColors.night2, rectOf(80f, 112f, 100f, 62f), 7f)
-        drawCircle(Brush.linearGradient(listOf(WebColors.emberFrom, WebColors.emberTo), start = Offset(117f, 130f), end = Offset(143f, 156f)), 13f, Offset(130f, 143f))
+        drawCircle(Brush.linearGradient(listOf(scene.accentFrom, scene.accentTo), start = Offset(117f, 130f), end = Offset(143f, 156f)), 13f, Offset(130f, 143f))
         // The app's mark on the lid, and the cat: not under a disguise.
         if (cat) lidMark(s.cat)
         drawPath(s.base, WebColors.night2)
@@ -207,7 +212,7 @@ private fun DrawScope.you(s: HowShapes, t: Float, cat: Boolean) {
     roundRect(WebColors.night, rectOf(232f, 30f, 92f, 36f), 18f)
     for (i in 0..3) {
         val shown = HowTimeline.pin[i].at(t)
-        if (shown > 0f) drawCircle(WebColors.ember, 4.8f * shown, Offset(254f + i * 16f, 48f))
+        if (shown > 0f) drawCircle(scene.accent, 4.8f * shown, Offset(254f + i * 16f, 48f))
     }
 }
 

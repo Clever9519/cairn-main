@@ -16,6 +16,8 @@ data class GuideState(
     val valueCardSeen: Boolean = false,
     /** P26.7 (M9): the note editor's keyboard hint was closed. Once per install. */
     val keyboardHintSeen: Boolean = false,
+    /** P36.11: Get started opened by itself for a moment. Once per new vault, whichever area showed it. */
+    val openedOnce: Boolean = false,
 )
 
 /**
@@ -37,6 +39,12 @@ class GuideStore(private val fs: VaultFileSystem) {
         fs.syncDirectory("")
     }
 
+    fun delete() {
+        fs.delete(TMP)
+        fs.delete(PATH)
+        fs.syncDirectory("")
+    }
+
     companion object {
         const val PATH = "guide"
         const val TMP = "guide.tmp"
@@ -47,6 +55,7 @@ class GuideStore(private val fs: VaultFileSystem) {
         private const val FINISHED = 2
         private const val VALUE_CARD_SEEN = 4
         private const val KEYBOARD_HINT_SEEN = 8
+        private const val OPENED_ONCE = 16
         private const val CRC_AT = 6
 
         fun encode(s: GuideState): ByteArray {
@@ -56,7 +65,8 @@ class GuideStore(private val fs: VaultFileSystem) {
             out[4] = s.ticked.fold(0) { bits, t -> bits or (1 shl t.ordinal) }.toByte()
             out[5] = (
                 (if (s.filesTipClosed) TIP_CLOSED else 0) or (if (s.finished) FINISHED else 0) or
-                    (if (s.valueCardSeen) VALUE_CARD_SEEN else 0) or (if (s.keyboardHintSeen) KEYBOARD_HINT_SEEN else 0)
+                    (if (s.valueCardSeen) VALUE_CARD_SEEN else 0) or (if (s.keyboardHintSeen) KEYBOARD_HINT_SEEN else 0) or
+                    (if (s.openedOnce) OPENED_ONCE else 0)
                 ).toByte()
             val crc = Crc32.of(out, 0, CRC_AT)
             for (i in 0 until 4) out[CRC_AT + i] = (crc ushr (8 * i)).toByte()
@@ -77,6 +87,7 @@ class GuideStore(private val fs: VaultFileSystem) {
                 finished = bytes[5].toInt() and FINISHED != 0,
                 valueCardSeen = bytes[5].toInt() and VALUE_CARD_SEEN != 0,
                 keyboardHintSeen = bytes[5].toInt() and KEYBOARD_HINT_SEEN != 0,
+                openedOnce = bytes[5].toInt() and OPENED_ONCE != 0,
             )
         }
     }

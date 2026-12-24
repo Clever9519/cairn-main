@@ -31,6 +31,8 @@ import com.cairnlabs.core.protection.ShortcutPinFlow
 import com.cairnlabs.core.setup.SetupFlow
 import com.cairnlabs.core.ui.theme.Brand
 import com.cairnlabs.core.ui.theme.LocalVaultAccents
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.emberUi
 import com.cairnlabs.core.ui.theme.VaultIcons
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -132,7 +134,8 @@ private fun SetupShortcutSheet(onAdd: () -> Unit, onSkip: () -> Unit) {
         Column(Modifier.fillMaxWidth().padding(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             for (line in SetupShortcutText.TICKS) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(VaultIcons.Check, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(18.dp))
+                    // Ember: the ticks take the text colour; coral stays for the one accent (the shortcut's own icon above).
+                    Icon(VaultIcons.Check, contentDescription = null, tint = if (emberUi()) Ember.colors.textPrimary else scheme.primary, modifier = Modifier.size(18.dp))
                     Text(line, style = MaterialTheme.typography.bodyMedium)
                 }
             }
@@ -178,7 +181,7 @@ internal fun ShortcutsAddedSheet(added: List<LockedShortcut>, onDone: () -> Unit
 
 @Composable
 private fun ColumnScope.AccentDone() {
-    val ok = LocalVaultAccents.current.ok
+    val ok = if (emberUi()) Ember.colors.success else LocalVaultAccents.current.ok
     Row(
         Modifier.align(Alignment.Start).background(ok.copy(alpha = 0.12f), CircleShape).padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,

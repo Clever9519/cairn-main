@@ -75,6 +75,44 @@ class GuideTest {
         )
     }
 
+    /** P33.22: iPhone shows four; the file's bits stay where they are, so the shortcut's place is kept for P33.15. */
+    @Test
+    fun iphoneHasFourTasksInTheSameFile() {
+        assertEquals(listOf(GuideTask.WORDS, GuideTask.PHOTO, GuideTask.SCAN, GuideTask.BACKUP), IphoneGuideWords.TASKS)
+        val m = GuideModel(GuideStore(fs), io = { it() }, tasks = IphoneGuideWords.TASKS)
+        m.tick(GuideTask.BACKUP)
+        assertEquals(GuideState(setOf(GuideTask.BACKUP)), GuideStore(fs).read())
+        assertEquals(16, fs.readBytes(GuideStore.PATH)[4].toInt(), "the fifth bit, as on Android")
+        val all = GuideDone(wordsSaved = true, cameraPhoto = true, scan = true, shortcutPinned = true, backupOn = true)
+        assertEquals(IphoneGuideWords.TASKS.toSet(), guideTicks(GuideState(GuideTask.entries.toSet()), all, IphoneGuideWords.TASKS))
+        assertEquals(5, model().tasks.size, "Android keeps five")
+    }
+
+    @Test
+    fun anErasedVaultLeavesNoGuideFile() {
+        val m = model()
+        GuideTask.entries.forEach(m::tick)
+        m.finish()
+        m.valueCardAnswered()
+        m.forget()
+        assertEquals(GuideState(), m.state)
+        assertFalse(fs.exists(GuideStore.PATH) || fs.exists(GuideStore.TMP))
+    }
+
+    @Test
+    fun iphonesWords() {
+        val w = IphoneGuideWords
+        assertEquals("Get Started", w.TITLE)
+        assertEquals("You're all set" to "That was all four.", w.ALL_SET_TITLE to w.ALL_SET_LINE)
+        assertEquals(listOf("Save", "Take", "Scan", "Turn On"), w.TASKS.map(w::button))
+        assertEquals("Turn on automatic backup", GuideTask.BACKUP.title)
+        for (said in w.TASKS.flatMap { listOf(it.title, w.line(it), w.button(it)) }) {
+            for (word in listOf("home screen", "Google", "Drive", "iCloud", "gallery", "this phone", "the phone", "shortcut")) {
+                assertFalse(word in said, "$word in: $said")
+            }
+        }
+    }
+
     /** P26.3 / P26.7: two once-only bits in the free flags, apart from the five tasks; the format and size do not change. */
     @Test
     fun theOnceOnlyBitsRoundTripAndSurviveAReset() {

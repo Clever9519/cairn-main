@@ -164,6 +164,9 @@ class AutoBackupModel(
     private val worker: (() -> Unit) -> Unit,
     private val main: (() -> Unit) -> Unit,
 ) {
+    /** P36.8: the head last sealed for this vault, for the Backup page to tell whether a place already holds it. */
+    internal val sealedGeneration: Long get() = sets.sealedGeneration(vault)
+
     /** False until this area's standing is known. */
     var visible by mutableStateOf(false)
         private set

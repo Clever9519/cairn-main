@@ -1,5 +1,6 @@
 package com.cairnlabs.core.ui
 
+import com.cairnlabs.core.ui.ember.emberBarCircle
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
@@ -32,6 +33,8 @@ internal fun LockButton(onLock: () -> Unit, onLockdown: () -> Unit, modifier: Mo
         modifier
             .size(48.dp)
             .pressScale()
+            // Ember: in a top bar, the same floating circle as the other buttons (components.md 1).
+            .emberBarCircle()
             .clip(CircleShape)
             .combinedClickable(
                 role = Role.Button,

@@ -25,11 +25,11 @@ class EmptyPageAndAlbumSourceTest {
     @Test
     fun photosAndFilesShowTheirTopRowsAgainAfterSelecting() {
         assertTrue(
-            "ShowTopRowsAfterSelecting(selecting, { grid.firstVisibleItemIndex }) { grid.requestScrollToItem(0) }" in
+            "ShowTopRowsAfterSelecting(selecting, { shownGrid.firstVisibleItemIndex }) { shownGrid.requestScrollToItem(0) }" in
                 source("ui/GalleryScreen.kt"),
         )
         assertTrue(
-            "ShowTopRowsAfterSelecting(selecting, { files.firstVisibleItemIndex }) { files.requestScrollToItem(0) }" in
+            "ShowTopRowsAfterSelecting(selecting, { shownList.firstVisibleItemIndex }) { shownList.requestScrollToItem(0) }" in
                 source("ui/FileScreens.kt"),
         )
     }

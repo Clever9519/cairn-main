@@ -56,5 +56,9 @@ class StateWatch(
         val seen = HashSet<Any>()
         Snapshot.observe(readObserver = { seen.add(it) }) { read() }
         reads = seen
+        // Compose does not report a write to state made since the global snapshot last moved on, and [read] may have just
+        // made some (a page's pattern pad): the first pattern was not seen while it was drawn (build 18). A snapshot moves
+        // it on, so the first change after this is reported as every other is.
+        Snapshot.takeSnapshot().dispose()
     }
 }

@@ -1,3 +1,4 @@
+import Shared
 import SwiftUI
 
 /*
@@ -37,13 +38,19 @@ struct TopBar: View {
 /// A scrolling page with its buttons kept at the bottom.
 struct ScrollPage<Content: View, Buttons: View>: View {
     private let top: TopBar?
+    private let cat: CatMood?
     private let content: Content
     private let buttons: Buttons
+    @Environment(\.dynamicTypeSize) private var textSize
 
     /// Both are made here, in the page's own `body`, and not kept as closures: SwiftUI compared a kept closure as equal and
     /// left Continue grey with all twelve words in (build 17).
-    init(top: TopBar? = nil, @ViewBuilder content: () -> Content, @ViewBuilder buttons: () -> Buttons) {
+    ///
+    /// `cat`: a small cat over the title, only while the whole page still fits without scrolling (P33.22): on a short iPhone
+    /// or with large text there is none.
+    init(top: TopBar? = nil, cat: CatMood? = nil, @ViewBuilder content: () -> Content, @ViewBuilder buttons: () -> Buttons) {
         self.top = top
+        self.cat = cat
         self.content = content()
         self.buttons = buttons()
     }
@@ -51,20 +58,46 @@ struct ScrollPage<Content: View, Buttons: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             if let top { top }
-            ScrollView {
-                VStack(spacing: 14) { content }
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 16)
-                    .frame(maxWidth: 560)
-                    .frame(maxWidth: .infinity)
+            if let cat, !textSize.isAccessibilitySize {
+                ViewThatFits(in: .vertical) {
+                    withCat(cat)
+                    scrolling
+                }
+            } else {
+                scrolling
             }
-            .scrollBounceBehavior(.basedOnSize)
             VStack(spacing: 6) { buttons }
                 .padding(.horizontal, 24)
                 .padding(.top, 8)
                 .padding(.bottom, 12)
                 .frame(maxWidth: 560)
         }
+    }
+
+    private var scrolling: some View {
+        ScrollView {
+            VStack(spacing: 14) { content }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 16)
+                .frame(maxWidth: 560)
+                .frame(maxWidth: .infinity)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    /// The cat reaches up into the top row, between its two buttons, so the words keep the room.
+    private func withCat(_ mood: CatMood) -> some View {
+        VStack(spacing: 10) {
+            MoodCat(mood: mood)
+                .frame(width: 64, height: 64)
+                .padding(.top, -24)
+                .allowsHitTesting(false)
+            content
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 8)
+        .frame(maxWidth: 560)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
 

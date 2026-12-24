@@ -170,6 +170,50 @@ class GalleryModelTest {
         assertFalse(troubleModel(GalleryView()) { null }.guideOpen, "closed again at the next unlock")
     }
 
+    /** P36.11: opened by itself it folds by itself, unless it was touched. */
+    @Test
+    fun getStartedFoldsByItselfUnlessItWasTouched() {
+        val m = troubleModel(GalleryView()) { null }
+        m.startGuidePeek()
+        assertTrue(m.guideOpen)
+        m.endGuidePeek()
+        assertFalse(m.guideOpen)
+        m.startGuidePeek()
+        m.touchGuide()
+        m.endGuidePeek()
+        assertTrue(m.guideOpen, "a touch keeps it open")
+    }
+
+    /** P36.16, Owner's steps: all five, the cat, to Files, back to Photos. With the list open, and folded. */
+    @Test
+    fun getStartedStaysGoneAfterTheCat() {
+        for (folded in listOf(false, true)) {
+            val view = GalleryView()
+            val m = troubleModel(view) { null }
+            m.guideOpen = !folded
+            m.guideAllSetShown()
+            assertTrue(m.guideAllSet)
+            assertFalse(m.guideOpen, "nothing to drop down again")
+            m.guideAllSet = false // leaving Photos
+            val back = troubleModel(view) { null }
+            assertFalse(back.guideOpen)
+            assertFalse(back.guideAllSet)
+            // After a lock and unlock the view state is new.
+            val unlocked = troubleModel(GalleryView()) { null }
+            assertFalse(unlocked.guideOpen)
+            assertFalse(unlocked.guideAllSet)
+        }
+    }
+
+    @Test
+    fun aFirstPhotoFromThePhonesOwnCameraCounts() {
+        val m = troubleModel(GalleryView()) { null }
+        assertFalse(m.guideHolds.cameraPhoto)
+        addAs(ItemV2.MEDIA_PHOTO, ItemV2.SOURCE_PHONE_CAMERA)
+        m.refresh()
+        assertTrue(m.guideHolds.cameraPhoto, "never asked for a thing already done")
+    }
+
     @Test
     fun getStartedReadsWhatTheAreaAlreadyHolds() {
         vault.commitIndex(vault.manifest.copy(generation = vault.manifest.generation + 1, wordsNotSaved = true))
@@ -184,6 +228,18 @@ class GalleryModelTest {
         addAs(ItemV2.MEDIA_FILE, ItemV2.SOURCE_SCANNER)
         m.refresh()
         assertEquals(com.cairnlabs.core.guide.GuideDone(wordsSaved = true, cameraPhoto = true, scan = true), m.guideHolds)
+    }
+
+    /** P33.22, iPhone: automatic backup turned on in the Vault tab ticks its task when Photos comes back. */
+    @Test
+    fun getStartedAsksWhetherAutomaticBackupIsOn() {
+        var on = false
+        val m = GalleryModel(vault, source, { it() }, { it() }, { _, _ -> true }, noThumbnail, now = { clock }, autoBackupOn = { on })
+        assertFalse(m.guideHolds.backupOn)
+        on = true
+        m.refresh()
+        assertTrue(m.guideHolds.backupOn)
+        assertFalse(troubleModel(GalleryView()) { null }.guideHolds.backupOn, "Android's screen adds it itself")
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.cairnlabs.core.ui
 
+import com.cairnlabs.core.ui.ember.emberReduced
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -140,7 +141,8 @@ internal fun loopValue(ms: Long, periodMs: Int, reverse: Boolean): Float {
 @Composable
 internal fun rememberSceneTime(): SceneTime {
     val time = remember { SceneTime() }
-    val running = animationsOn() && LocalSceneActive.current
+    // Ember's Reduce motion (Android) holds the scenes on a still frame (motion.md 12).
+    val running = animationsOn() && !emberReduced() && LocalSceneActive.current
     LaunchedEffect(running) {
         if (!running) return@LaunchedEffect
         var last = withFrameNanos { it }
@@ -156,7 +158,7 @@ internal fun rememberSceneTime(): SceneTime {
 /** A 0..1 value that loops on the scene's clock, or [still] when animations are off. */
 @Composable
 private fun looping(ms: Int, reverse: Boolean = true, still: Float = 0f, time: SceneTime = rememberSceneTime()): State<Float> {
-    if (!animationsOn()) return remember { mutableFloatStateOf(still) }
+    if (!animationsOn() || emberReduced()) return remember { mutableFloatStateOf(still) }
     return remember(ms, reverse) { derivedStateOf { loopValue(time.ms, ms, reverse) } }
 }
 

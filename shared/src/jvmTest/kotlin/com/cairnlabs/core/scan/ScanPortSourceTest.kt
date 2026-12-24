@@ -36,6 +36,7 @@ class ScanPortSourceTest {
                 root.resolve("shared/src/commonMain/kotlin/com/cairnlabs/core/camera/ScanFrame.kt"),
                 root.resolve("shared/src/commonMain/kotlin/com/cairnlabs/core/ui/ScanScreens.kt"),
                 root.resolve("shared/src/commonMain/kotlin/com/cairnlabs/core/ui/ScanMarkup.kt"),
+                root.resolve("shared/src/commonMain/kotlin/com/cairnlabs/core/ui/ScanEditor.kt"),
                 root.resolve("shared/src/commonMain/kotlin/com/cairnlabs/core/ui/ScanTools.kt"),
                 root.resolve("androidApp/src/main/kotlin/app/fl/Capture.kt"),
                 root.resolve("androidApp/src/main/kotlin/app/fl/ScanCapture.kt"),

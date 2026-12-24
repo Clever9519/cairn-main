@@ -44,10 +44,14 @@ class AppNavTest {
         var guideResets = 0
         var incoming = 0
         var incomingNotice: String? = null
+        override var trialEndIsCard = false
+        override var startPagesElsewhere = false
 
         override fun vaultExists() = exists
         override fun isUnlocked() = unlocked
         override fun lockedShareShown() = lockedShare
+        var area: Int? = null
+        override fun openArea() = area
         override fun addLockListener(listener: () -> Unit): () -> Unit {
             lockListeners += listener
             return { lockListeners -= listener }
@@ -381,6 +385,202 @@ class AppNavTest {
         assertEquals(AppScreen.SETUP, app.screen)
         app.setupFinished()
         assertNull(app.notice)
+    }
+
+    /** P36.4: what must be gone before anything is drawn again goes first, while the model still has its state. */
+    @Test
+    fun whatIsGivenToAttachRunsInsideEveryLockBeforeTheModelClears() {
+        val seen = mutableListOf<String?>()
+        lateinit var other: AppNav
+        other = AppNav(host)
+        val remove = other.attach { seen += other.notice }
+        other.notice = "still here"
+        host.lock()
+        assertEquals(listOf<String?>("still here"), seen)
+        assertNull(other.notice)
+        remove()
+        host.lock()
+        assertEquals(1, seen.size)
+    }
+
+    /** P36.10: the pages between the first camera and Photos: once, before the note and the questions, and gone with a lock. */
+    @Test
+    fun theStartPagesComeAfterTheFirstCameraOnly() {
+        host.unlocked = true
+        app.firstCameraDone(FirstCameraEnd.NOTHING) { error("the first camera was not due") }
+        app.created(emptySet())
+        app.homeAppeared()
+        host.proAfterUnlock = true
+        app.opened(vault, null)
+        app.notice = null
+        val pages = com.cairnlabs.core.ui.StartPages(null, shortcut = false, price = true, openAfter = true)
+        app.firstCameraDone(FirstCameraEnd.NOTHING) { pages }
+        assertEquals(pages, app.home.start)
+        assertNull(app.notice, "the note waits for the pages")
+        assertFalse(app.captureProDue, "nothing is asked over them")
+        app.home.firstAction = null
+        app.startPagesDone()
+        assertNull(app.home.start)
+        assertEquals(com.cairnlabs.core.ui.FirstAction.OPEN_SCAN, app.home.firstAction)
+        assertEquals(FirstCameraEnd.NOTHING.note, app.notice)
+        assertTrue(app.captureProDue)
+
+        app.home.start = pages
+        host.lock()
+        assertNull(app.home.start, "a lock ends them for good")
+        app.startPagesDone()
+        assertNull(app.notice, "nothing is said after the lock")
+    }
+
+    private fun shot() = com.cairnlabs.core.ui.FirstShot(
+        com.cairnlabs.core.format.v2.ItemV2(
+            id = com.cairnlabs.core.format.ObjectId.of(ByteArray(16) { 1 }), thumbId = com.cairnlabs.core.format.ObjectId.of(ByteArray(16) { 2 }),
+            mediaType = com.cairnlabs.core.format.v2.ItemV2.MEDIA_PHOTO, mimeType = "", plaintextSize = 1, createdAt = 1, addedAt = 1,
+        ),
+        byPhoneCamera = false,
+    )
+
+    /** The proof needs a shot that is really in the vault, whatever the camera said. */
+    @Test
+    fun thereIsNoProofWithoutASavedShot() {
+        assertNull(firstShot(vault, FirstCameraEnd.SAVED), "the vault is empty")
+        val saved = vault.addItem(AppVaults.photo(), AppVaults.source(AppVaults.content(100)), null)
+        assertNull(firstShot(vault, FirstCameraEnd.NOTHING))
+        assertNull(firstShot(vault, null))
+        val shot = firstShot(vault, FirstCameraEnd.SAVED)!!
+        assertEquals(saved.id to 1, shot.item.id to shot.count)
+        assertNull(proofAlone(null, FirstCameraEnd.SAVED))
+        assertTrue(proofAlone(shot, FirstCameraEnd.SAVED_TO_OPEN)!!.openAfter)
+    }
+
+    /** P33.22, iPhone: camera, proof, Photos, with nothing said over Photos afterwards. */
+    @Test
+    fun onIphoneTheProofComesOnceAfterTheFirstSavedShot() {
+        host.startPagesElsewhere = true
+        host.unlocked = true
+        app.created(emptySet())
+        app.homeAppeared()
+        assertEquals(FirstAction.CAMERA, app.home.firstAction)
+        assertNull(app.home.start, "never before the shot is saved")
+        app.firstCameraDone(FirstCameraEnd.SAVED) { proofAlone(shot(), FirstCameraEnd.SAVED) }
+        assertEquals(listOf(com.cairnlabs.core.ui.StartStep.PROOF), app.home.start!!.steps, "no shortcut and no price page")
+        assertNull(app.notice)
+        // A scan's Files tab came up behind the page: Continue goes to Photos.
+        app.home.openTab(VaultTab.FILES)
+        app.startPagesDone()
+        assertNull(app.home.start)
+        assertEquals(VaultTab.PHOTOS, app.home.tab)
+        assertNull(app.notice)
+        assertNull(app.home.firstAction?.takeIf { it == FirstAction.OPEN_SCAN })
+        app.firstCameraDone(FirstCameraEnd.SAVED) { error("the first camera was over") }
+    }
+
+    @Test
+    fun onIphoneSkipOrARefusedCameraGoesStraightToPhotos() {
+        host.startPagesElsewhere = true
+        host.unlocked = true
+        app.created(emptySet())
+        app.homeAppeared()
+        app.firstCameraDone(FirstCameraEnd.NOTHING) { proofAlone(null, FirstCameraEnd.NOTHING) }
+        assertNull(app.home.start)
+        assertNull(app.notice, "nothing more")
+        assertEquals(VaultTab.PHOTOS, app.home.tab)
+        assertFalse(app.home.ready)
+    }
+
+    @Test
+    fun onIphoneAScanWhoseOpenWasTappedStaysOnFiles() {
+        host.startPagesElsewhere = true
+        host.unlocked = true
+        app.created(emptySet())
+        app.firstCameraDone(FirstCameraEnd.SAVED_TO_OPEN) { proofAlone(shot(), FirstCameraEnd.SAVED_TO_OPEN) }
+        app.home.openTab(VaultTab.FILES)
+        app.startPagesDone()
+        assertEquals(VaultTab.FILES to FirstAction.OPEN_SCAN, app.home.tab to app.home.firstAction)
+        assertNull(app.notice)
+    }
+
+    /** A lock on any of it ends it for good: the camera due, the camera open, the proof up. The unlock brings nothing back. */
+    @Test
+    fun onIphoneALockEndsTheFirstCameraAndTheProof() {
+        host.startPagesElsewhere = true
+        for (at in 0..2) {
+            host.unlocked = true
+            app.created(emptySet())
+            if (at > 0) app.homeAppeared()
+            if (at > 1) app.firstCameraDone(FirstCameraEnd.SAVED) { proofAlone(shot(), FirstCameraEnd.SAVED) }
+            host.lock()
+            assertNull(app.home.start, "at $at")
+            assertFalse(app.home.ready || app.home.firstShotProof)
+            assertNull(app.home.firstAction)
+            // The camera closing after the lock says nothing to the next vault.
+            app.firstCameraDone(FirstCameraEnd.SAVED) { error("a lock ended it") }
+            app.opened(vault, null)
+            app.homeAppeared()
+            assertNull(app.home.start)
+            assertNull(app.home.firstAction, "an unlocked vault, a decoy's too, never starts it")
+            assertFalse(app.home.ready)
+        }
+    }
+
+    /** Get Started's words row (P33.22): the Vault tab, once, and gone with a lock. */
+    @Test
+    fun theWordsPageIsAskedForOnceAndALockForgetsIt() {
+        app.home.askForWords()
+        assertEquals(VaultTab.VAULT to true, app.home.tab to app.home.wordsAsked)
+        assertNull(app.home.group)
+        host.lock()
+        assertFalse(app.home.wordsAsked)
+        app.home.askForWords()
+        app.home.openTab(VaultTab.PHOTOS)
+        assertFalse(app.home.wordsAsked)
+    }
+
+    /** P36.11: in the new look the trial's end is a card on Photos; the last day is a page that waits for the questions. */
+    @Test
+    fun inTheNewLookTheTrialsEndIsACardAndTheLastDayWaits() {
+        host.trialEndIsCard = true
+        host.pro = ProUnlock(lastDay = false, trialEnded = true)
+        app.opened(vault, null)
+        assertFalse(app.askTrialEnd)
+        host.lock()
+        host.pro = ProUnlock(lastDay = true, trialEnded = false)
+        host.proAfterUnlock = true
+        app.opened(vault, null)
+        assertFalse(app.lastDayDue, "the shortcut's question first")
+        app.captureProAnswered()
+        assertTrue(app.lastDayDue)
+        app.proCards.hideLastDay()
+        assertFalse(app.lastDayDue)
+    }
+
+    /** P36.14: what one area said too late is said when that area opens, never in another, and never after an erase. */
+    @Test
+    fun aLateNoticeWaitsForItsOwnArea() {
+        val otherArea = vault.area + 1
+        assertFalse(app.lateNotices.showsNow(vault.area, null, "A note was not saved."))
+        assertFalse(app.lateNotices.showsNow(otherArea, null, "The other vault's."))
+        host.lock()
+        app.opened(vault, null)
+        assertEquals("A note was not saved.", app.notice)
+        app.erased()
+        assertNull(app.lateNotices.take(otherArea))
+    }
+
+    /** iPhone, build 19: a note, a recording or a backup lost at a lock was said in whichever vault opened next. */
+    @Test
+    fun whatALockLostIsNeverSaidInAnotherVault() {
+        host.area = vault.area + 1
+        app.sayLate(vault.area, "The backup was not saved.")
+        assertNull(app.notice, "another vault is open")
+        host.area = null
+        app.sayLate(vault.area, "The backup was not saved.")
+        assertNull(app.notice, "nor while locked: the next vault would take it")
+        app.opened(vault, null)
+        assertEquals("The backup was not saved.", app.notice)
+        host.area = vault.area
+        app.sayLate(vault.area, "Now.")
+        assertEquals("Now.", app.notice, "its own vault is open")
     }
 
     @Test

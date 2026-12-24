@@ -102,7 +102,7 @@ class IosPhotosSourceTest {
         val host = root.resolve("shared/src/iosMain/kotlin/com/cairnlabs/core/IosAppHost.kt").readText()
         assertTrue("tabsElsewhere = SWIFTUI_TABS" in host)
         val app = root.resolve("shared/src/commonMain/kotlin/com/cairnlabs/core/VaultApp.kt").readText().replace("\r\n", "\n")
-        assertTrue("    if (tab in tabsElsewhere) {\n" in app, "before any tab is drawn, Vault too")
+        assertTrue(") { if (tab in tabsElsewhere) {\n" in app, "before any tab is drawn, Vault too")
     }
 
     @Test

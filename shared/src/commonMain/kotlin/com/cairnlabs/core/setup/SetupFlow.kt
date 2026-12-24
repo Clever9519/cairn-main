@@ -212,6 +212,9 @@ class SetupFlow(
         shortcutAsk = true
     }
 
+    /** P36.10: Pro has ended on this install, so the pages before the vault do not promise free days again. */
+    fun trialUsedUp(): Boolean = runCatching { proEnded() }.getOrDefault(false)
+
     /** Add on the sheet: "Capture while locked" on, then the launcher's question ([ShortcutPinFlow]). */
     fun addShortcut() {
         if (!shortcutAsk) return

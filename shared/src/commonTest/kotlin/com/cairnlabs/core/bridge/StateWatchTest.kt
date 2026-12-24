@@ -83,4 +83,30 @@ class StateWatchTest {
         runPosted()
         assertEquals(0, ticks)
     }
+
+    /**
+     * Owner, iPhone 12, build 18: the first pattern drawn for a decoy was not seen until it was finished. The pad, and
+     * its state, are made as the watch reads them; Compose does not report a write to state made since the last change.
+     */
+    @Test
+    fun aChangeToStateMadeWhileReadingIsSaid() {
+        com.cairnlabs.core.crypto.VaultCrypto.initialize()
+        val open = mutableStateOf(false)
+        var pad: com.cairnlabs.core.firstrun.PatternPadModel? = null
+        val w = watch {
+            if (open.value) (pad ?: com.cairnlabs.core.firstrun.PatternPadModel().also { pad = it }).watched()
+            null
+        }
+        open.value = true
+        Snapshot.sendApplyNotifications()
+        runPosted()
+        assertEquals(1, ticks)
+        pad!!.begin()
+        pad!!.touch(0)
+        Snapshot.sendApplyNotifications()
+        runPosted()
+        assertEquals(2, ticks, "the first dot, before the finger lifts")
+        w.close()
+        pad!!.close()
+    }
 }

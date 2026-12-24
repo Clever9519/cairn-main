@@ -13,6 +13,7 @@ import platform.Foundation.NSItemProvider
 import platform.Foundation.NSURL
 import platform.PhotosUI.PHPickerConfiguration
 import platform.PhotosUI.PHPickerConfigurationAssetRepresentationModeCurrent
+import platform.PhotosUI.PHPickerConfigurationSelectionOrdered
 import platform.PhotosUI.PHPickerFilter
 import platform.PhotosUI.PHPickerResult
 import platform.PhotosUI.PHPickerViewController
@@ -62,15 +63,24 @@ internal class IosPhotoPicker(private val root: () -> UIViewController?) {
      * Opens the picker; [onPicked] gets the item providers, empty when cancelled or [close]d. It is called exactly once
      * for each open that returned true. False if it could not open.
      */
-    fun open(onPicked: (List<NSItemProvider>) -> Unit): Boolean {
+    fun open(onPicked: (List<NSItemProvider>) -> Unit): Boolean = open(scanRoom = null, onPicked)
+
+    /** With [scanRoom], for Doc Scan's "+": photos only, at most that many, numbered and handed over in the order tapped. */
+    fun open(scanRoom: Int?, onPicked: (List<NSItemProvider>) -> Unit): Boolean {
         // A picker that is no longer on screen but never called back must not block every later one: its caller is
         // told nothing was picked, and a new one opens.
         open?.let { earlier -> if (earlier.presentingViewController == null) finish(emptyList()) else return false }
         val from = topController(root()) ?: return false
         val configuration = PHPickerConfiguration()
         // P33.10b: photos and videos. A video comes as a file Apple's picker copies for us (IosPickedVideo).
-        configuration.filter = PHPickerFilter.anyFilterMatchingSubfilters(listOf(PHPickerFilter.imagesFilter, PHPickerFilter.videosFilter))
-        configuration.selectionLimit = 0 // any number
+        if (scanRoom == null) {
+            configuration.filter = PHPickerFilter.anyFilterMatchingSubfilters(listOf(PHPickerFilter.imagesFilter, PHPickerFilter.videosFilter))
+            configuration.selectionLimit = 0 // any number
+        } else {
+            configuration.filter = PHPickerFilter.imagesFilter
+            configuration.selectionLimit = scanRoom.coerceAtLeast(1).toLong()
+            configuration.selection = PHPickerConfigurationSelectionOrdered
+        }
         configuration.preferredAssetRepresentationMode = PHPickerConfigurationAssetRepresentationModeCurrent
         val picker = PHPickerViewController(configuration = configuration)
         // No swipe down: the picker ends only through its delegate, so the idle hold is always given back.
@@ -226,6 +236,9 @@ internal class IosPickedPhoto(private val provider: NSItemProvider) : ImportSour
         trouble = why
         return false
     }
+
+    /** Hands the loaded copy over; it is the caller's to wipe now. */
+    fun take(): ByteArray? = bytes.also { bytes = null }
 
     /** Zeroes the loaded copy. Idempotent. */
     fun wipe() {

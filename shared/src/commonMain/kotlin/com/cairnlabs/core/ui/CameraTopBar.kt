@@ -60,6 +60,17 @@ import com.cairnlabs.core.ui.theme.VaultIcons
 import com.cairnlabs.core.ui.theme.largeText
 import com.cairnlabs.core.ui.theme.pressScale
 import com.cairnlabs.core.ui.theme.tabular
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberGroupedRow
+import com.cairnlabs.core.ui.ember.EmberMotion
+import com.cairnlabs.core.ui.ember.GroupPos
+import com.cairnlabs.core.ui.ember.emberClickable
+import com.cairnlabs.core.ui.ember.emberFloating
+import com.cairnlabs.core.ui.ember.emberPress
+import com.cairnlabs.core.ui.ember.emberReduced
+import com.cairnlabs.core.ui.ember.emberUi
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.unit.Dp
 
 /** The board's warm dark glass with a hairline. The panel cannot blur the preview, so it is more solid than the board's. */
 private val PanelGlass = Color(0xE614100E)
@@ -80,7 +91,11 @@ private enum class TopCentre { RECORDING, SCAN_TITLE, SETTINGS, NOTHING }
  * or flash. The icons are plain, with a disc and a gold icon only when on. The locked camera's pill has no summary.
  */
 @Composable
-internal fun CameraTopBar(model: CameraModel, scan: ScanModel?, locked: Boolean, panels: CameraPanels, onClose: () -> Unit, cue: ScanCue = ScanCue()) {
+internal fun CameraTopBar(model: CameraModel, scan: ScanModel?, locked: Boolean, panels: CameraPanels, onClose: () -> Unit, cue: ScanCue = ScanCue(), onSkip: (() -> Unit)? = null) {
+    if (emberUi()) {
+        EmberCameraTopBar(model, scan, locked, panels, onClose, cue, onSkip)
+        return
+    }
     val previewing = model.status == CameraStatus.PREVIEWING
     val mute = model.recording && model.recordingWithSound
     // P34.5: in Doc scan the right side is Auto, one flash button (Auto, On, Torch, Off) and ID card (spec S1).
@@ -254,6 +269,10 @@ private fun RecordingPill(recordedMs: Long, paused: Boolean) {
  */
 @Composable
 internal fun QuickPanel(model: CameraModel, onMore: () -> Unit, modifier: Modifier = Modifier) {
+    if (emberUi()) {
+        EmberQuickPanel(model, onMore, modifier)
+        return
+    }
     val columns = quickColumns(LocalDensity.current.fontScale)
     Column(
         modifier
@@ -388,4 +407,359 @@ private fun DocScanButtons(model: CameraModel, scan: ScanModel, previewing: Bool
             contentColor = if (card != null) Brand.Ember else Color.White,
         ),
     ) { Icon(VaultIcons.IdCard, contentDescription = cardWords(card)) }
+}
+
+// ---- Ember (Android only) --------------------------------------------------------------------------------------
+
+/**
+ * Ember's camera chrome (the ember-ui skill, adapting.md "Camera / viewfinder"): translucent black over the preview in
+ * both themes, a 1 dp hairline, white icons. The camera is a canvas, not a themed surface.
+ */
+internal val EmberCameraGlass = Color.Black.copy(alpha = 0.45f)
+
+/**
+ * A round Ember button over the camera: 48 dp (or [size]) of translucent black with a hairline and a white icon; [on]
+ * fills it with the inverse colour (white, a black icon), as a lit flash or torch. The press is Ember's 0.96.
+ */
+@Composable
+internal fun EmberCameraButton(
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    on: Boolean = false,
+    size: Dp = 48.dp,
+    content: @Composable (tint: Color) -> Unit,
+) {
+    val c = Ember.colors
+    val fill by animateColorAsState(if (on) c.inverse else EmberCameraGlass, EmberMotion.quick(), label = "cameraButtonFill")
+    val tint by animateColorAsState(
+        when {
+            !enabled -> Color.White.copy(alpha = 0.5f)
+            on -> c.onInverse
+            else -> Color.White
+        },
+        EmberMotion.quick(),
+        label = "cameraButtonTint",
+    )
+    Box(
+        modifier
+            .size(size)
+            .emberFloating(CircleShape, fill)
+            .emberClickable(CircleShape, enabled = enabled, onClick = onClick)
+            .semantics { this.contentDescription = contentDescription },
+        contentAlignment = Alignment.Center,
+    ) { content(tint) }
+}
+
+/** Ember's top bar over the camera: Close, the middle pill, then mute, torch or flash, each a floating circle. */
+@Composable
+private fun EmberCameraTopBar(model: CameraModel, scan: ScanModel?, locked: Boolean, panels: CameraPanels, onClose: () -> Unit, cue: ScanCue, onSkip: (() -> Unit)?) {
+    val previewing = model.status == CameraStatus.PREVIEWING
+    val mute = model.recording && model.recordingWithSound
+    // P34.5: in Doc scan the right side is Auto, one flash button (Auto, On, Torch, Off) and ID card (spec S1).
+    val docScan = model.scanning && scan != null && !model.recording
+    val lights = model.flashAvailable && previewing
+    val torch = lights && !docScan && model.mode == CaptureMode.VIDEO && model.torchAvailable
+    val flash = lights && !docScan && model.mode == CaptureMode.PHOTO
+    val reduced = emberReduced()
+    Box(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+        EmberCameraButton("Close camera", onClose, Modifier.align(Alignment.CenterStart)) { tint ->
+            Icon(VaultIcons.Close, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp))
+        }
+
+        // The same room either side, so the middle stays in the middle (as the old bar).
+        // In Doc scan the title gives way to Auto, Flash and ID card (P34.6: Auto's pill is wider with large text).
+        // P36.10: Skip, on the first camera after setup only; Doc scan's own buttons need its room (Close leaves too).
+        val skip = onSkip?.takeUnless { docScan || model.recording }
+        val end = if (docScan) (if (largeText()) 172.dp else 164.dp) else if (skip != null) (if (torch || flash) 132.dp else 76.dp) else if (mute && (torch || flash)) 108.dp else 56.dp
+        val start = if (docScan) 56.dp else if (largeText() || skip != null) 56.dp else end
+        Box(Modifier.align(Alignment.Center).fillMaxWidth().padding(start = start, end = end), contentAlignment = Alignment.Center) {
+            val centre = when {
+                model.recording -> TopCentre.RECORDING
+                model.scanning && scan != null -> TopCentre.SCAN_TITLE
+                previewing -> TopCentre.SETTINGS
+                else -> TopCentre.NOTHING
+            }
+            AnimatedContent(
+                centre,
+                transitionSpec = { (EmberMotion.appear(reduced) togetherWith EmberMotion.vanish()).using(null) },
+                contentAlignment = Alignment.Center,
+                label = "top centre",
+            ) { shown ->
+                val short = largeText()
+                CappedText(TAB_FONT_SCALE) {
+                    when (shown) {
+                        TopCentre.RECORDING -> EmberRecordingPill(model.recordedMs, model.paused)
+                        TopCentre.SCAN_TITLE -> Text(captureTitle(scan?.pageCount ?: 0), color = Color.White, style = Ember.type.listTitle)
+                        TopCentre.SETTINGS -> EmberSettingsPill(
+                            summary = if (locked) null else cameraSummary(model, short = short),
+                            open = panels.quickOpen,
+                            onClick = { panels.quickOpen = !panels.quickOpen },
+                        )
+                        TopCentre.NOTHING -> Spacer(Modifier.size(1.dp))
+                    }
+                }
+            }
+        }
+
+        Row(Modifier.align(Alignment.CenterEnd).then(shortFade(Triple(model.scanning, model.mode, scan?.reviewing))), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (docScan && scan != null) EmberDocScanButtons(model, scan, previewing, cue)
+            if (mute) {
+                EmberCameraButton(
+                    if (model.muted) "Unmute the recording" else "Mute the recording",
+                    model::toggleMute,
+                    on = model.muted,
+                ) { tint -> Icon(if (model.muted) VaultIcons.MicOff else VaultIcons.Mic, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp)) }
+            }
+            if (torch) {
+                EmberCameraButton(if (model.torch) "Torch on" else "Torch off", model::toggleTorch, on = model.torch) { tint ->
+                    Icon(if (model.torch) VaultIcons.FlashlightOn else VaultIcons.FlashlightOff, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp))
+                }
+            } else if (flash) {
+                val says = when (model.flash) {
+                    FlashMode.OFF -> "Flash off"
+                    FlashMode.AUTO -> "Flash auto"
+                    FlashMode.ON -> if (model.lens == Lens.FRONT) "Screen flash on" else "Flash on"
+                }
+                EmberCameraButton(says, model::cycleFlash, on = model.flash != FlashMode.OFF) { tint ->
+                    AnimatedContent(
+                        model.flash,
+                        transitionSpec = { EmberMotion.popIn(reduced) togetherWith EmberMotion.vanish() },
+                        label = "flash",
+                    ) { f ->
+                        Icon(
+                            when (f) {
+                                FlashMode.OFF -> VaultIcons.FlashOff
+                                FlashMode.AUTO -> VaultIcons.FlashAuto
+                                FlashMode.ON -> VaultIcons.FlashOn
+                            },
+                            contentDescription = null,
+                            tint = tint,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+            }
+            if (skip != null) SkipPill(skip)
+        }
+    }
+}
+
+/** P36.10: "Skip" over the first camera after setup: the same way out as Close, said in a word. */
+@Composable
+private fun SkipPill(onSkip: () -> Unit) {
+    Box(
+        Modifier
+            .height(48.dp)
+            .widthIn(min = 64.dp)
+            .emberFloating(CircleShape, EmberCameraGlass)
+            .emberClickable(CircleShape, onClick = onSkip)
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        CappedText(BAR_FONT_SCALE) { Text("Skip", color = Color.White, style = Ember.type.label, maxLines = 1) }
+    }
+}
+
+/**
+ * Ember's Doc scan buttons (spec S1, as [DocScanButtons]): the Auto pill, filled in the inverse colour when on (coral
+ * stays for the shutter); one flash button that cycles Auto, On, Torch, Off; and ID card, lit while a card is being
+ * scanned. Each says what it did in the same toast as before.
+ */
+@Composable
+private fun EmberDocScanButtons(model: CameraModel, scan: ScanModel, previewing: Boolean, cue: ScanCue) {
+    val c = Ember.colors
+    val auto = model.autoScan
+    val fill by animateColorAsState(if (auto) c.inverse else EmberCameraGlass, EmberMotion.quick(), label = "autoFill")
+    val ink by animateColorAsState(if (auto) c.onInverse else Color.White, EmberMotion.quick(), label = "autoInk")
+    Box(
+        Modifier
+            .heightIn(min = 48.dp)
+            .widthIn(min = 48.dp)
+            .emberPress()
+            .clip(CircleShape)
+            .toggleable(value = auto, role = Role.Switch) {
+                model.toggleAutoScan()
+                cue.toast = autoToast(model.autoScan)
+            }
+            .semantics { contentDescription = if (auto) "Auto scan, on" else "Auto scan, off" },
+        contentAlignment = Alignment.Center,
+    ) {
+        CappedText(BAR_FONT_SCALE) {
+            Text(
+                "Auto",
+                color = ink,
+                style = Ember.type.label,
+                maxLines = 1,
+                modifier = Modifier
+                    .heightIn(min = 36.dp)
+                    .emberFloating(CircleShape, fill)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            )
+        }
+    }
+    if (model.flashAvailable && previewing) {
+        val on = model.torch || model.flash != FlashMode.OFF
+        EmberCameraButton(
+            scanFlashWords(model.flash, model.torch),
+            {
+                model.cycleScanFlash()
+                cue.toast = scanFlashToast(model.flash, model.torch)
+            },
+            on = on,
+        ) { tint ->
+            Icon(
+                when {
+                    model.torch -> VaultIcons.FlashlightOn
+                    model.flash == FlashMode.AUTO -> VaultIcons.FlashAuto
+                    model.flash == FlashMode.ON -> VaultIcons.FlashOn
+                    else -> VaultIcons.FlashOff
+                },
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+    }
+    val card = scan.card
+    EmberCameraButton(
+        cardWords(card),
+        {
+            if (card == null) {
+                scan.startCard()
+                if (scan.card != null) cue.toast = CARD_ON_TOAST
+            } else {
+                scan.cancelCard()
+                cue.toast = if (card == CardStep.BACK) CARD_OFF_FRONT_TOAST else CARD_OFF_TOAST
+            }
+        },
+        on = card != null,
+    ) { tint -> Icon(VaultIcons.IdCard, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp)) }
+}
+
+/** The pill that says the settings and opens them: 36 dp of floating glass, 48 dp to touch; the arrow turns on a spring. */
+@Composable
+private fun EmberSettingsPill(summary: String?, open: Boolean, onClick: () -> Unit) {
+    val turn by animateFloatAsState(if (open) 180f else 0f, EmberMotion.springMenu(), label = "arrow")
+    Box(
+        Modifier
+            .heightIn(min = 48.dp)
+            .widthIn(min = 48.dp)
+            .emberPress()
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = if (open) "Hide quick settings" else "Quick settings" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            Modifier
+                .heightIn(min = 36.dp)
+                .widthIn(min = 36.dp)
+                .emberFloating(CircleShape, if (open) Ember.colors.surface3 else EmberCameraGlass)
+                .padding(start = if (summary != null) 14.dp else 9.dp, end = 9.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (summary != null) {
+                Text(
+                    summary,
+                    color = Color.White,
+                    style = Ember.type.meta.tabular(),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+            }
+            Icon(
+                VaultIcons.ExpandMore,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = turn },
+            )
+        }
+    }
+}
+
+/** Recording: a glass pill with a breathing coral dot and the running time; paused, a still white dot and "Paused". */
+@Composable
+private fun EmberRecordingPill(recordedMs: Long, paused: Boolean) {
+    val dot by breathing()
+    val c = Ember.colors
+    Row(
+        Modifier
+            .emberFloating(CircleShape, EmberCameraGlass)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .semantics { contentDescription = if (paused) "Recording paused" else "Recording" },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(8.dp).graphicsLayer { alpha = if (paused) 1f else dot }.background(if (paused) Color.White else c.coral, CircleShape))
+        Spacer(Modifier.size(8.dp))
+        val time = duration(recordedMs.coerceAtLeast(1))
+        Text(
+            if (paused) "Paused · $time" else time,
+            color = Color.White,
+            style = Ember.type.label.tabular(),
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * Ember's quick settings: a floating card (surface1, 24 dp corners, a hairline) of tiles, the lit ones in the inverse
+ * colour, then a grouped row for More settings.
+ */
+@Composable
+private fun EmberQuickPanel(model: CameraModel, onMore: () -> Unit, modifier: Modifier) {
+    val columns = quickColumns(LocalDensity.current.fontScale)
+    val shape = RoundedCornerShape(24.dp)
+    Column(
+        modifier
+            .fillMaxWidth()
+            .emberFloating(shape, Ember.colors.surface1)
+            .clip(shape)
+            .verticalScroll(rememberScrollState())
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        quickTiles(model).chunked(columns).forEach { row ->
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { EmberQuickTile(it, Modifier.weight(1f).fillMaxHeight()) }
+                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+        EmberGroupedRow(
+            title = "More settings",
+            pos = GroupPos.Single,
+            onClick = onMore,
+            modifier = Modifier.padding(top = 4.dp),
+            leading = { Icon(VaultIcons.Settings, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp)) },
+        )
+    }
+}
+
+/** One quick setting: a 16 dp tile on surface2; lit, the inverse colour (white, black words). */
+@Composable
+private fun EmberQuickTile(tile: QuickTile, modifier: Modifier) {
+    val c = Ember.colors
+    val shape = RoundedCornerShape(16.dp)
+    val fill by animateColorAsState(if (tile.on) c.inverse else c.surface2, EmberMotion.quick(), label = "tileFill")
+    val ink by animateColorAsState(if (tile.on) c.onInverse else c.textPrimary, EmberMotion.quick(), label = "tileInk")
+    val sub by animateColorAsState(if (tile.on) c.onInverse.copy(alpha = 0.7f) else c.textTertiary, EmberMotion.quick(), label = "tileValue")
+    Column(
+        modifier
+            .heightIn(min = 76.dp)
+            .emberPress()
+            .clip(shape)
+            .background(fill)
+            .toggleable(value = tile.on, role = Role.Switch, onValueChange = { tile.tap() })
+            .padding(horizontal = 4.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+    ) {
+        Icon(tile.icon, contentDescription = null, tint = ink, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.height(2.dp))
+        Text(tile.label, color = ink, style = Ember.type.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), textAlign = TextAlign.Center)
+        Text(tile.value, color = sub, style = Ember.type.caption.tabular(), textAlign = TextAlign.Center)
+    }
 }

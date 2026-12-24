@@ -36,7 +36,18 @@ class EntryHintTest {
         assertEquals(EASY_TO_GUESS, h.line)
         assertEquals(Tone.WARN, h.tone)
         assertTrue(h.why != null && "Counting" in h.why!!, "the sequence, not just short")
-        assertEquals(warningText(StrengthWarning.SHORT, com.cairnlabs.core.unlock.UnlockKind.PIN), hint("839205").why, "short only")
+    }
+
+    @Test
+    fun lengthAloneIsNotCalledEasyToGuess() {
+        // P36.1: 6 and 7 digits with no other weakness are told what is safer, not warned.
+        for (digits in listOf("839205", "8392057")) {
+            val h = hint(digits)
+            assertEquals("${PinRules.ENCOURAGED_DIGITS} or more digits is safer.", h.line)
+            assertEquals(Tone.NEUTRAL, h.tone)
+            assertNull(h.why)
+        }
+        assertEquals(setOf(StrengthWarning.SHORT), pin("839205").warnings, "the rules themselves are unchanged")
     }
 
     @Test

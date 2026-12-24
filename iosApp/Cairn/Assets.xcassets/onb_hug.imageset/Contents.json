@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "onb_hug.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

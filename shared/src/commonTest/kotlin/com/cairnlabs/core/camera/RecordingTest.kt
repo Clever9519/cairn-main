@@ -37,6 +37,8 @@ class RecordingTest {
         }
         override fun stopRecording() { stops++ }
         override fun release() { released = true }
+        var micTold = 0
+        override fun microphoneAllowed() { micTold++ }
     }
 
     private val engines = mutableListOf<Engine>()
@@ -100,11 +102,25 @@ class RecordingTest {
         assertTrue(m.canRecord)
     }
 
+    /** iPhone: Video is bound before the owner answers, so without this the first recording had no sound (build 19). */
+    @Test
+    fun theOpenCameraIsToldWhenTheMicrophoneIsAllowed() {
+        val m = model()
+        m.selectMode(CaptureMode.VIDEO)
+        assertEquals(0, engines.last().micTold, "not before the answer")
+        micGranted = true
+        pendingMic!!(true)
+        assertEquals(1, engines.last().micTold)
+        m.record()
+        assertEquals(true, engines.last().withAudio)
+    }
+
     @Test
     fun aRefusedMicrophoneRecordsWithoutSoundAndSaysSo() {
         val m = model()
         m.selectMode(CaptureMode.VIDEO)
         pendingMic!!(false)
+        assertEquals(0, engines.last().micTold)
         assertTrue(m.withoutSound)
         m.record()
         assertEquals(false, engines.last().withAudio)

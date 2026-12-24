@@ -144,6 +144,11 @@ class GalleryView {
      */
     val search = com.cairnlabs.core.find.VaultSearch()
 
+    /** P36.7: the order and filters of Audio, Files and Notes, kept and forgotten with the grid's own. */
+    val audio = com.cairnlabs.core.audio.AudioView()
+    val files = com.cairnlabs.core.files.FilesView()
+    val notes = com.cairnlabs.core.notes.NotesView()
+
     /** The words the grid is filtered by (P16.3): [search]'s words, as the app passes them on. Empty: no search. */
     var searchTerms by mutableStateOf<List<String>>(emptyList())
 
@@ -161,6 +166,12 @@ class GalleryView {
 
     /** P23.6: the task whose line is showing in the open list. */
     var guideAbout by mutableStateOf<com.cairnlabs.core.guide.GuideTask?>(null)
+
+    /** P36.11: Get started was touched since it opened by itself, so it does not fold by itself. */
+    var guideTouched = false
+
+    /** P36.11: "You're all set" is showing. Memory only: a lock ends it, and it does not come again. */
+    var guideAllSet by mutableStateOf(false)
 }
 
 /** The rules behind the grid's order, filter and month headers (P16.4), apart from the screen. */

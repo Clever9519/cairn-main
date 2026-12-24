@@ -3,6 +3,8 @@ package com.cairnlabs.core.ui
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -46,8 +49,16 @@ import com.cairnlabs.core.camera.CameraModel
 import com.cairnlabs.core.camera.LockedSession
 import com.cairnlabs.core.ui.theme.VaultIcons
 import com.cairnlabs.core.ui.theme.pressScale
+import com.cairnlabs.core.ui.theme.tabular
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberMotion
+import com.cairnlabs.core.ui.ember.EmberPrimaryPill
+import com.cairnlabs.core.ui.ember.EmberSecondaryPill
+import com.cairnlabs.core.ui.ember.EmberTintCircle
+import com.cairnlabs.core.ui.ember.emberPress
+import com.cairnlabs.core.ui.ember.emberUi
 
 /** What the locked camera found when it opened (P17.2). */
 enum class LockedCameraStart {
@@ -174,6 +185,8 @@ fun LockedCameraScreen(
     onScanClose: () -> Unit = onClose,
     /** P24.5: Open the app, on [LockedCameraStart.NEEDS_PRO]: the unlock, then the Pro sheet. */
     onOpenApp: () -> Unit = onClose,
+    /** P36.12: a disguised app shows no cat here; unless told otherwise, none. */
+    disguised: Boolean = true,
 ) {
     if (start == LockedCameraStart.NEEDS_PRO) {
         NotReady(LockedCameraText.NEEDS_PRO, onClose, open = onOpenApp)
@@ -199,6 +212,7 @@ fun LockedCameraScreen(
             locked = locked,
             panels = viewer.panels,
             scan = scan,
+            ears = !disguised,
         )
         val at = viewer.openAt
         if (at != null && session.previews.isNotEmpty()) {
@@ -231,6 +245,10 @@ fun LockedCameraScreen(
  */
 @Composable
 private fun NotReady(text: String, onClose: () -> Unit, open: (() -> Unit)? = null) {
+    if (emberUi()) {
+        EmberNotReady(text, onClose, open)
+        return
+    }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         VaultIconButton(
             onClick = onClose,
@@ -298,7 +316,9 @@ internal fun LockedLastShot(locked: LockedPreviews) {
     androidx.compose.runtime.key(last.serial) {
         val image = shown(locked, "${LockedPreviews.THUMB}${last.serial}", last.thumbnail, THUMB_EDGE)
         val pop = remember { Animatable(0.6f) }
-        val spec = VaultMotion.snappy<Float>()
+        // Ember (Android only): the new shot pops on the menu spring, in the camera's glass.
+        val ember = emberUi()
+        val spec: androidx.compose.animation.core.FiniteAnimationSpec<Float> = if (ember) EmberMotion.springMenu() else VaultMotion.snappy()
         LaunchedEffect(Unit) { pop.animateTo(1f, spec) }
         Box(
             Modifier
@@ -307,9 +327,9 @@ internal fun LockedLastShot(locked: LockedPreviews) {
                     scaleX = pop.value
                     scaleY = pop.value
                 }
-                .pressScale()
+                .then(if (ember) Modifier.emberPress() else Modifier.pressScale())
                 .clip(LastShotShape)
-                .background(Glass)
+                .background(if (ember) EmberCameraGlass else Glass)
                 .border(2.dp, Color.White.copy(alpha = 0.9f), LastShotShape)
                 .clickable { locked.onOpen(last.serial) }
                 .semantics { contentDescription = if (last.isVideo) "Last video" else "Last photo" },
@@ -332,6 +352,7 @@ private fun LockedViewer(locked: LockedPreviews, openAt: Int, onClose: () -> Uni
     val previews = session.previews
     val start = previews.indexOfFirst { it.serial == openAt }.let { if (it < 0) previews.lastIndex else it }
     val pager = rememberPagerState(initialPage = start) { session.previews.size }
+    val ember = emberUi()
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), key = { session.previews.getOrNull(it)?.serial ?: -it }) { page ->
             val p = session.previews.getOrNull(page) ?: return@HorizontalPager
@@ -356,16 +377,25 @@ private fun LockedViewer(locked: LockedPreviews, openAt: Int, onClose: () -> Uni
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            VaultIconButton(
-                onClick = onClose,
-                colors = IconButtonDefaults.iconButtonColors(containerColor = Glass, contentColor = Color.White),
-            ) { Icon(VaultIcons.Close, contentDescription = "Back to the camera") }
-            // P21.6: the count in a pill of the camera's glass.
+            if (ember) {
+                EmberCameraButton("Back to the camera", onClose) { tint ->
+                    Icon(VaultIcons.Close, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp))
+                }
+            } else {
+                VaultIconButton(
+                    onClick = onClose,
+                    colors = IconButtonDefaults.iconButtonColors(containerColor = Glass, contentColor = Color.White),
+                ) { Icon(VaultIcons.Close, contentDescription = "Back to the camera") }
+            }
+            // P21.6: the count in a pill of the camera's glass. Ember: a caption in a floating glass pill.
             Text(
                 "${pager.currentPage + 1} of ${session.previews.size}",
                 color = Color.White,
-                style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.background(Glass, CircleShape).padding(horizontal = 14.dp, vertical = 7.dp),
+                style = if (ember) Ember.type.caption.tabular() else MaterialTheme.typography.labelLarge,
+                modifier = Modifier
+                    .background(if (ember) EmberCameraGlass else Glass, CircleShape)
+                    .then(if (ember) Modifier.border(1.dp, Ember.colors.hairline, CircleShape) else Modifier)
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
             )
             Spacer(Modifier.size(48.dp))
         }
@@ -373,7 +403,7 @@ private fun LockedViewer(locked: LockedPreviews, openAt: Int, onClose: () -> Uni
             LockedCameraText.VIEWER_NOTE,
             color = Color.White.copy(alpha = 0.8f),
             textAlign = TextAlign.Center,
-            style = MaterialTheme.typography.bodySmall,
+            style = if (ember) Ember.type.help else MaterialTheme.typography.bodySmall,
             modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(16.dp),
         )
     }
@@ -382,3 +412,36 @@ private fun LockedViewer(locked: LockedPreviews, openAt: Int, onClose: () -> Uni
 /** A thumbnail is a 256-pixel square at most; the viewer's picture is decoded to about a phone screen's height. */
 private const val THUMB_EDGE = 256
 private const val FULL_EDGE = 2048
+
+/**
+ * Ember (Android only): the locked camera when it cannot take anything, on the camera's black: the close circle where
+ * the camera has it, a coral camera circle, the words, then Open the app as the one inverse primary (when offered) and
+ * Close as the outlined second, or Close alone as the primary.
+ */
+@Composable
+private fun EmberNotReady(text: String, onClose: () -> Unit, open: (() -> Unit)?) {
+    val c = Ember.colors
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        EmberCameraButton("Close camera", onClose, Modifier.safeDrawingPadding().padding(12.dp)) { tint ->
+            Icon(VaultIcons.Close, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp))
+        }
+        Column(
+            // Clear of the close circle at the top, and it scrolls when large text needs more room.
+            Modifier.align(Alignment.Center).safeDrawingPadding().padding(top = 64.dp, bottom = 16.dp).widthIn(max = 480.dp).fillMaxWidth()
+                .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            EmberTintCircle(VaultIcons.PhotoCamera, c.tints.coral, size = 64.dp)
+            Spacer(Modifier.height(16.dp))
+            Text(text, color = c.textPrimary, textAlign = TextAlign.Center, style = Ember.type.body)
+            Spacer(Modifier.height(32.dp))
+            if (open != null) {
+                EmberPrimaryPill(LockedCameraText.OPEN_APP, open, Modifier.fillMaxWidth())
+                Spacer(Modifier.height(12.dp))
+                EmberSecondaryPill("Close", onClose, Modifier.fillMaxWidth())
+            } else {
+                EmberPrimaryPill("Close", onClose, Modifier.fillMaxWidth())
+            }
+        }
+    }
+}

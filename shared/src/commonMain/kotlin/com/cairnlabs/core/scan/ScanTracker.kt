@@ -72,6 +72,11 @@ class ScanTracker(private val holdMs: Long = 1150) {
         capturedAt = quad
     }
 
+    /** No frames for a while (a picker is open): the outline and the hold start over, the sheet already taken stays known. */
+    fun pause() {
+        quad = null; misses = 0; stillSince = -1
+    }
+
     fun reset() {
         quad = null; misses = 0; stillSince = -1; armed = true; capturedAt = null
     }

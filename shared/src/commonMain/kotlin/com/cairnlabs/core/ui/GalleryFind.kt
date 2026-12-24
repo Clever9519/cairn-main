@@ -2,6 +2,12 @@ package com.cairnlabs.core.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.cairnlabs.core.ui.ember.emberClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +30,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,6 +54,9 @@ import com.cairnlabs.core.gallery.GalleryKind
 import com.cairnlabs.core.gallery.GalleryModel
 import com.cairnlabs.core.gallery.GallerySort
 import com.cairnlabs.core.gallery.MonthGroup
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberShapes
+import com.cairnlabs.core.ui.ember.emberUi
 import com.cairnlabs.core.ui.theme.VaultIcons
 import com.cairnlabs.core.ui.theme.tabular
 import kotlin.math.roundToInt
@@ -95,21 +105,25 @@ internal fun FindBar(model: GalleryModel<*>, modifier: Modifier = Modifier, onNe
     var showMenu by remember { mutableStateOf(false) }
     var sortMenu by remember { mutableStateOf(false) }
     val show = findShowOf(model.filter)
+    val ember = emberUi()
+    val menuShape = if (ember) EmberShapes.Md else MenuDefaults.shape
+    val menuColor = if (ember) emberMenuColor() else MenuDefaults.containerColor
+    // P36.6 (Ember): what you see on the left, the order on the right; a filter in use turns light, with an X.
     FlowRow(
         modifier.fillMaxWidth().padding(horizontal = GRID_INSET, vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = if (ember) Arrangement.SpaceBetween else Arrangement.spacedBy(8.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         Box {
-            VaultChip(
+            FindChip(
                 show.label,
                 selected = show != FindShow.ALL,
                 onClick = { showMenu = true },
                 icon = if (show == FindShow.FAVOURITES) VaultIcons.StarFilled else null,
-                trailing = VaultIcons.ExpandMore,
                 modifier = Modifier.semantics { contentDescription = "Show: ${show.label}" },
+                onClear = if (ember && filterClearShown(model.filter)) ({ model.setShow(GalleryKind.ALL, false) }) else null,
             )
-            DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+            DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }, shape = menuShape, containerColor = menuColor) {
                 for (choice in FindShow.entries) {
                     DropdownMenuItem(
                         text = { Text(choice.label) },
@@ -125,16 +139,17 @@ internal fun FindBar(model: GalleryModel<*>, modifier: Modifier = Modifier, onNe
             }
         }
         // P26.6 (H4, M8): with no albums yet, the way to make one is a chip of the bar.
-        if (onNewAlbum != null) VaultChip(ALBUMS_CHIP, selected = false, onClick = onNewAlbum, icon = VaultIcons.Add, enabled = !model.albumBusy)
+        // Under Ember "New album" is in the ⋮ menu instead.
+        if (onNewAlbum != null && !ember) VaultChip(ALBUMS_CHIP, selected = false, onClick = onNewAlbum, icon = VaultIcons.Add, enabled = !model.albumBusy)
         Box {
-            VaultChip(
+            FindChip(
                 sortChipLabel(model.sort),
-                selected = model.sort != GallerySort.DEFAULT,
+                // Ember: the order's word says it; only a filter turns light.
+                selected = model.sort != GallerySort.DEFAULT && !ember,
                 onClick = { sortMenu = true },
-                trailing = VaultIcons.ExpandMore,
                 modifier = Modifier.semantics { contentDescription = "Order: ${model.sort.label}" },
             )
-            DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+            DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }, shape = menuShape, containerColor = menuColor) {
                 for (sort in SORT_MENU) {
                     DropdownMenuItem(
                         text = { Text(sort.label) },
@@ -147,6 +162,125 @@ internal fun FindBar(model: GalleryModel<*>, modifier: Modifier = Modifier, onNe
                 }
             }
         }
+    }
+}
+
+/**
+ * P36.7: the same row for Audio, Files and Notes under Ember, just above the list: what you see on the left (light,
+ * with an X, while it is not everything), the order on the right.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun <S, O> EmberListControls(
+    shows: List<S>,
+    show: S,
+    showLabel: (S) -> String,
+    onShow: (S) -> Unit,
+    orders: List<O>,
+    order: O,
+    orderLabel: (O) -> String,
+    orderShort: (O) -> String,
+    onOrder: (O) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var showMenu by remember { mutableStateOf(false) }
+    var orderMenu by remember { mutableStateOf(false) }
+    // The first choice of each list is "everything".
+    val filtered = show != shows.first()
+    FlowRow(
+        modifier.fillMaxWidth().padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box {
+            FindChip(
+                showLabel(show),
+                selected = filtered,
+                onClick = { showMenu = true },
+                modifier = Modifier.semantics { contentDescription = "Show: ${showLabel(show)}" },
+                onClear = if (filtered) ({ onShow(shows.first()) }) else null,
+            )
+            CheckedMenu(showMenu, { showMenu = false }, shows, show, showLabel, onShow)
+        }
+        Box {
+            FindChip(
+                orderShort(order),
+                selected = false,
+                onClick = { orderMenu = true },
+                modifier = Modifier.semantics { contentDescription = "Order: ${orderLabel(order)}" },
+            )
+            CheckedMenu(orderMenu, { orderMenu = false }, orders, order, orderLabel, onOrder)
+        }
+    }
+}
+
+/** An Ember menu of [choices] with a tick by the one in use. */
+@Composable
+private fun <T> CheckedMenu(open: Boolean, onDismiss: () -> Unit, choices: List<T>, chosen: T, label: (T) -> String, onPick: (T) -> Unit) {
+    DropdownMenu(expanded = open, onDismissRequest = onDismiss, shape = EmberShapes.Md, containerColor = emberMenuColor()) {
+        for (choice in choices) {
+            DropdownMenuItem(
+                text = { Text(label(choice)) },
+                leadingIcon = if (choice == chosen) ({ Icon(VaultIcons.Check, contentDescription = null) }) else null,
+                onClick = {
+                    onDismiss()
+                    onPick(choice)
+                },
+            )
+        }
+    }
+}
+
+/** Whether the filter pill has its X: something other than All is showing. */
+internal fun filterClearShown(filter: GalleryFilter): Boolean = findShowOf(filter) != FindShow.ALL
+
+/**
+ * A chip that opens a menu. Ember: an outlined pill, in the inverse of the canvas while [selected].
+ *
+ * P36.14: with [onClear] the pill starts with its X, in place of [icon], and the X is a 48 dp button of its own. At the
+ * start of the pill it is at the left edge of the page, where the floating buttons never reach.
+ */
+@Composable
+private fun FindChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    icon: ImageVector? = null,
+    onClear: (() -> Unit)? = null,
+) {
+    if (!emberUi()) {
+        VaultChip(label, selected = selected, onClick = onClick, icon = icon, trailing = VaultIcons.ExpandMore, modifier = modifier)
+        return
+    }
+    val c = Ember.colors
+    val ink = if (selected) c.onInverse else c.textPrimary
+    val pill: @Composable () -> Unit = { Box(modifier.heightIn(min = 48.dp).emberClickable(CircleShape, onClick = onClick), contentAlignment = Alignment.Center) {
+        Row(
+            Modifier
+                .heightIn(min = 36.dp)
+                .background(if (selected) c.inverse else Color.Transparent, CircleShape)
+                .border(1.dp, if (selected) c.inverse else c.outline, CircleShape)
+                // With the X, the words start where its 48 dp end.
+                .padding(start = if (onClear != null) 44.dp else 12.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (icon != null && onClear == null) Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(16.dp))
+            Text(label, style = Ember.type.label, color = ink, maxLines = 1)
+            Icon(VaultIcons.ExpandMore, contentDescription = null, tint = ink, modifier = Modifier.size(18.dp))
+        }
+    } }
+    if (onClear == null) {
+        pill()
+        return
+    }
+    Box(contentAlignment = Alignment.CenterStart) {
+        pill()
+        Box(
+            Modifier.size(48.dp).emberClickable(CircleShape, onClick = onClear).semantics { contentDescription = "Show everything" },
+            contentAlignment = Alignment.Center,
+        ) { Icon(VaultIcons.Close, contentDescription = null, tint = ink, modifier = Modifier.size(18.dp)) }
     }
 }
 
@@ -165,8 +299,9 @@ internal fun sortChipLabel(sort: GallerySort): String = when (sort) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MonthHeader(group: MonthGroup, model: GalleryModel<*>, modifier: Modifier = Modifier) {
-    val selecting = model.selecting
+    val selecting = model.choosing
     val all = selecting && model.monthSelected(group.month)
+    val ember = emberUi()
     // With large text the count, or "Select month", moves under the month instead of breaking its name.
     FlowRow(
         modifier
@@ -179,21 +314,37 @@ internal fun MonthHeader(group: MonthGroup, model: GalleryModel<*>, modifier: Mo
                 },
             )
             .semantics { contentDescription = "${group.month.label}, ${itemCount(group.count)}" }
-            .heightIn(min = 48.dp)
-            .padding(start = GRID_INSET, end = GRID_INSET, top = 14.dp, bottom = 6.dp),
+            // Ember: a small heading; while choosing it is a button, and as tall as one.
+            .heightIn(min = if (ember && !selecting) 0.dp else 48.dp)
+            .padding(start = GRID_INSET, end = GRID_INSET, top = if (ember) 10.dp else 14.dp, bottom = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(group.month.label, style = MaterialTheme.typography.titleSmall)
-        if (selecting) {
-            Text(monthSelectLabel(all), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        if (ember) {
+            EmberMonthHeaderText(group, selecting, all)
         } else {
-            Text(
-                itemCount(group.count),
-                style = MaterialTheme.typography.labelMedium.tabular(),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Text(group.month.label, style = MaterialTheme.typography.titleSmall)
+            if (selecting) {
+                Text(monthSelectLabel(all), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            } else {
+                Text(
+                    itemCount(group.count),
+                    style = MaterialTheme.typography.labelMedium.tabular(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
+    }
+}
+
+/** Ember's month header: the month as a list title, its count beside it, the select word in the link colour. */
+@Composable
+private fun EmberMonthHeaderText(group: MonthGroup, selecting: Boolean, all: Boolean) {
+    Text(group.month.label, style = Ember.type.label, color = Ember.colors.textSecondary)
+    if (selecting) {
+        Text(monthSelectLabel(all), style = Ember.type.label, color = Ember.colors.link)
+    } else {
+        Text(itemCount(group.count), style = Ember.type.count.tabular(), color = Ember.colors.textTertiary)
     }
 }
 
@@ -230,7 +381,7 @@ internal fun NothingMatches(
     when (why) {
         NoMatch.SEARCH -> Box(place, contentAlignment = Alignment.TopCenter) {
             EmptyState(
-                CatPose.Sitting(Glance.RIGHT),
+                catPose(CatPose.Sitting(Glance.RIGHT), CatMood.NOTHING_FOUND),
                 "Nothing matches",
                 body = "No note or name has “$searchWords”.",
                 bubble = VaultIcons.Search,
@@ -238,11 +389,12 @@ internal fun NothingMatches(
             ) { TonalAction("Clear search", onClearSearch) }
         }
         NoMatch.FAVOURITES -> Box(place, contentAlignment = Alignment.TopCenter) {
-            EmptyState(CatPose.Asleep, "No favourites", body = "Mark something as a favourite and it shows up here.", rises = false) {
+            EmptyState(catPose(CatPose.Asleep, CatMood.NOTHING_FOUND), "No favourites", body = "Mark something as a favourite and it shows up here.", rises = false) {
                 QuietAction("Show everything", onClear)
             }
         }
         NoMatch.FILTER -> Column(place, horizontalAlignment = Alignment.CenterHorizontally) {
+            if (emberUi()) Cat(CatPose.Mood(CatMood.NOTHING_FOUND))
             Text("Nothing matches", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.size(6.dp))
             Text(
@@ -291,8 +443,8 @@ internal fun FastScroller(grid: LazyGridState, model: GalleryModel<*>, leading: 
         if (dragging) {
             model.monthAt(itemIndex)?.let { month ->
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    shape = if (emberUi()) EmberShapes.Md else RoundedCornerShape(16.dp),
+                    color = if (emberUi()) Ember.colors.surface3 else MaterialTheme.colorScheme.surfaceContainerHighest,
                     modifier = Modifier.align(Alignment.TopEnd).offset { IntOffset(-with(density) { 36.dp.roundToPx() }, y) },
                 ) {
                     Text(month.shortLabel, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
@@ -326,7 +478,7 @@ internal fun FastScroller(grid: LazyGridState, model: GalleryModel<*>, leading: 
                 Modifier
                     .padding(end = 4.dp)
                     .size(width = 6.dp, height = thumbHeight)
-                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(3.dp)),
+                    .background(if (emberUi()) Ember.colors.textSecondary else MaterialTheme.colorScheme.primary, RoundedCornerShape(3.dp)),
             )
         }
     }

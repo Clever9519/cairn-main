@@ -51,6 +51,9 @@ interface AppNavHost {
     fun vaultExists(): Boolean
     fun isUnlocked(): Boolean
     fun lockedShareShown(): Boolean
+
+    /** The area of the vault that is open now, or null while locked. */
+    fun openArea(): Int?
     val hasFilePicker: Boolean
 
     /** As [AppHost.addLockListener]: called on every lock; the answer removes it. */
@@ -74,6 +77,12 @@ interface AppNavHost {
     fun shouldAskFingerprintBack(vault: UnlockedVaultV2): Boolean
     fun resetGuide()
 
+    /** P36.11: in the new look (Ember) the trial's end is a card on Photos, not a sheet over it. */
+    val trialEndIsCard: Boolean get() = false
+
+    /** P33.22, as [AppHost.startPagesElsewhere]: after the first camera only the proof, then Photos with no note. */
+    val startPagesElsewhere: Boolean get() = false
+
     /** P9.2, P16.5: another app's share waiting to be saved, and its own notice. */
     fun incomingWaiting(): Boolean
     fun incomingCount(): Int
@@ -93,6 +102,7 @@ interface AppNavHost {
             override fun vaultExists() = host.vaultExists()
             override fun isUnlocked() = host.isUnlocked()
             override fun lockedShareShown() = host.lockedShare?.shown == true
+            override fun openArea() = host.openVault()?.area
             override val hasFilePicker get() = host.hasFilePicker
             override fun addLockListener(listener: () -> Unit) = host.addLockListener(listener)
             override fun vaultReady(vault: UnlockedVaultV2) = host.vaultReady(vault)
@@ -111,6 +121,8 @@ interface AppNavHost {
             override fun resetGuide() {
                 host.guide?.reset()
             }
+            override val trialEndIsCard get() = host.emberUi
+            override val startPagesElsewhere get() = host.startPagesElsewhere
             override fun incomingWaiting() = host.incoming.waiting
             override fun incomingCount() = host.incoming.items.size
             override fun incomingNotice() = host.incoming.notice
@@ -145,6 +157,9 @@ class AppNav(private val host: AppNavHost) {
 
     /** The notice card on Photos (or setup's line), until closed or a lock. */
     var notice by mutableStateOf<String?>(null)
+
+    /** P36.14: what a vault says after its lock waits here for that vault, so a decoy never shows it. A lock keeps it. */
+    internal val lateNotices = LateNotices()
 
     /** A repair or reset was asked for on the unlock screen. */
     var repairReason by mutableStateOf<RepairReason?>(null)
@@ -222,8 +237,11 @@ class AppNav(private val host: AppNavHost) {
             )
         }
 
-    /** Hears every lock until the answer is called. */
-    fun attach(): () -> Unit = host.addLockListener { locked() }
+    /** Hears every lock until the answer is called. [first] runs inside every lock too, before the model clears. */
+    fun attach(first: () -> Unit = {}): () -> Unit = host.addLockListener {
+        first()
+        locked()
+    }
 
     /** The vault locked: everything above goes, in one frame. */
     fun locked() {
@@ -243,6 +261,14 @@ class AppNav(private val host: AppNavHost) {
         version++
     }
 
+    /**
+     * Something of the area [from] was lost at a lock and is said after it: now only if that area is the one open,
+     * otherwise when it next opens. Never in another vault, so a decoy cannot tell that there is a real one.
+     */
+    internal fun sayLate(from: Int, text: String) {
+        if (lateNotices.showsNow(from, host.openArea(), text)) notice = text
+    }
+
     /** A vault was opened, by an unlock, a repair, an upgrade or a restore: the notice, the cards, then the hand-over. */
     fun opened(vault: UnlockedVaultV2, message: String?) {
         // A lock clears the notice, so one still here was set while locked: a phone-camera
@@ -256,13 +282,14 @@ class AppNav(private val host: AppNavHost) {
         val trial = runCatching { host.proAtUnlock() }.getOrNull()
         // P27.7 (S4): neither goes into the unlock notice any more: they are cards on Photos. The once-only bits
         // (`lastDayNoticeSeen`, `turnedOffSeen`) were set by the two calls above, exactly once as before.
-        proCards.set(lastDay = trial?.lastDay == true, off = proOff?.split("\n").orEmpty())
-        askTrialEnd = trial?.trialEnded == true
+        proCards.set(lastDay = trial?.lastDay == true, off = proOff?.split("\n").orEmpty(), ended = trial?.trialEnded == true)
+        // P36.11: in the new look the end is a card on Photos, not a sheet over it.
+        askTrialEnd = trial?.trialEnded == true && !host.trialEndIsCard
         // P24.5: the trial-end sheet says it already; this one is for a shortcut opened after that.
         askCapturePro = host.takeProAfterUnlock() && !askTrialEnd
         notice = unlockNotice(
             message,
-            listOfNotNull(notice, cutShort).joinToString("\n").ifEmpty { null },
+            listOfNotNull(notice, lateNotices.take(vault.area), cutShort).joinToString("\n").ifEmpty { null },
             addedWhileLocked(vault),
         )
         repairReason = null
@@ -307,6 +334,7 @@ class AppNav(private val host: AppNavHost) {
     /** The auto-wipe erased the vault after too many wrong tries (P9). */
     fun erased() {
         notice = ERASED
+        lateNotices.clear()
         version++
     }
 
@@ -395,12 +423,29 @@ class AppNav(private val host: AppNavHost) {
     }
 
     /** P31.9: the first camera after setup ended; its note, if any, goes on Photos. */
-    fun firstCameraDone(end: FirstCameraEnd?) {
+    fun firstCameraDone(end: FirstCameraEnd?) = firstCameraDone(end) { null }
+
+    /** P36.10: the same, with the pages [startPages] says come first (Ember); null: none, and the note is said now. */
+    internal fun firstCameraDone(end: FirstCameraEnd?, startPages: () -> com.cairnlabs.core.ui.StartPages?) {
         if (home.ready) {
             home.ready = false
-            if (end == FirstCameraEnd.SAVED) home.firstShotProof = false
-            end?.note?.let { notice = it }
+            if (end?.saved == true) home.firstShotProof = false
+            home.start = startPages()
+            if (home.start == null && !host.startPagesElsewhere) end?.note?.let { notice = it }
         }
+    }
+
+    /** P36.10: the start pages are done: Photos, or the scan whose Open was tapped, and the note about moving photos in. */
+    fun startPagesDone() {
+        val start = home.start ?: return
+        home.start = null
+        if (start.openAfter) home.firstAction = com.cairnlabs.core.ui.FirstAction.OPEN_SCAN
+        if (host.startPagesElsewhere) {
+            // A scan's Files tab came up behind the page: Continue goes to Photos, unless its Open was tapped.
+            if (!start.openAfter) home.openTab(com.cairnlabs.core.ui.VaultTab.PHOTOS)
+            return
+        }
+        notice = notice ?: FirstCameraEnd.NOTHING.note
     }
 
     // The pages. Each records where its Back goes, then opens.
@@ -470,7 +515,7 @@ class AppNav(private val host: AppNavHost) {
     // The questions after an unlock, each once, after any other, and never over a waiting share or the first-run pages.
 
     private val sheetMayShow: Boolean
-        get() = !askFingerprintBack && host.isUnlocked() && !host.incomingWaiting() && !home.ready && home.restored == null
+        get() = !askFingerprintBack && host.isUnlocked() && !host.incomingWaiting() && !home.ready && home.start == null && home.restored == null
 
     /** Phase 11 §6.3: the trial-end sheet. */
     val trialEndDue: Boolean get() = askTrialEnd && sheetMayShow
@@ -479,6 +524,12 @@ class AppNav(private val host: AppNavHost) {
         askTrialEnd = false
         host.proTrialEndSeen()
     }
+
+    /**
+     * P36.11 (Ember): the day before the trial ends, one page, once (the unlock marked it as said). It waits as the sheet
+     * above does; a lock takes it, and [proCards] forgets it.
+     */
+    val lastDayDue: Boolean get() = proCards.showLastDay && !askCapturePro && sheetMayShow
 
     /** P24.5: after Open the app on a shortcut opened without Pro. */
     val captureProDue: Boolean get() = askCapturePro && sheetMayShow
@@ -511,8 +562,14 @@ class HomeNav {
         private set
     var group by mutableStateOf<com.cairnlabs.core.ui.VaultGroup?>(null)
 
+    /** P33.22: Get Started asked for the recovery words page of a Vault tab the host draws itself, until it has opened. */
+    var wordsAsked by mutableStateOf(false)
+
     /** P31.9: setup just made the vault and its first camera is due or open, until it ends or a lock. */
     var ready by mutableStateOf(false)
+
+    /** P36.10 (Ember): the pages between the first camera and Photos, while they are up. A lock ends them for good. */
+    internal var start by mutableStateOf<com.cairnlabs.core.ui.StartPages?>(null)
 
     /**
      * P24.5 (plan F3.7): the vault camera's first capture after setup says "Not in your gallery. Not in your cloud."
@@ -544,6 +601,15 @@ class HomeNav {
     fun openTab(tab: com.cairnlabs.core.ui.VaultTab) {
         this.tab = tab
         if (tab != com.cairnlabs.core.ui.VaultTab.VAULT) group = null
+        wordsAsked = false
+    }
+
+    /** The recovery words page inside the Vault tab, where the host draws that tab itself (iPhone). */
+    fun askForWords() {
+        page = Page.HOME
+        openTab(com.cairnlabs.core.ui.VaultTab.VAULT)
+        group = null
+        wordsAsked = true
     }
 
     /** A Vault group page, from anywhere (the upgrade's "turn fingerprint back on" opens Unlock and lock). */
@@ -563,7 +629,9 @@ class HomeNav {
         page = Page.HOME
         tab = com.cairnlabs.core.ui.VaultTab.PHOTOS
         group = null
+        wordsAsked = false
         ready = false
+        start = null
         firstShotProof = false
         picks = emptySet()
         restored = null

@@ -25,6 +25,8 @@ import com.cairnlabs.core.share.AndroidShareLauncher
 import com.cairnlabs.core.ui.LockedCameraScreen
 import com.cairnlabs.core.ui.LockedCameraStart
 import com.cairnlabs.core.ui.LockedViewerState
+import com.cairnlabs.core.ui.ember.EmberRoot
+import com.cairnlabs.core.ui.ember.rememberAppearance
 import com.cairnlabs.core.ui.theme.VaultTheme
 import java.io.File
 import java.util.concurrent.ExecutorService
@@ -133,6 +135,8 @@ open class Capture : LockedWindow() {
         onBackPressedDispatcher.addCallback(this, back)
         opened(m)
         setContent {
+            // Ember (Android): the flag and Reduce motion for the camera; the camera itself is always dark.
+            EmberRoot(rememberAppearance(app.host)) {
             VaultTheme(dark = true) {
                 LockedCameraScreen(
                     start = start,
@@ -147,7 +151,9 @@ open class Capture : LockedWindow() {
                     scan = scan,
                     onScanClose = ::leave,
                     onOpenApp = ::openAppForPro,
+                    disguised = app.host.disguiseControl.current() != com.cairnlabs.core.protection.Disguise.DEFAULT,
                 )
+            }
             }
         }
     }
@@ -174,6 +180,8 @@ open class Capture : LockedWindow() {
             // Saving while locked is never counted against the free limits (P11.3a): no allowance.
             sharer = { outputs, done -> share(outputs, done) },
         )
+        // P36.9: this window uses the new look, so its scanner has the one-window editor too.
+        made.oneWindow = app.host.emberUi
         scan = made
         return made
     }

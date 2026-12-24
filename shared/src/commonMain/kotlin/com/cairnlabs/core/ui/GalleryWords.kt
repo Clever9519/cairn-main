@@ -54,8 +54,6 @@ object GalleryWords {
     const val SHOW_FAVOURITES = "Favourites"
 
     // ---- Android's sentences, word for word ---------------------------------------------------
-    const val EMPTY_VAULT = "No photos or videos yet."
-    const val EMPTY_VAULT_LINE = "Take private photos, or bring them in from your gallery. Originals stay in your gallery until you delete them."
     const val IN_ALBUMS = "Everything is in albums"
     const val IN_ALBUMS_LINE = "New photos and videos land here until you move them."
     const val NO_FIT = "No item fits this filter."
@@ -63,7 +61,7 @@ object GalleryWords {
     const val NO_FAVOURITES_LINE = "Mark something as a favourite and it shows up here."
     const val NOTHING_MATCHES = "Nothing matches"
     const val EMPTY_ALBUM = "Nothing in this album yet"
-    const val EMPTY_ALBUM_LINE = "Take photos into it, or bring some in from your gallery. They stay out of your gallery."
+    const val EMPTY_ALBUM_LINE = "Take photos into it, or bring some in from Photos."
     const val CHANGE_FAILED = "This item could not be changed. Try again."
     const val KEPT_30_DAYS = "Kept in Recently deleted for 30 days."
     const val DELETE_ALBUM_LINE = "Only the album goes. Its photos and videos go back to the main gallery, unless they are in another album."
@@ -75,6 +73,8 @@ object GalleryWords {
     const val TOO_LARGE = "Too large to show."
 
     // ---- iPhone only --------------------------------------------------------------------------
+    const val EMPTY_VAULT = "Nothing here yet"
+    const val EMPTY_VAULT_LINE = "Take private photos, or bring them in from Photos. Originals stay in Photos until you delete them."
     const val ORIGINALS_IN_PHOTOS = "Your originals are still in Photos. Delete them there if you want them only in the vault."
     const val MOVED_TO_DELETED = "Moved to Recently Deleted."
 

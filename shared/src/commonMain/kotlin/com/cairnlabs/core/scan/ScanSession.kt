@@ -41,7 +41,19 @@ class ScanPage internal constructor(
     picked: Boolean = false,
     /** P34: an ID card sheet, already flat (no edge trim or border clean when it is drawn). */
     val flat: Boolean = false,
+    /** P36.9: no edges were found, so the corners are only the photo's own; see [ScanPage.edgesMissing]. */
+    edgesMissing: Boolean = false,
 ) {
+    /**
+     * P36.9: the page finder found no sheet and the owner has not said where it is. Gone once the owner drags a corner
+     * or an edge, takes "Auto" or "Whole photo", or retakes the page with edges found. An Undo of that brings it back.
+     */
+    var edgesMissing: Boolean by mutableStateOf(edgesMissing)
+        internal set
+
+    /** P36.9: "Auto" has edges to go to. */
+    val canAuto: Boolean get() = found != null && ScanMath.isUsable(found, image.width, image.height)
+
     var quad: ScanQuad by mutableStateOf(quad)
         internal set
     var cleanUp: CleanUp by mutableStateOf(cleanUp)
@@ -64,6 +76,10 @@ class ScanPage internal constructor(
 
     /** The page as it will be saved, small; null until it has been drawn. */
     var cover: ScanImage? by mutableStateOf(null)
+        internal set
+
+    /** The turns [cover] was drawn with, so that it can be shown turned while a new one is drawn. */
+    var coverTurns: Int = 0
         internal set
 
     /** What [cover] was drawn from. */
@@ -93,10 +109,20 @@ class ScanPage internal constructor(
  *   memory, about 16 MB whatever its look, so the count is what is limited. (P18.6 to P32.1 weighed a colour page
  *   double, for `PdfDocument`'s large colour pages; our own writer made those small.)
  * - After [end] nothing is kept: a page handed to [add] is wiped at once.
+ * - **A deleted page that can still be put back** (P36.9, [takeOut]) waits here, in memory as the live pages are and
+ *   nowhere else. There is at most one. It is wiped by [dropWaiting], by the next [takeOut], and by [end] with the rest.
  */
 class ScanSession {
     private val list = mutableStateListOf<ScanPage>()
     private var nextId = 1
+
+    private class Waiting(val page: ScanPage, val at: Int)
+
+    /** P36.9: the deleted page an Undo can still put back. */
+    private var waiting: Waiting? = null
+
+    /** P36.9: a deleted page is waiting for its Undo. */
+    val hasWaiting: Boolean get() = waiting != null
 
     @kotlin.concurrent.Volatile
     var ended: Boolean = false
@@ -129,8 +155,9 @@ class ScanSession {
             thumbnail?.wipe()
             return null
         }
-        val start = quad ?: found?.takeIf { ScanMath.isUsable(it, image.width, image.height) } ?: ScanQuad.full(image.width, image.height)
-        val page = ScanPage(nextId++, image, thumbnail, start, cleanUp ?: nextCleanUp, found = found, picked = cleanUp != null)
+        val known = quad ?: found?.takeIf { ScanMath.isUsable(it, image.width, image.height) }
+        val start = known ?: ScanQuad.full(image.width, image.height)
+        val page = ScanPage(nextId++, image, thumbnail, start, cleanUp ?: nextCleanUp, found = found, picked = cleanUp != null, edgesMissing = known == null)
         list += page
         return page
     }
@@ -169,15 +196,16 @@ class ScanSession {
             return null
         }
         val old = list[at]
-        val start = found?.takeIf { ScanMath.isUsable(it, image.width, image.height) } ?: ScanQuad.full(image.width, image.height)
-        val page = ScanPage(nextId++, image, thumbnail, start, old.cleanUp, found = found)
+        val known = found?.takeIf { ScanMath.isUsable(it, image.width, image.height) }
+        val start = known ?: ScanQuad.full(image.width, image.height)
+        val page = ScanPage(nextId++, image, thumbnail, start, old.cleanUp, found = found, edgesMissing = known == null)
         list[at] = page
         old.wipe()
         return page
     }
 
     /** Gives page [id] its [cover], drawn from [key]; wiped at once if the page is gone. */
-    fun setCover(id: Int, cover: ScanImage, key: CoverKey) {
+    fun setCover(id: Int, cover: ScanImage, key: CoverKey, turns: Int = 0) {
         val page = page(id)
         if (ended || page == null) {
             cover.wipe()
@@ -186,6 +214,7 @@ class ScanSession {
         val old = page.cover
         page.cover = cover
         page.coverKey = key
+        page.coverTurns = turns
         if (old !== cover) old?.wipe()
     }
 
@@ -194,6 +223,45 @@ class ScanSession {
         val at = list.indexOfFirst { it.id == id }
         if (at < 0) return
         list.removeAt(at).wipe()
+    }
+
+    /**
+     * P36.9: takes page [id] out of the scan and keeps it, whole and unwiped, for [putBack]. A page already waiting is
+     * wiped. False (and nothing changed) if the session is over or the page is not there.
+     */
+    fun takeOut(id: Int): Boolean {
+        val at = list.indexOfFirst { it.id == id }
+        if (ended || at < 0) return false
+        dropWaiting()
+        waiting = Waiting(list.removeAt(at), at)
+        return true
+    }
+
+    /** P36.9: the waiting page back in its place, with everything on it; null if none waits, or (then wiped) if there is no room. */
+    fun putBack(): ScanPage? {
+        val back = waiting ?: return null
+        if (ended || isFull) {
+            dropWaiting()
+            return null
+        }
+        waiting = null
+        list.add(back.at.coerceAtMost(list.size), back.page)
+        return back.page
+    }
+
+    /** P36.9: wipes the page waiting for its Undo, if there is one. */
+    fun dropWaiting() {
+        val gone = waiting ?: return
+        waiting = null
+        gone.page.wipe()
+    }
+
+    /** P36.9: the pages in the order of [ids]; any not in it (added since) stay after them, in the order they are. */
+    fun arrange(ids: List<Int>) {
+        val sorted = list.sortedBy { page -> ids.indexOf(page.id).let { if (it < 0) ids.size else it } }
+        if (sorted.map { it.id } == list.map { it.id }) return
+        list.clear()
+        list.addAll(sorted)
     }
 
     /** Moves the page at [from] to [to] (both indexes); anything out of range changes nothing. */
@@ -207,12 +275,20 @@ class ScanSession {
         val page = page(id) ?: return false
         if (!ScanMath.isUsable(quad, page.image.width, page.image.height)) return false
         page.quad = quad
+        page.edgesMissing = false
         return true
     }
 
     fun dragCorner(id: Int, corner: Int, x: Float, y: Float) {
         val page = page(id) ?: return
-        page.quad = ScanMath.dragCorner(page.quad, corner, x, y, page.image.width, page.image.height)
+        placeEdges(page, ScanMath.dragCorner(page.quad, corner, x, y, page.image.width, page.image.height))
+    }
+
+    /** Corners from a drag; a touch that moved nothing sets no edges. */
+    private fun placeEdges(page: ScanPage, quad: ScanQuad) {
+        if (quad == page.quad) return
+        page.quad = quad
+        page.edgesMissing = false
     }
 
     /**
@@ -221,7 +297,7 @@ class ScanSession {
      */
     fun dragEdge(id: Int, edge: Int, from: ScanQuad, dx: Float, dy: Float) {
         val page = page(id) ?: return
-        ScanMath.shiftEdge(from, edge, dx, dy, page.image.width, page.image.height)?.let { page.quad = it }
+        ScanMath.shiftEdge(from, edge, dx, dy, page.image.width, page.image.height)?.let { placeEdges(page, it) }
     }
 
     /**
@@ -244,6 +320,7 @@ class ScanSession {
         var quad = page.found ?: return false
         repeat(page.turns) { quad = quad.rotated() }
         page.quad = quad
+        page.edgesMissing = false
         return true
     }
 
@@ -253,6 +330,7 @@ class ScanSession {
         var quad = ScanQuad.full(page.image.width, page.image.height)
         repeat(page.turns) { quad = quad.rotated() }
         page.quad = quad
+        page.edgesMissing = false
     }
 
     /** False (and nothing changed) if the page is not there. The owner's pick, so no longer Smart's. */
@@ -280,9 +358,10 @@ class ScanSession {
         return true
     }
 
-    /** Wipes every page's pictures and forgets the pages. Idempotent. */
+    /** Wipes every page's pictures, and those of a deleted page still waiting, and forgets the pages. Idempotent. */
     fun end() {
         ended = true
+        dropWaiting()
         val all = list.toList()
         list.clear()
         for (page in all) page.wipe()

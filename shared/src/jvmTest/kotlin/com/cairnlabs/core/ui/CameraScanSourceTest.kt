@@ -32,7 +32,7 @@ class CameraScanSourceTest {
 
     private val files = listOf(
         "CameraScreen.kt", "CameraFrame.kt", "CameraTopBar.kt", "CameraZoom.kt", "CameraPreviewArea.kt", "CameraShutter.kt", "CameraFocus.kt", "CameraGestures.kt",
-        "CameraSettingsSheet.kt", "PhoneCameraSheet.kt", "ScanScreens.kt", "ScanMarkup.kt", "ScanTools.kt", "LockedCameraScreen.kt",
+        "CameraSettingsSheet.kt", "PhoneCameraSheet.kt", "ScanScreens.kt", "ScanEditor.kt", "ScanMarkup.kt", "ScanTools.kt", "LockedCameraScreen.kt",
     )
 
     @Test

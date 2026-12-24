@@ -40,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -56,14 +57,16 @@ import com.cairnlabs.core.backup.auto.intervalChoiceLabel
 import com.cairnlabs.core.backup.auto.intervalLabel
 import com.cairnlabs.core.backup.auto.maskAccount
 import com.cairnlabs.core.backup.set.Problem
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.emberUi
 import com.cairnlabs.core.ui.theme.VaultIcons
 import kotlinx.coroutines.delay
 
-private const val INTRO =
+internal const val BACKUP_INTRO =
     "Copies new items to Google Drive or a folder you choose, soon after changes or on a schedule. Only what's new is copied. " +
         "The copy is encrypted: it opens only with your 12 words."
 
-private const val DRIVE_NOTE =
+internal const val DRIVE_NOTE =
     "Drive backup uses the internet, only to reach your Google Drive, and only while it is on. " +
         "Your items are encrypted before they leave the phone; Google can't open them."
 
@@ -110,6 +113,8 @@ fun AutoBackupScreen(
     onRemoveDevice: (com.cairnlabs.core.sync.DeviceView) -> Unit = {},
     onHeldDeletes: (keep: Boolean) -> Unit = {},
     onDismissRevoked: () -> Unit = {},
+    /** P36.8: what Ember's one Backup page has besides (words, restore, reminder); the old look has it on Backup and recovery. */
+    more: BackupPageMore = BackupPageMore(),
 ) {
     var choosingQuality by remember { mutableStateOf(false) }
     var showingDevices by remember { mutableStateOf(false) }
@@ -131,166 +136,98 @@ fun AutoBackupScreen(
     }
     // P27.7 (S17): "Not now" and "Allow" hide the notice until the page is opened again. Nothing is stored.
     var notificationAskDone by remember { mutableStateOf(false) }
-    val folder = model.state.folder
     val drive = model.state.drive
-    val folderCopying = model.copying(DestinationKind.FOLDER)
-    val driveCopying = model.copying(DestinationKind.DRIVE)
-    val unreachable = folder?.lastProblem == Problem.UNREACHABLE && folderCopying == null
-    val appBar = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    Column(
-        modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-            .nestedScroll(appBar.nestedScrollConnection),
-    ) {
-        LargeFlexibleTopAppBar(
-            title = { Text("Automatic backup") },
-            navigationIcon = { VaultIconButton(onClick = onBack) { Icon(VaultIcons.ArrowBack, contentDescription = "Back") } },
-            scrollBehavior = appBar,
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface,
-                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-            ),
+    if (emberUi()) {
+        // P36.8: one page. Every question and sheet it opens is the one below, as in the old look.
+        EmberBackupPage(
+            model = model,
+            now = now,
+            onBack = onBack,
+            wordsSaved = wordsSaved,
+            onWords = onWords,
+            more = more,
+            syncView = syncView,
+            driveQuality = driveQuality,
+            notificationAskDone = notificationAskDone,
+            onNotificationAskDone = { notificationAskDone = true },
+            onHeldDeletes = onHeldDeletes,
+            onDismissRevoked = onDismissRevoked,
+            onDriveOff = { confirmingDriveOff = true },
+            onFolderOff = { confirmingOff = true },
+            onRemoveOld = { confirmingRemoveOld = true },
+            onDevices = { showingDevices = true },
+            onQuality = { choosingQuality = true },
+            onDriveBackups = onDriveBackups,
+            modifier = modifier,
         )
-        Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
-            Column(
-                Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 16.dp).navigationBarsPadding().padding(bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    INTRO,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp).arrive(0),
-                )
-                model.message?.let { NoticeCard(it, tone = Tone.ERROR, onDismiss = model::clearMessage) }
-                if (!notificationAskDone && model.showsNotificationAsk()) {
-                    NoticeCard(
-                        NOTIFICATION_ASK,
-                        tone = Tone.NEUTRAL,
-                        icon = VaultIcons.Info,
-                        action = {
-                            Row {
-                                VaultTextButton(onClick = { notificationAskDone = true; model.allowNotifications() }) { Text(NOTIFICATION_ALLOW) }
-                                VaultTextButton(onClick = { notificationAskDone = true }) { Text(NOTIFICATION_NOT_NOW) }
-                            }
-                        },
+    } else {
+        val appBar = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+        Column(
+            modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                .nestedScroll(appBar.nestedScrollConnection),
+        ) {
+            LargeFlexibleTopAppBar(
+                title = { Text("Automatic backup") },
+                navigationIcon = { VaultIconButton(onClick = onBack) { Icon(VaultIcons.ArrowBack, contentDescription = "Back") } },
+                scrollBehavior = appBar,
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                ),
+            )
+            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
+                Column(
+                    Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 16.dp).navigationBarsPadding().padding(bottom = 32.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        BACKUP_INTRO,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp).arrive(0),
                     )
-                }
-                // P34.7: what the last Drive sync needs the owner for.
-                DriveSyncNotices(syncView, onHeldDeletes, onDismissRevoked)
-                // P19.5: every backup opens only with the 12 words.
-                WordsNeededBlock(wordsSaved, onWords, Modifier.arrive(0))
-                if (model.waitingForGoogle) GoogleWait()
-                ListGroup(Modifier.arrive(1)) {
-                    SwitchRow(
-                        icon = VaultIcons.Cloud,
-                        title = "Back up to Google Drive",
-                        detail = if (drive != null) {
-                            "${maskAccount(drive.account)}\n${model.requestedLine(DestinationKind.DRIVE) ?: driveStatusLine(drive, now(), driveCopying)}"
-                        } else {
-                            "Off"
-                        },
-                        checked = drive != null,
-                        // While a copy is being deleted the switch still works: turning it off then gives the delete up.
-                        // P19.5: it can be turned off any time, but on only once the words are saved.
-                        enabled = !model.busy && (wordsSaved || drive != null),
-                        // A tap on the row, not the switch, when Google has to be signed in to again.
-                        onRowClick = if (model.driveNeedsSignIn) ({ model.signInAgain() }) else null,
-                        onCheckedChange = { want ->
-                            if (want) model.turnDriveOn() else confirmingDriveOff = true
-                        },
-                    )
-                    // P10.9: the backup from before a restore, once the new one is complete or Drive is full.
-                    // No button while it is being removed, or while busy.
-                    model.oldBackupDetail?.let { detail ->
-                        ListRow(
-                            title = "Your backup from before the restore is still on Google Drive.",
-                            detail = detail,
-                            end = if (model.canRemoveOldBackup && !model.busy) {
-                                RowEnd.Action("Remove", { confirmingRemoveOld = true })
-                            } else {
-                                RowEnd.None
-                            },
-                        )
-                    }
-                    if (drive != null) {
-                        SwitchRow(
-                            title = "Use mobile data",
-                            detail = if (model.state.driveOnMobileData) {
-                                "On: Google Drive backup also uses mobile data."
-                            } else {
-                                "Off: Google Drive backup waits for Wi-Fi."
-                            },
-                            checked = model.state.driveOnMobileData,
-                            enabled = !model.busy,
-                            onCheckedChange = { model.setDriveOnMobileData(it) },
-                        )
-                        DevicesRow(syncView, enabled = !model.busy, onOpen = { showingDevices = true })
-                        if (driveQuality != null) {
-                            ListRow(
-                                title = "Photo quality on Drive",
-                                detail = QUALITY_ROW_DETAIL,
-                                value = driveQuality.label,
-                                end = RowEnd.Chevron,
-                                enabled = !model.busy,
-                                onClick = { choosingQuality = true },
-                            )
-                        }
-                        // P21.32: every backup on the account, to delete the old ones. Not while Drive is being turned off.
-                        if (onDriveBackups != null && !drive.deleting) {
-                            ListRow(
-                                title = DRIVE_BACKUPS_TITLE,
-                                detail = DRIVE_BACKUPS_ROW_DETAIL,
-                                end = RowEnd.Chevron,
-                                enabled = !model.busy,
-                                onClick = onDriveBackups,
-                            )
+                    model.message?.let { NoticeCard(it, tone = Tone.ERROR, onDismiss = model::clearMessage) }
+                    if (!notificationAskDone && model.showsNotificationAsk()) NotificationAsk(model) { notificationAskDone = true }
+                    // P34.7: what the last Drive sync needs the owner for.
+                    DriveSyncNotices(syncView, onHeldDeletes, onDismissRevoked)
+                    // P19.5: every backup opens only with the 12 words.
+                    WordsNeededBlock(wordsSaved, onWords, Modifier.arrive(0))
+                    if (model.waitingForGoogle) GoogleWait()
+                    ListGroup(Modifier.arrive(1)) {
+                        DriveRow(model, now, wordsSaved, onOff = { confirmingDriveOff = true })
+                        OldBackupRow(model, onRemove = { confirmingRemoveOld = true })
+                        if (drive != null) {
+                            MobileDataRow(model)
+                            DevicesRow(syncView, enabled = !model.busy, onOpen = { showingDevices = true })
+                            if (driveQuality != null) QualityRow(driveQuality, enabled = !model.busy, onOpen = { choosingQuality = true })
+                            // P21.32: every backup on the account, to delete the old ones. Not while Drive is being turned off.
+                            if (onDriveBackups != null && !drive.deleting) DriveListRow(enabled = !model.busy, onOpen = onDriveBackups)
                         }
                     }
-                }
-                // P35.26: the button is under the words, so it fits a small phone and large text.
-                if (model.showsBatteryLine) {
-                    NoticeCard(
-                        BATTERY_TITLE,
-                        tone = Tone.NEUTRAL,
-                        detail = BATTERY_DETAIL,
-                        action = { VaultTextButton(onClick = model::openBatterySettings) { Text(BATTERY_ACTION) } },
+                    if (model.showsBatteryLine) BatteryCard(model)
+                    Text(
+                        DRIVE_NOTE,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp).arrive(1),
                     )
-                }
-                Text(
-                    DRIVE_NOTE,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp).arrive(1),
-                )
-                ListGroup(Modifier.arrive(2)) {
-                    SwitchRow(
-                        icon = VaultIcons.Folder,
-                        title = "Back up to a folder",
-                        detail = if (folder != null) {
-                            "${folder.label}\n${model.requestedLine(DestinationKind.FOLDER) ?: folderStatusLine(folder, now(), folderCopying)}"
-                        } else {
-                            "Off"
-                        },
-                        checked = folder != null,
-                        enabled = !model.busy && (wordsSaved || folder != null),
-                        // A tap on the row, not the switch, when the folder is gone: choose it again.
-                        onRowClick = if (folder != null && unreachable) ({ model.chooseFolderAgain() }) else null,
-                        onCheckedChange = { want -> if (want) model.turnFolderOn() else confirmingOff = true },
-                    )
-                }
-                // P26.4 (M3): nothing about timing or "Back up now" until a destination is on.
-                if (model.state.anyOn) {
-                    HowOften(model.state.interval, enabled = !model.busy, onPick = model::setInterval, modifier = Modifier.arrive(3))
-                    Spacer(Modifier.height(4.dp))
-                    // P29.3: the button says a run is under way until every run it started has ended.
-                    TonalAction(
-                        if (model.backingUp) BACKING_UP else BACK_UP_NOW,
-                        model::backUpNow,
-                        Modifier.arrive(3).semantics { liveRegion = LiveRegionMode.Polite },
-                        enabled = !model.busy && !model.backingUp,
-                    )
+                    ListGroup(Modifier.arrive(2)) {
+                        FolderRow(model, now, wordsSaved, onOff = { confirmingOff = true })
+                    }
+                    // P26.4 (M3): nothing about timing or "Back up now" until a destination is on.
+                    if (model.state.anyOn) {
+                        HowOften(model.state.interval, enabled = !model.busy, onPick = model::setInterval, modifier = Modifier.arrive(3))
+                        Spacer(Modifier.height(4.dp))
+                        // P29.3: the button says a run is under way until every run it started has ended.
+                        TonalAction(
+                            if (model.backingUp) BACKING_UP else BACK_UP_NOW,
+                            model::backUpNow,
+                            Modifier.arrive(3).semantics { liveRegion = LiveRegionMode.Polite },
+                            enabled = !model.busy && !model.backingUp,
+                        )
+                    }
                 }
             }
         }
@@ -359,12 +296,133 @@ fun AutoBackupScreen(
     }
 }
 
+/** The Google Drive switch, with the account and where its backup stands. */
+@Composable
+internal fun DriveRow(model: AutoBackupModel, now: () -> Long, wordsSaved: Boolean, onOff: () -> Unit) {
+    val drive = model.state.drive
+    SwitchRow(
+        icon = VaultIcons.Cloud,
+        title = "Back up to Google Drive",
+        detail = if (drive != null) {
+            "${maskAccount(drive.account)}\n${model.requestedLine(DestinationKind.DRIVE) ?: driveStatusLine(drive, now(), model.copying(DestinationKind.DRIVE))}"
+        } else {
+            "Off"
+        },
+        checked = drive != null,
+        // While a copy is being deleted the switch still works: turning it off then gives the delete up.
+        // P19.5: it can be turned off any time, but on only once the words are saved.
+        enabled = !model.busy && (wordsSaved || drive != null),
+        // A tap on the row, not the switch, when Google has to be signed in to again.
+        onRowClick = if (model.driveNeedsSignIn) ({ model.signInAgain() }) else null,
+        onCheckedChange = { want -> if (want) model.turnDriveOn() else onOff() },
+    )
+}
+
+/** The folder switch, with the folder's name and where its backup stands. */
+@Composable
+internal fun FolderRow(model: AutoBackupModel, now: () -> Long, wordsSaved: Boolean, onOff: () -> Unit) {
+    val folder = model.state.folder
+    val copying = model.copying(DestinationKind.FOLDER)
+    val unreachable = folder?.lastProblem == Problem.UNREACHABLE && copying == null
+    SwitchRow(
+        icon = VaultIcons.Folder,
+        title = "Back up to a folder",
+        detail = if (folder != null) {
+            "${folder.label}\n${model.requestedLine(DestinationKind.FOLDER) ?: folderStatusLine(folder, now(), copying)}"
+        } else {
+            "Off"
+        },
+        checked = folder != null,
+        enabled = !model.busy && (wordsSaved || folder != null),
+        // A tap on the row, not the switch, when the folder is gone: choose it again.
+        onRowClick = if (unreachable) ({ model.chooseFolderAgain() }) else null,
+        onCheckedChange = { want -> if (want) model.turnFolderOn() else onOff() },
+    )
+}
+
+/**
+ * P10.9: the backup from before a restore, once the new one is complete or Drive is full. No button while it is being
+ * removed, or while busy.
+ */
+@Composable
+internal fun OldBackupRow(model: AutoBackupModel, onRemove: () -> Unit, icon: ImageVector? = null) {
+    val detail = model.oldBackupDetail ?: return
+    ListRow(
+        title = "Your backup from before the restore is still on Google Drive.",
+        icon = icon,
+        detail = detail,
+        end = if (model.canRemoveOldBackup && !model.busy) RowEnd.Action("Remove", onRemove) else RowEnd.None,
+    )
+}
+
+@Composable
+internal fun MobileDataRow(model: AutoBackupModel, icon: ImageVector = VaultIcons.Settings) {
+    SwitchRow(
+        icon = icon,
+        title = "Use mobile data",
+        detail = if (model.state.driveOnMobileData) {
+            "On: Google Drive backup also uses mobile data."
+        } else {
+            "Off: Google Drive backup waits for Wi-Fi."
+        },
+        checked = model.state.driveOnMobileData,
+        enabled = !model.busy,
+        onCheckedChange = { model.setDriveOnMobileData(it) },
+    )
+}
+
+@Composable
+internal fun QualityRow(quality: com.cairnlabs.core.quality.PhotoQuality, enabled: Boolean, onOpen: () -> Unit, icon: ImageVector? = null) {
+    ListRow(
+        title = "Photo quality on Drive",
+        icon = icon,
+        detail = QUALITY_ROW_DETAIL,
+        value = quality.label,
+        end = RowEnd.Chevron,
+        enabled = enabled,
+        onClick = onOpen,
+    )
+}
+
+@Composable
+internal fun DriveListRow(enabled: Boolean, onOpen: () -> Unit, icon: ImageVector? = null) {
+    ListRow(title = DRIVE_BACKUPS_TITLE, icon = icon, detail = DRIVE_BACKUPS_ROW_DETAIL, end = RowEnd.Chevron, enabled = enabled, onClick = onOpen)
+}
+
+/** P27.7 (S17). [onDone] hides it until the page is opened again. */
+@Composable
+internal fun NotificationAsk(model: AutoBackupModel, onDone: () -> Unit) {
+    NoticeCard(
+        NOTIFICATION_ASK,
+        tone = Tone.NEUTRAL,
+        icon = VaultIcons.Info,
+        action = {
+            Row {
+                VaultTextButton(onClick = { onDone(); model.allowNotifications() }) { Text(NOTIFICATION_ALLOW) }
+                VaultTextButton(onClick = onDone) { Text(NOTIFICATION_NOT_NOW) }
+            }
+        },
+    )
+}
+
+/** P35.26: the button is under the words, so it fits a small phone and large text. */
+@Composable
+internal fun BatteryCard(model: AutoBackupModel) {
+    NoticeCard(
+        BATTERY_TITLE,
+        tone = Tone.NEUTRAL,
+        detail = BATTERY_DETAIL,
+        action = { VaultTextButton(onClick = model::openBatterySettings) { Text(BATTERY_ACTION) } },
+    )
+}
+
 /** Google's account screens are up, or about to be: what is happening, and how long the vault waits. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun GoogleWait() {
+internal fun GoogleWait() {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        // Ember: a banner on surface3, as every other notice on the page.
+        color = if (emberUi()) Ember.colors.surface3 else MaterialTheme.colorScheme.surfaceContainer,
         shape = MaterialTheme.shapes.medium,
         modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
     ) {
@@ -399,17 +457,20 @@ internal const val HOW_OFTEN_BODY =
  */
 @Composable
 private fun HowOften(current: BackupInterval, enabled: Boolean, onPick: (BackupInterval) -> Unit, modifier: Modifier = Modifier) {
+    ListGroup(modifier) { HowOftenRow(current, enabled, onPick) }
+}
+
+@Composable
+internal fun HowOftenRow(current: BackupInterval, enabled: Boolean, onPick: (BackupInterval) -> Unit) {
     var choosing by remember { mutableStateOf(false) }
-    ListGroup(modifier) {
-        ListRow(
-            title = "How often",
-            icon = VaultIcons.Timer,
-            value = intervalLabel(current),
-            end = RowEnd.Chevron,
-            enabled = enabled,
-            onClick = { choosing = true },
-        )
-    }
+    ListRow(
+        title = "How often",
+        icon = VaultIcons.Timer,
+        value = intervalLabel(current),
+        end = RowEnd.Chevron,
+        enabled = enabled,
+        onClick = { choosing = true },
+    )
     if (choosing) {
         ChoiceSheet(
             title = "How often",
@@ -481,7 +542,7 @@ private fun DriveOffDialog(deleting: Boolean, onTurnOff: (alsoDelete: Boolean) -
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Checkbox(checked = alsoDelete, onCheckedChange = null)
+                    if (emberUi()) EmberTickBox(alsoDelete) else Checkbox(checked = alsoDelete, onCheckedChange = null)
                     Text("Also delete the backup from Google Drive", style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Start)
                 }
                 // Last in the dialog's scrolling body: nothing above it moves, and at the largest text it scrolls.

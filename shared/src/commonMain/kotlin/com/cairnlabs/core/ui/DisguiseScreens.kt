@@ -1,6 +1,8 @@
 package com.cairnlabs.core.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +46,11 @@ import androidx.compose.ui.unit.dp
 import com.cairnlabs.core.protection.Disguise
 import com.cairnlabs.core.protection.DisguiseArt
 import com.cairnlabs.core.protection.DisguiseControl
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberMotion
+import com.cairnlabs.core.ui.ember.EmberShapes
+import com.cairnlabs.core.ui.ember.emberClickable
+import com.cairnlabs.core.ui.ember.emberUi
 import com.cairnlabs.core.ui.theme.VaultIcons
 import com.cairnlabs.core.ui.theme.pressScale
 
@@ -173,7 +180,13 @@ fun DisguisePage(
             Spacer(Modifier.height(20.dp))
             PrimaryAction(disguiseApplyLabel(picked, current, control::label), { if (disguiseNeedsPro(picked, allowsDisguise())) needsPro = true else asking = true }, enabled = picked != current)
             GroupLabel(DISGUISE_LIMITS_TITLE)
-            Surface(color = scheme.surfaceContainer, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
+            val ember = emberUi()
+            Surface(
+                // Ember: a surface1 card with 16 dp corners.
+                color = if (ember) Ember.colors.surface1 else scheme.surfaceContainer,
+                shape = if (ember) EmberShapes.Md else MaterialTheme.shapes.large,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (limit in Disguise.LIMITS) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -222,6 +235,10 @@ fun DisguisePage(
 
 @Composable
 private fun DisguiseCard(choice: Disguise, label: String, picked: Boolean, isCurrent: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    if (emberUi()) {
+        EmberDisguiseCard(choice, label, picked, isCurrent, modifier, onClick)
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
@@ -246,6 +263,42 @@ private fun DisguiseCard(choice: Disguise, label: String, picked: Boolean, isCur
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
             }
+        }
+    }
+}
+
+/**
+ * Ember's icon choice (skill 31's cards): a surface1 tile with 16 dp corners, a 1 dp outline, and a 2 dp ring in the
+ * text colour on the chosen one, which moves in 150 ms. The same icon art, label, radio semantics and tap as before.
+ */
+@Composable
+private fun EmberDisguiseCard(choice: Disguise, label: String, picked: Boolean, isCurrent: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val c = Ember.colors
+    val ring by androidx.compose.animation.core.animateDpAsState(if (picked) 2.dp else 1.dp, EmberMotion.quick(), label = "disguiseRing")
+    val ringColor by androidx.compose.animation.animateColorAsState(if (picked) c.textPrimary else c.outline, EmberMotion.quick(), label = "disguiseRingColor")
+    Column(
+        modifier
+            .clip(EmberShapes.Md)
+            .background(c.surface1)
+            .border(ring, ringColor, EmberShapes.Md)
+            .emberClickable(EmberShapes.Md, 0.97f, role = null, onClick = onClick)
+            .semantics(mergeDescendants = true) {
+                role = Role.RadioButton
+                selected = picked
+            }
+            .padding(14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        DisguiseIcon(choice, 56.dp)
+        Spacer(Modifier.height(10.dp))
+        Text(label, style = Ember.type.rowTitle, color = c.textPrimary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        if (isCurrent) {
+            Text(
+                "On now",
+                style = Ember.type.help,
+                color = c.textSecondary,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
         }
     }
 }

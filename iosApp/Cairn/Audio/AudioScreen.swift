@@ -30,7 +30,8 @@ struct AudioScreen: View {
             List {
                 AddingCard(adding: tab.adding, watch: box.watch).listRowSeparator(.hidden)
                 if tab.count == 0 {
-                    EmptyMessage(title: T.NO_RECORDINGS, line: T.NO_RECORDINGS_LINE, button: T.RECORD, action: { record() }).listRowSeparator(.hidden)
+                    // No button: Record floats below.
+                    EmptyMessage(title: T.NO_RECORDINGS, line: T.NO_RECORDINGS_LINE, mood: CatMood.hello).listRowSeparator(.hidden)
                 } else if tab.months.isEmpty {
                     nothing.listRowSeparator(.hidden)
                 }
@@ -99,9 +100,12 @@ struct AudioScreen: View {
     @ViewBuilder
     private var nothing: some View {
         if tab.favouritesOnly && searchText.isEmpty {
-            EmptyMessage(title: W.NO_FAVOURITES, line: W.NO_FAVOURITES_LINE, button: W.SHOW_EVERYTHING, action: { tab.setFavouritesOnly(on: false) })
+            EmptyMessage(
+                title: W.NO_FAVOURITES, line: W.NO_FAVOURITES_LINE, mood: CatMood.nothingFound,
+                button: W.SHOW_EVERYTHING, action: { tab.setFavouritesOnly(on: false) }
+            )
         } else {
-            EmptyMessage(title: W.NOTHING_MATCHES, button: W.CLEAR_SEARCH, action: { searchText = "" })
+            EmptyMessage(title: W.NOTHING_MATCHES, mood: CatMood.nothingFound, button: W.CLEAR_SEARCH, action: { searchText = "" })
         }
     }
 

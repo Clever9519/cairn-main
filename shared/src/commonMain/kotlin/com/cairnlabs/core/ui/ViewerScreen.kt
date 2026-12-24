@@ -8,10 +8,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material3.Icon
 import androidx.compose.ui.graphics.Brush
 import com.cairnlabs.core.ui.theme.animationsOn
@@ -35,6 +37,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -52,12 +55,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -69,6 +76,14 @@ import com.cairnlabs.core.gallery.ThumbnailRequests
 import com.cairnlabs.core.viewer.PageState
 import com.cairnlabs.core.viewer.VideoModel
 import com.cairnlabs.core.viewer.ViewerModel
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberCircleButton
+import com.cairnlabs.core.ui.ember.EmberMotion
+import com.cairnlabs.core.ui.ember.emberClickable
+import com.cairnlabs.core.ui.ember.emberReduced
+import com.cairnlabs.core.ui.ember.emberUi
+import com.cairnlabs.core.ui.theme.BAR_FONT_SCALE
+import com.cairnlabs.core.ui.theme.CappedText
 import com.cairnlabs.core.ui.theme.DarkChrome
 import com.cairnlabs.core.ui.theme.tabular
 import com.cairnlabs.core.ui.theme.largeText
@@ -139,6 +154,8 @@ fun ViewerScreen(
      * it; [onClose] stays the instant close (a delete that leaves nothing to show).
      */
     flight: ViewerFlight? = null,
+    /** P36.6: told whether the page on screen is a video, so the Undo bar keeps clear of its seek bar. */
+    onVideoShown: (Boolean) -> Unit = {},
 ) {
     require((gallery == null) != (deleted == null)) { "one of the gallery or Recently deleted" }
     val thumbnails: ThumbnailRequests<ImageBitmap> = deleted ?: gallery!!
@@ -202,6 +219,10 @@ fun ViewerScreen(
         SideEffect { flight.showing(onScreen) }
     }
     val closing = flight?.phase == ViewerFlight.Phase.CLOSING
+    val onVideo = onScreen?.mediaType == ItemV2.MEDIA_VIDEO
+    LaunchedEffect(onVideo) { onVideoShown(onVideo) }
+    // P36.6 (Ember): the date in Audio's form, by the phone's 12 or 24 hour clock.
+    val viewerDate = viewerDates()
     Box(
         Modifier
             .fillMaxSize()
@@ -280,15 +301,36 @@ fun ViewerScreen(
         val current = items.getOrNull(pager.currentPage)
         // The bars come after the photo lands, and go while it is swiped or previewed.
         val chrome = barsShown && editing == null && (flight?.idle ?: true)
+        // Ember: the floating chrome fades in and out over the photo; the old bars keep their slide.
+        val emberLook = emberUi()
+        val reduced = emberReduced()
         AnimatedVisibility(
             visible = chrome,
             // P32.13: shown and hidden at every tap, so the calm `move` spring in and the quicker `snappy` out, no bounce.
-            enter = fadeIn(VaultMotion.fadeIn()) + slideInVertically(VaultMotion.move()) { -it / 2 },
-            exit = fadeOut(VaultMotion.fadeOut()) + slideOutVertically(VaultMotion.snappy()) { -it / 2 },
+            enter = if (emberLook) {
+                EmberMotion.appear(reduced)
+            } else {
+                fadeIn(VaultMotion.fadeIn()) + slideInVertically(VaultMotion.move()) { -it / 2 }
+            },
+            exit = if (emberLook) {
+                EmberMotion.vanish()
+            } else {
+                fadeOut(VaultMotion.fadeOut()) + slideOutVertically(VaultMotion.snappy()) { -it / 2 }
+            },
             modifier = Modifier.align(Alignment.TopCenter),
         ) {
             DarkChrome {
-                Row(
+                if (emberLook) {
+                    EmberViewerTop(
+                        date = current?.let { viewerDate(if (it.createdAt > 0) it.createdAt else it.addedAt) } ?: "",
+                        position = "${pager.currentPage + 1} of ${items.size}",
+                        note = current?.caption?.takeIf { it.isNotEmpty() },
+                        onNote = if (gallery != null && current != null) ({ noteFor = current }) else null,
+                        onBack = { if (flight != null) flight.close() else onClose() },
+                        onDetails = { details = current },
+                        detailsEnabled = current != null,
+                    )
+                } else Row(
                     Modifier
                         .fillMaxWidth()
                         .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent)))
@@ -332,8 +374,16 @@ fun ViewerScreen(
         AnimatedVisibility(
             visible = chrome,
             // P32.13: shown and hidden at every tap, so the calm `move` spring in and the quicker `snappy` out, no bounce.
-            enter = fadeIn(VaultMotion.fadeIn()) + slideInVertically(VaultMotion.move()) { it / 2 },
-            exit = fadeOut(VaultMotion.fadeOut()) + slideOutVertically(VaultMotion.snappy()) { it / 2 },
+            enter = if (emberLook) {
+                EmberMotion.appear(reduced)
+            } else {
+                fadeIn(VaultMotion.fadeIn()) + slideInVertically(VaultMotion.move()) { it / 2 }
+            },
+            exit = if (emberLook) {
+                EmberMotion.vanish()
+            } else {
+                fadeOut(VaultMotion.fadeOut()) + slideOutVertically(VaultMotion.snappy()) { it / 2 }
+            },
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
             DarkChrome {
@@ -349,16 +399,30 @@ fun ViewerScreen(
                     canEdit = newEdit != null,
                 )
                 Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f))))
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-                        .padding(start = 8.dp, end = 8.dp, top = 16.dp, bottom = 12.dp),
+                    if (emberLook) {
+                        // Ember: one floating pill of round buttons, centred over the photo, in the same room.
+                        Modifier
+                            .fillMaxWidth()
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 12.dp)
+                            .wrapContentWidth(Alignment.CenterHorizontally)
+                            .widthIn(max = 400.dp)
+                            .clip(RoundedCornerShape(28.dp))
+                            .background(Color.Black.copy(alpha = EMBER_VIEWER_FILL))
+                            .padding(4.dp)
+                    } else {
+                        Modifier
+                            .fillMaxWidth()
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f))))
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                            .padding(start = 8.dp, end = 8.dp, top = 16.dp, bottom = 12.dp)
+                    },
+                    horizontalArrangement = if (emberLook) Arrangement.spacedBy(2.dp) else Arrangement.Start,
                 ) {
                     for (action in actions) {
                         val place = Modifier.weight(1f)
                         when (action) {
-                            ViewerAction.SHARE -> BarAction(
+                            ViewerAction.SHARE -> ViewerBarAction(
                                 VaultIcons.Share,
                                 "Share",
                                 {
@@ -372,7 +436,7 @@ fun ViewerScreen(
                             )
                             // P16.3: star or un-star the item on screen. Under the Favourites chip an un-starred
                             // photo leaves the list and the pager moves on (or closes when none is left).
-                            ViewerAction.FAVOURITE -> BarAction(
+                            ViewerAction.FAVOURITE -> ViewerBarAction(
                                 if (current?.favourite == true) VaultIcons.StarFilled else VaultIcons.Star,
                                 "Favourite",
                                 { current?.let { gallery?.setFavourite(listOf(it.id), !it.favourite) } },
@@ -383,7 +447,7 @@ fun ViewerScreen(
                                 iconModifier = pop,
                             )
                             // P16.7: a photo whose picture is on screen can be cropped and turned.
-                            ViewerAction.EDIT -> BarAction(
+                            ViewerAction.EDIT -> ViewerBarAction(
                                 VaultIcons.Tune,
                                 "Edit",
                                 {
@@ -396,7 +460,7 @@ fun ViewerScreen(
                                 enabled = idle && shown != null,
                                 tint = Color.White,
                             )
-                            ViewerAction.DELETE -> BarAction(
+                            ViewerAction.DELETE -> ViewerBarAction(
                                 VaultIcons.Delete,
                                 "Delete",
                                 // P26.7 (M1): no dialog; the photo slides away and the Undo bar shows. In an album it
@@ -413,9 +477,9 @@ fun ViewerScreen(
                                 enabled = current != null && !busy,
                                 tint = rose,
                             )
-                            ViewerAction.MORE -> BarAction(VaultIcons.MoreVert, "More", { moreOpen = true }, place, enabled = idle, tint = Color.White)
+                            ViewerAction.MORE -> ViewerBarAction(VaultIcons.MoreVert, "More", { moreOpen = true }, place, enabled = idle, tint = Color.White)
                             // P16.2: read only. Restore puts it back (with its albums); Delete now is for good.
-                            ViewerAction.RESTORE -> BarAction(
+                            ViewerAction.RESTORE -> ViewerBarAction(
                                 VaultIcons.RestartAlt,
                                 "Restore",
                                 { current?.let { deleted?.restore(listOf(it.id)) } },
@@ -423,7 +487,7 @@ fun ViewerScreen(
                                 enabled = current != null && !busy,
                                 tint = Color.White,
                             )
-                            ViewerAction.DELETE_NOW -> BarAction(
+                            ViewerAction.DELETE_NOW -> ViewerBarAction(
                                 VaultIcons.DeleteForever,
                                 "Delete now",
                                 { confirmDelete = true },
@@ -654,7 +718,7 @@ private fun Modifier.popOnFavourite(item: ItemV2?): Modifier {
 @Composable
 internal fun ItemDetailsSheet(item: ItemV2, onDismiss: () -> Unit, name: String? = null) {
     VaultSheet(onDismiss = onDismiss, title = "Details") {
-        val facts = detailFacts(item, name, timerLine(item))
+        val facts = detailFacts(item, name, timerLine(item), date = viewerDates())
         ListGroup {
             for (fact in facts) DetailRow(fact)
         }
@@ -723,6 +787,10 @@ internal fun typeLabel(mime: String): String = when (mime.lowercase()) {
 /** One fact as a row of a details card; the viewer's and the Files tab's. */
 @Composable
 internal fun DetailRow(fact: DetailFact) {
+    if (emberUi()) {
+        EmberDetailRow(fact)
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     val row = Modifier.fillMaxWidth().background(scheme.surfaceContainer).padding(horizontal = 16.dp, vertical = 12.dp)
     if (fact.stacked) {
@@ -739,6 +807,116 @@ internal fun DetailRow(fact: DetailFact) {
                 textAlign = TextAlign.End,
                 modifier = Modifier.weight(1.4f),
             )
+        }
+    }
+}
+
+/** Ember's fact row: a surface1 row of Ember's card, the label in meta grey, the value as a row title. */
+@Composable
+private fun EmberDetailRow(fact: DetailFact) {
+    val c = Ember.colors
+    val row = Modifier.fillMaxWidth().background(c.surface1).heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 12.dp)
+    if (fact.stacked) {
+        Column(row, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(fact.label, style = Ember.type.meta, color = c.textSecondary)
+            Text(fact.value, style = Ember.type.body, color = c.textPrimary)
+        }
+    } else {
+        Row(row, horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(fact.label, style = Ember.type.meta, color = c.textSecondary, modifier = Modifier.weight(1f))
+            Text(
+                fact.value,
+                style = Ember.type.rowTitle.tabular(),
+                color = c.textPrimary,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(1.4f),
+            )
+        }
+    }
+}
+
+/** How dark Ember's floating viewer chrome is over a photo. */
+private const val EMBER_VIEWER_FILL = 0.45f
+
+/**
+ * Ember's viewer top: round Back and Details buttons that float over the photo, the date, the position and the
+ * note between them on a light scrim. Same actions as the old bar.
+ */
+@Composable
+private fun EmberViewerTop(
+    date: String,
+    position: String,
+    note: String?,
+    onNote: (() -> Unit)?,
+    onBack: () -> Unit,
+    onDetails: () -> Unit,
+    detailsEnabled: Boolean,
+) {
+    val fill = Color.Black.copy(alpha = EMBER_VIEWER_FILL)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent)))
+            .safeDrawingPadding()
+            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 24.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        EmberCircleButton(VaultIcons.ArrowBack, "Back", onBack, fill = fill, tint = Color.White)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(date, color = Color.White, style = Ember.type.rowTitle.tabular(), maxLines = if (largeText()) 2 else 1)
+            Text(position, color = Color.White.copy(alpha = 0.7f), style = Ember.type.meta.tabular())
+            if (note != null) {
+                Text(
+                    note,
+                    color = Color.White.copy(alpha = 0.9f),
+                    style = Ember.type.meta,
+                    maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .then(if (onNote != null) Modifier.clickable { onNote() }.heightIn(min = 48.dp).wrapContentHeight() else Modifier),
+                )
+            }
+        }
+        EmberCircleButton(VaultIcons.Info, "Details", onDetails, enabled = detailsEnabled, fill = fill, tint = Color.White)
+    }
+}
+
+/** One action of the viewer's bottom bar: the old labelled [BarAction], or under Ember a round icon button. */
+@Composable
+private fun ViewerBarAction(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    tint: Color = Color.Unspecified,
+    description: String? = null,
+    iconModifier: Modifier = Modifier,
+) {
+    if (!emberUi()) {
+        BarAction(icon, label, onClick, modifier, enabled = enabled, tint = tint, description = description, iconModifier = iconModifier)
+        return
+    }
+    val said = description ?: label
+    // P36.6: the name under each button.
+    val color = if (tint == Color.Unspecified) Color.White else tint
+    Column(
+        modifier
+            .heightIn(min = 56.dp)
+            .emberClickable(RoundedCornerShape(12.dp), enabled = enabled, onClick = onClick)
+            .semantics { contentDescription = said }
+            .alpha(if (enabled) 1f else 0.4f)
+            .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+    ) {
+        Icon(icon, contentDescription = null, tint = color, modifier = iconModifier.size(22.dp))
+        // Five names across 320 dp have under 64 dp each: large text would cut "Favourite".
+        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            CappedText(if (maxWidth < 64.dp) 1f else BAR_FONT_SCALE) {
+                Text(label, style = Ember.type.caption, color = color, maxLines = 1, modifier = Modifier.clearAndSetSemantics { })
+            }
         }
     }
 }
@@ -840,6 +1018,27 @@ internal fun nextPhoto(items: List<ItemV2>, after: Int): Int? {
     for (i in (after + 1) until items.size) if (items[i].mediaType == ItemV2.MEDIA_PHOTO) return i
     return null
 }
+
+/** How the viewer and Details write a date: Ember's form follows the phone's clock setting. */
+@Composable
+internal fun viewerDates(): (Long) -> String {
+    if (!emberUi()) return ::formatDate
+    val is24 = uses24HourClock()
+    return { ms -> clockStamp(com.cairnlabs.core.audio.AudioDays.stamp(ms, localOffsetMs(ms)), is24) }
+}
+
+/** "22 Dec 2026, 02:27" as it is on a 24 hour phone; "22 Dec 2026, 2:27 am" on a 12 hour one. */
+internal fun clockStamp(stamp24: String, is24: Boolean): String {
+    if (is24) return stamp24
+    val time = stamp24.substringAfterLast(", ")
+    val hour = time.substringBefore(":").toInt()
+    val twelve = if (hour % 12 == 0) 12 else hour % 12
+    return stamp24.substringBeforeLast(", ") + ", $twelve:${time.substringAfter(":")} " + if (hour < 12) "am" else "pm"
+}
+
+/** A recording's [label]: the automatic name's time follows the phone's clock too; a name of its own is left as it is. */
+internal fun shownRecordingName(label: String, originalName: String, is24: Boolean): String =
+    if (originalName.isBlank()) clockStamp(label, is24) else label
 
 /** "12 Mar 2026, 14:05" from the capture date, else the date added. */
 internal fun dateLine(item: ItemV2): String {

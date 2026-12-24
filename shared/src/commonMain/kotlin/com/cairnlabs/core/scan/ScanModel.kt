@@ -32,6 +32,9 @@ interface ScanGallery {
 
     /** One picked photo, read into memory, never a file; null if it cannot be read. On the scanner's thread. */
     fun read(handle: Any): ByteArray?
+
+    /** The same, giving up when [stop] says the scan is over: a photo can take long to arrive (from iCloud, on iPhone). */
+    fun read(handle: Any, stop: () -> Boolean): ByteArray? = read(handle)
 }
 
 /**
@@ -293,6 +296,67 @@ const val SMALL_JPEG_QUALITY = 70
 /** P34: an ID card scan, front then back, made one page ([ScanModel.startCard]). */
 enum class CardStep { FRONT, BACK }
 
+/** P36.9: what the last change to a scan was ([ScanModel.undo]). */
+enum class ScanChange { LOOK, TURN, AUTO_EDGES, WHOLE_PHOTO, CORNERS, MARKS, ORDER, DELETE }
+
+/** P36.9: [done] of [total] small pictures redrawn after a change to every page. */
+data class ScanProgress(val done: Int, val total: Int)
+
+/**
+ * P36.9: the change [ScanModel.undoLast] would take back. [token] is a new number for each, so the screen can start
+ * its countdown again. [all]: it was made to every page, [pages] of them. [changed]: how many it went to: with [all],
+ * not those left alone for their marks ([ScanLeftAlone]) nor, for "Auto", those with no edges to go to. [page]: the number (from 1) of the page changed, deleted (the place it
+ * had) or moved (its new place). [look]: the look chosen.
+ */
+data class ScanUndo(
+    val token: Int,
+    val change: ScanChange,
+    val all: Boolean,
+    val pages: Int,
+    val changed: Int,
+    val page: Int,
+    val look: CleanUp? = null,
+    /**
+     * 1 when the open page's corners moved under its black boxes or signature. Marks stay where they were on the page,
+     * so what is under them may be something else now: the owner should look ([checkText]). Never for every page: an
+     * edge change to all of them leaves pages with marks alone.
+     */
+    val marksToCheck: Int = 0,
+) {
+    /** What to say with [text] when [marksToCheck] is set; null otherwise. */
+    val checkText: String? get() = if (marksToCheck > 0) "Check the marks on this page" else null
+
+    /** One line for the Undo bar. */
+    val text: String
+        get() = when (change) {
+            ScanChange.LOOK -> look?.label.orEmpty() + if (all) " on all $pages pages" else " on page $page"
+            ScanChange.TURN -> if (all) "Turned all $pages pages" else "Page $page turned"
+            ScanChange.AUTO_EDGES -> when {
+                !all -> "Edges found on page $page"
+                changed == pages -> "Edges found on all $pages pages"
+                else -> "Edges found on $changed of $pages pages"
+            }
+            ScanChange.WHOLE_PHOTO -> when {
+                !all -> "Whole photo on page $page"
+                changed == pages -> "Whole photo on all $pages pages"
+                else -> "Whole photo on $changed of $pages pages"
+            }
+            ScanChange.CORNERS -> "Edges moved on page $page"
+            ScanChange.MARKS -> "Marks changed on page $page"
+            ScanChange.ORDER -> "Moved to page $page"
+            ScanChange.DELETE -> "Page deleted"
+        }
+}
+
+/**
+ * P36.9: "Auto" or "Whole photo" on every page left the [pages] pages with marks as they were, since new corners could
+ * uncover what a black box hides on a page nobody is looking at. [token] is a new number each time.
+ */
+data class ScanLeftAlone(val token: Int, val pages: Int) {
+    val text: String
+        get() = if (pages == 1) "1 page with marks was left as it is" else "$pages pages with marks were left as they are"
+}
+
 /** What a scan is saved as (P23.2). */
 enum class ScanFormat(val label: String) {
     PDF("PDF"),
@@ -414,6 +478,12 @@ data class PartialScan(val saved: Int, val left: Int, val limit: Boolean) {
  * - **As photos (P23.2):** one page at a time, each rendered on [scanWorker] and stored on [worker]; no folder and no
  *   typed name. The pages saved stay if a later one is stopped, and leave the scan, so a second Save never doubles
  *   them ([partial]).
+ * - **One window (P36.9, [oneWindow]):** the editor holds every page and there is no Pages page: camera, [ScanStep.EDIT],
+ *   Save. Look, Turn, Auto and Whole photo go to the open page or, with [allPages], to every page. The last change can
+ *   be taken back once ([undo], [undoLast]). A page deleted with [deletePage] waits in the session, in memory as the
+ *   live pages are, and is wiped when the Undo ends ([endUndo]), at the next change or shot, on leaving the editor for
+ *   the camera or the Save page, when the scan is saved, and by [end] (so on every lock). With [oneWindow] off nothing
+ *   is kept for an Undo and every function does what it did before.
  * - **Saving** renders each page into a PDF held in a wiping buffer, then [UnlockedVaultV2.addItem] encrypts it.
  *   The size is estimated first ([ScanEstimate]): too large is refused, a large one is asked about.
  */
@@ -520,6 +590,62 @@ class ScanModel(
     var view by mutableStateOf(ScanView.CORNERS)
         private set
 
+    /**
+     * P36.9: the one-window editor is in use ([ScanStep.EDIT] holds all the pages; [ScanStep.PAGES] is never shown).
+     * Set where the scan is made, before its first page.
+     */
+    var oneWindow: Boolean = false
+
+    private var allChosen by mutableStateOf(false)
+
+    /** P36.9: "All pages" is selected: Look, Turn, Auto and Whole photo change every page. Never with one page. */
+    val allPages: Boolean get() = allChosen && session.pages.size > 1
+
+    /** P36.9: what [undoLast] would take back, for the screen to name; null when there is nothing. */
+    var undo by mutableStateOf<ScanUndo?>(null)
+        private set
+
+    /**
+     * P36.9: the pages the last "Auto" or "Whole photo" on every page left alone for their marks; null when there were
+     * none. Set also when that was every page, so nothing changed and there is no new [undo]. Gone at the next change,
+     * selection or Undo, and on leaving the editor.
+     */
+    var leftAlone by mutableStateOf<ScanLeftAlone?>(null)
+        private set
+
+    /** How to take the last change back; set and cleared with [undo]. */
+    private var before: Before? = null
+
+    /** A scan of a vault photo: its page as it came, and whether anything was chosen on the Save page. */
+    private var opened: PageBefore? = null
+    private var chosen by mutableStateOf(false)
+
+    /**
+     * P36.9: leaving now would lose something and nothing else asks about it: a scan of a vault photo ([hasCamera]
+     * false) in the one window, changed since it opened (a change undone does not count) and not saved. The screen
+     * asks before it closes, as it does when a scan is thrown away. With a camera, the pages held are asked about.
+     */
+    val wouldLoseChanges: Boolean
+        get() {
+            if (!oneWindow || hasCamera || step == ScanStep.SAVED || session.ended) return false
+            val was = opened ?: return false
+            return chosen || watermark != null || session.page(was.id)?.let(was::differs) == true
+        }
+
+    /** The page being dragged on ([startDrag]), as it was, and whether its marks or its corners are what moved. */
+    private var drag: PageBefore? = null
+
+    /** A drag goes on ([startDrag]). Another page, a turn or an Undo ends it while the finger is still down. */
+    val dragging: Boolean get() = drag != null
+    private var dragged = ScanChange.CORNERS
+
+    /** P36.9: the small pictures still being redrawn after a change to every page; null when they are all up to date. */
+    var redraw by mutableStateOf<ScanProgress?>(null)
+        private set
+
+    /** The pages [redraw] counts. */
+    private var redrawing: Set<Int> = emptySet()
+
     /** The page the next shot replaces ("Retake"); null for a shot that adds a page. */
     var retakingId by mutableStateOf<Int?>(null)
         private set
@@ -588,6 +714,21 @@ class ScanModel(
         private set
     var previewing by mutableStateOf(false)
         private set
+
+    /** What [preview] was drawn from, so that a turn can show it turned until the new one is drawn. */
+    var previewTurns by mutableIntStateOf(0)
+        private set
+    var previewLook by mutableStateOf<CleanUp?>(null)
+        private set
+    var previewQuad by mutableStateOf<ScanQuad?>(null)
+        private set
+    private var previewMarks by mutableStateOf<List<PageMark>>(emptyList())
+
+    /**
+     * [preview] has the black-outs and signatures [page] has now, on the same spots. Without that it is not shown: an
+     * Undo can bring back a black-out that the picture was drawn without.
+     */
+    fun previewHasMarksOf(page: ScanPage): Boolean = sameAfterTurns(previewMarks, page.marks, page.turns - previewTurns)
     private var previewToken = 0
 
     /** The selected page in each look, small: the four pictures under the Look view. Wiped like [preview]. */
@@ -595,8 +736,43 @@ class ScanModel(
         private set
     private var looksToken = 0
 
-    /** Covers asked for and not yet drawn, by page, so one is not drawn twice. */
-    private val drawing = HashMap<Int, CoverKey>()
+    /** P36.16: the page and what of it [looks] were drawn from, so that they stay while they are still right. */
+    private var looksOf: LooksOf? = null
+
+    private data class LooksOf(val id: Int, val quad: ScanQuad, val marks: List<PageMark>, val flat: Boolean)
+
+    /**
+     * [looks] show [page] as it now is: the same corners, and its black-outs on the same spots (a turn since is shown by
+     * turning them).
+     */
+    fun looksStillRight(page: ScanPage): Boolean {
+        val of = looksOf ?: return false
+        if (of.id != page.id || of.flat != page.flat) return false
+        // A turn names the corners anew, from the new top left.
+        var quad = of.quad
+        repeat((page.turns - looksTurns + 4) % 4) { quad = quad.rotated() }
+        return quad == page.quad && sameAfterTurns(of.marks, page.marks, page.turns - looksTurns)
+    }
+
+    /** [was], turned [turns] quarters clockwise, is [now]. A turned box is counted from the other edge, so not to the last digit. */
+    private fun sameAfterTurns(was: List<PageMark>, now: List<PageMark>, turns: Int): Boolean {
+        if (was.size != now.size) return false
+        var turned = was
+        repeat((turns % 4 + 4) % 4) { turned = turned.map { it.turnedCw() } }
+        return turned.zip(now).all { (a, b) ->
+            a.withBox(b.box) == b && listOf(a.box.l - b.box.l, a.box.t - b.box.t, a.box.r - b.box.r, a.box.b - b.box.b).all { it in -0.0001f..0.0001f }
+        }
+    }
+
+    /** The turns [looks] were drawn with. */
+    var looksTurns by mutableIntStateOf(0)
+        private set
+
+    /** Covers asked for and not yet begun, by page. One the page has since changed from is never drawn. */
+    private var wanted: Map<Int, CoverKey> = emptyMap()
+
+    /** The page whose cover is being drawn; the next is chosen when it is done. */
+    private var drawing: Int? = null
     private var resumeIdle: (() -> Unit)? = null
 
     /** The Files folder open when the scanner was, and whether a note is waiting for the scan. Before the first shot. */
@@ -618,6 +794,8 @@ class ScanModel(
             done(false)
             return
         }
+        // P36.9: a new shot is a newer change; a deleted page is wiped before the shot is decoded, so the limit holds.
+        endUndo()
         // The same sheet is not taken again by Auto scan while it is still under the camera.
         tracker.captured()
         // Where the page was in the camera (P34): the photo's own edges are looked for near it.
@@ -672,7 +850,7 @@ class ScanModel(
                     if (!mine.ended) failed++
                     return@main done(false)
                 }
-                drawing.remove(frontId)
+                endUndo()
                 if (selectedId == frontId) {
                     dropPreview()
                     selectedId = page.id
@@ -722,7 +900,7 @@ class ScanModel(
 
     /** Whether "+" is offered: the open vault's camera, not retaking, and room for a page. */
     val canPickPhotos: Boolean
-        get() = gallery != null && hasCamera && !session.ended && step == ScanStep.CAMERA && retakingId == null && !picking && !isFull
+        get() = gallery != null && hasCamera && !session.ended && step == ScanStep.CAMERA && retakingId == null && !picking && !choosing && !isFull
 
     /** "+": opens the picker for as many photos as still fit. */
     fun pickPhotos() {
@@ -731,10 +909,12 @@ class ScanModel(
         val room = ScanSession.MAX_PAGES - pageCount
         if (room <= 0) return
         picking = true
+        liveChanged()
         pickNote = null
         val mine = session
         from.pick(room) { result ->
             picking = false
+            liveChanged()
             if (result is com.cairnlabs.core.imports.PickResult.Picked && mine === session) addPicked(result.items)
         }
     }
@@ -747,31 +927,70 @@ class ScanModel(
     fun addPicked(handles: List<Any>) {
         val from = gallery ?: return
         val mine = session
-        if (mine.ended || handles.isEmpty()) return
-        val room = (ScanSession.MAX_PAGES - pageCount).coerceAtLeast(0)
-        val taken = handles.take(room)
-        val leftOut = handles.size - taken.size
-        if (taken.isEmpty()) {
-            pickNote = leftOutText(leftOut)
-            return
-        }
-        var pending = taken.size
-        var unreadable = 0
-        decoding += taken.size
-        for (handle in taken) {
+        addAll(mine, handles) { handle, done ->
             scanWorker {
-                val bytes = if (stopped(mine)) null else runCatching { from.read(handle) }.getOrNull()
+                val bytes = if (stopped(mine)) null else runCatching { from.read(handle) { stopped(mine) } }.getOrNull()
                 val image = bytes?.let { runCatching { platform.decodeJpeg(it) }.getOrNull() }
                 bytes?.let(VaultCrypto::wipe)
                 val thumb = image?.let { runCatching { platform.thumbnail(it, THUMBNAIL_SIDE) }.getOrNull() }
                 val found = image?.let { findPage(it, null, smart = true) } ?: Found.NONE
-                main {
-                    arrived(mine, null, image, thumb, found = found, done = { added ->
-                        if (!added) unreadable++
-                        pending--
-                        if (pending == 0 && mine === session && !mine.ended) pickNote = pickText(leftOut, unreadable)
-                    })
+                main { arrived(mine, null, image, thumb, found = found, done = done) }
+            }
+        }
+    }
+
+    /** iPhone: the app's own list of the vault's photos is open for this scan ("From the Vault"). */
+    var choosing by mutableStateOf(false)
+        private set
+
+    /** Opens or closes the vault's list; it opens only where "+" is offered. */
+    fun chooseFromVault(open: Boolean) {
+        if (open && (!canPickPhotos || store.locked)) return
+        choosing = open
+        liveChanged()
+    }
+
+    /**
+     * Photos of the open vault as pages, in the order given, as [addPicked]: decrypted and decoded in memory only, and the
+     * photos themselves stay as they are. Closes the list ([choosing]).
+     */
+    fun addVaultPhotos(items: List<ItemV2>) {
+        chooseFromVault(false)
+        val mine = session
+        if (!hasCamera || step != ScanStep.CAMERA || retakingId != null) return
+        pickNote = null
+        addAll(mine, items) { item, done ->
+            // As [addPhoto]: opening the vault is its own thread's job; finding the page is the scanner's.
+            worker {
+                val image = if (stopped(mine)) null else runCatching { store.decodePhoto(platform, item) }.getOrNull()
+                val thumb = image?.let { runCatching { platform.thumbnail(it, THUMBNAIL_SIDE) }.getOrNull() }
+                scanWorker {
+                    val found = if (image == null || stopped(mine)) Found.NONE else findPage(image, null, smart = true)
+                    main { arrived(mine, null, image, thumb, done, found) }
                 }
+            }
+        }
+    }
+
+    /** Starts [add] for as many of [picked] as fit; what was left out or could not be read is said once all are done. */
+    private fun <T> addAll(mine: ScanSession, picked: List<T>, add: (T, (Boolean) -> Unit) -> Unit) {
+        if (mine.ended || picked.isEmpty()) return
+        val room = (ScanSession.MAX_PAGES - pageCount).coerceAtLeast(0)
+        val taken = picked.take(room)
+        val leftOut = picked.size - taken.size
+        if (taken.isEmpty()) {
+            pickNote = leftOutText(leftOut)
+            return
+        }
+        endUndo()
+        var pending = taken.size
+        var unreadable = 0
+        decoding += taken.size
+        for (one in taken) {
+            add(one) { added ->
+                if (!added) unreadable++
+                pending--
+                if (pending == 0 && mine === session && !mine.ended) pickNote = pickText(leftOut, unreadable)
             }
         }
     }
@@ -815,13 +1034,15 @@ class ScanModel(
         // A retake takes the old page's place; if that page has meanwhile been deleted, the shot is a page of its own.
         if (replace != null && mine.page(replace) != null) {
             val page = mine.replace(replace, image, thumb, found.quad) ?: return done(false)
+            // P36.9: an Undo kept for the page this one replaces has nothing left to put back.
+            endUndo()
             if (step == ScanStep.CAMERA || selectedId == replace) {
                 dropPreview()
                 selectedId = page.id
             }
             // Back to the page just retaken, to check its corners.
             if (step == ScanStep.CAMERA) {
-                view = ScanView.CORNERS
+                view = if (oneWindow) firstView(page) else ScanView.CORNERS
                 step = ScanStep.EDIT
             }
             return done(true)
@@ -831,7 +1052,14 @@ class ScanModel(
             if (!mine.ended) failed++
             return done(false)
         }
-        if (selectedId == null) selectedId = page.id
+        // P36.9: the shot took the last place, so a deleted page can no longer come back.
+        if (mine.isFull && mine.hasWaiting) endUndo()
+        if (selectedId == null) {
+            selectedId = page.id
+            // "Make a scan" of a vault photo: the editor is open already, waiting for this page.
+            if (oneWindow && step == ScanStep.EDIT) view = firstView(page)
+            if (oneWindow && !hasCamera) opened = PageBefore(page)
+        }
         // P34: the front of an ID card is in; the next shot is its back.
         if (card == CardStep.FRONT && hasCamera) {
             cardFrontId = page.id
@@ -967,15 +1195,22 @@ class ScanModel(
         } else {
             closeNet()
             cancelCard()
+            // P36.9: the last page was deleted and Doc scan left: there is nowhere to undo it.
+            if (step == ScanStep.CAMERA) endUndo()
         }
         liveChanged()
     }
 
-    /** The step or Doc scan changed: frames are read only on the camera, and the outline is forgotten off it. */
+    /**
+     * The step, Doc scan or a picker changed: frames are read only on the camera, and the outline is forgotten off it. Not
+     * under a picker either: on iPhone the camera goes on behind it, and Auto scan would take whatever it sees there.
+     */
     private fun liveChanged() {
-        framesWanted = docOpen && stepState == ScanStep.CAMERA && !session.ended
+        val onCamera = docOpen && stepState == ScanStep.CAMERA && !session.ended
+        framesWanted = onCamera && !picking && !choosing
         if (!framesWanted) {
-            tracker.reset()
+            // A picker over the camera: the sheet just taken may still lie there after it, and is not taken again.
+            if (onCamera) tracker.pause() else tracker.reset()
             track = null
         }
     }
@@ -1028,9 +1263,10 @@ class ScanModel(
 
     // ---- The steps ----------------------------------------------------------------
 
-    /** Done, or the stack of pages, in the camera: the Pages page. */
+    /** Done, or the stack of pages, in the camera: the Pages page, or the one-window editor. */
     fun review() {
         if (session.ended || session.pages.isEmpty()) return
+        if (oneWindow) return openEditor()
         retakingId = null
         if (selected == null) selectedId = session.pages.first().id
         showPages()
@@ -1038,14 +1274,41 @@ class ScanModel(
 
     fun showPages() {
         if (saving || step == ScanStep.SAVED) return
+        if (oneWindow && session.pages.isNotEmpty()) return backToEditor()
         notice = null
         dropPreview()
         step = ScanStep.PAGES
     }
 
+    /**
+     * P36.9, Done in the camera: the one-window editor, on the first page whose edges were not found, so it is fixed
+     * first; with none, on the page last open.
+     */
+    fun openEditor() {
+        if (saving || step == ScanStep.SAVED || session.ended) return
+        val page = session.pages.firstOrNull { it.edgesMissing } ?: selected ?: session.pages.firstOrNull() ?: return
+        retakingId = null
+        allChosen = false
+        select(page.id)
+        view = firstView(page)
+        step = ScanStep.EDIT
+    }
+
+    /** Back in the one-window editor from Save or Mark up: the same page, the same selection. */
+    private fun backToEditor() {
+        if (selected == null) selectedId = session.pages.firstOrNull()?.id
+        notice = null
+        dropPreview()
+        step = ScanStep.EDIT
+    }
+
+    /** What a page opens on in the one-window editor: its edges if they still have to be set, else its look. */
+    private fun firstView(page: ScanPage) = if (page.edgesMissing && !page.flat) ScanView.CORNERS else ScanView.RESULT
+
     /** Back to the camera for more pages ("Add a page", and Back on the Pages page). */
     fun backToCamera() {
         if (saving || !hasCamera || step == ScanStep.SAVED) return
+        closeUndo()
         retakingId = null
         dropPreview()
         step = ScanStep.CAMERA
@@ -1061,8 +1324,9 @@ class ScanModel(
 
     /** "Retake": the camera, and the next shot takes the open page's place. */
     fun retake() {
-        if (!hasCamera || step != ScanStep.EDIT) return
+        if (!hasCamera || !editing || allPages) return
         val id = selected?.id ?: return
+        closeUndo()
         dropPreview()
         retakingId = id
         step = ScanStep.CAMERA
@@ -1073,11 +1337,14 @@ class ScanModel(
         val id = retakingId ?: return
         retakingId = null
         edit(id)
+        if (oneWindow) selected?.let { view = firstView(it) }
     }
 
-    /** Next on the Pages page: Save as PDF, once every shot has arrived. */
+    /** Next on the Pages page, or in the one-window editor: Save as PDF, once every shot has arrived. */
     fun toSave() {
-        if (step != ScanStep.PAGES || session.pages.isEmpty() || arriving) return
+        if ((step != ScanStep.PAGES && !(oneWindow && editing)) || session.pages.isEmpty() || arriving) return
+        closeUndo()
+        dropPreview()
         val at = now()
         if (name.isEmpty()) name = ScanSaver.defaultName(at, zoneOffsetMs(at))
         loadFolders()
@@ -1099,8 +1366,11 @@ class ScanModel(
             backToCamera()
             hasCamera
         }
-        ScanStep.EDIT -> if (!hasCamera && session.pages.isEmpty()) {
+        ScanStep.EDIT -> if (!hasCamera && (oneWindow || session.pages.isEmpty())) {
             false
+        } else if (oneWindow) {
+            backToCamera()
+            true
         } else {
             showPages()
             true
@@ -1123,8 +1393,10 @@ class ScanModel(
     fun scanAnother() {
         if (step != ScanStep.SAVED || !hasCamera || sharing) return
         dropKept()
+        closeUndo()
         session = ScanSession()
-        drawing.clear()
+        forgetDrawing()
+        allChosen = false
         decoding = 0
         replacing = 0
         failed = 0
@@ -1148,6 +1420,7 @@ class ScanModel(
 
     fun select(id: Int) {
         if (saving || session.page(id) == null) return
+        endDrag()
         selectedId = id
         notice = null
         dropPreview()
@@ -1157,74 +1430,357 @@ class ScanModel(
     fun selectNeighbour(by: Int) {
         val at = session.pages.indexOfFirst { it.id == selectedId }
         if (at < 0) return
-        session.pages.getOrNull(at + by)?.let { select(it.id) }
+        session.pages.getOrNull(at + by)?.let { if (oneWindow) openPage(it.id) else select(it.id) }
+    }
+
+    // ---- P36.9: the one-window editor -------------------------------------------------
+
+    /** The editor is open, on its own or with Mark up. */
+    private val editing: Boolean get() = step == ScanStep.EDIT || (oneWindow && step == ScanStep.MARKUP)
+
+    /** "All" in the strip: Look, Turn, Auto and Whole photo go to every page, or back to the open one. Leaves Mark up. */
+    fun chooseAll(on: Boolean) {
+        if (!oneWindow || saving || !editing) return
+        endDrag()
+        leftAlone = null
+        allChosen = on && session.pages.size > 1
+        if (allChosen) leaveMarkup()
+    }
+
+    /**
+     * A page tapped in the strip, or swiped to: that page alone is selected. One whose edges were not found opens on
+     * its edges; coming from such a page, any other opens on its look; else the tool stays. Leaves Mark up.
+     */
+    fun openPage(id: Int) {
+        if (!oneWindow || saving || !editing) return
+        val page = session.page(id) ?: return
+        endDrag()
+        leftAlone = null
+        val wasMissing = selected?.edgesMissing == true
+        allChosen = false
+        leaveMarkup()
+        if (id != selectedId) select(id)
+        when {
+            page.edgesMissing || page.flat -> showView(firstView(page))
+            wasMissing -> showView(ScanView.RESULT)
+        }
+    }
+
+    private fun leaveMarkup() {
+        if (step != ScanStep.MARKUP) return
+        dropPreview(keepLooks = true)
+        view = ScanView.RESULT
+        step = ScanStep.EDIT
+    }
+
+    /** Whether [deletePage] can delete the open page: one page is selected, and it is not a vault photo's only page. */
+    val canDeletePage: Boolean
+        get() = oneWindow && !saving && editing && !allPages && selected != null && (hasCamera || session.pages.size > 1)
+
+    /**
+     * Deletes the open page and offers it back ([ScanChange.DELETE]). It waits in the session, unwiped, until the Undo
+     * ends (see the class). The page after it opens; with none left, the camera, where the Undo is still offered.
+     */
+    fun deletePage() {
+        if (!canDeletePage) return
+        val id = selectedId ?: return
+        endDrag()
+        val at = session.pages.indexOfFirst { it.id == id }
+        val next = session.pages.getOrNull(at + 1) ?: session.pages.getOrNull(at - 1)
+        endUndo()
+        if (!session.takeOut(id)) return
+        offerUndo(ScanUndo(undoToken + 1, ScanChange.DELETE, all = false, pages = 1, changed = 1, page = at + 1), Before())
+        notice = null
+        countRedraw()
+        if (next == null) {
+            dropPreview()
+            selectedId = null
+            step = ScanStep.CAMERA
+        } else {
+            leaveMarkup()
+            select(next.id)
+            view = firstView(next)
+        }
+    }
+
+    /**
+     * A finger is down on a corner, an edge or a mark of the open page: every [dragCorner], [dragEdge] and [setMarks]
+     * until [endDrag] is one change with one Undo. It is about one page, so "All pages" is left.
+     */
+    fun startDrag() {
+        endDrag()
+        if (!oneWindow || saving) return
+        allChosen = false
+        leftAlone = null
+        drag = selected?.let(::PageBefore)
+    }
+
+    /** The finger is up, or the drag was cancelled. Also done by anything else that changes or leaves the page. */
+    fun endDrag() {
+        val from = drag ?: return
+        drag = null
+        offer(dragged, listOf(from), all = false)
+        requestCovers()
+    }
+
+    /**
+     * Takes the last change back: every page it touched is exactly as it was (look, corners, turns, marks and the
+     * "no edges" mark), the order too, and a deleted page is in its place again. False when there is nothing to undo.
+     */
+    fun undoLast(): Boolean {
+        endDrag()
+        val what = undo ?: return false
+        val was = before ?: return false
+        if (saving || session.ended) return false
+        leftAlone = null
+        undo = null
+        before = null
+        if (what.change == ScanChange.DELETE) {
+            val page = session.putBack() ?: return false
+            if (step == ScanStep.CAMERA) step = ScanStep.EDIT
+            openPage(page.id)
+            requestCovers()
+            return true
+        }
+        was.order?.let(session::arrange)
+        for (old in was.pages) session.page(old.id)?.let(old::restore)
+        if (what.all) {
+            redrawAll(was.pages.map { it.id })
+            return true
+        }
+        requestCovers()
+        // The page it was about comes back into view, on its edges if they have to be set again.
+        val page = was.pages.firstOrNull()?.let { session.page(it.id) } ?: return true
+        if (page.id != selectedId || allPages) {
+            openPage(page.id)
+        } else if (page.edgesMissing && step == ScanStep.EDIT) {
+            showView(ScanView.CORNERS)
+        }
+        return true
+    }
+
+    /**
+     * The Undo is over (its time is up, or a newer change came): a deleted page that was waiting for it is wiped. The
+     * screen calls this when it stops offering the Undo. Idempotent.
+     */
+    fun endUndo() {
+        undo = null
+        before = null
+        session.dropWaiting()
+    }
+
+    /** The editor is left, or the scan is over: no drag goes on and nothing can be undone. */
+    private fun closeUndo() {
+        drag = null
+        leftAlone = null
+        endUndo()
+    }
+
+    private var undoToken = 0
+
+    private fun offerUndo(what: ScanUndo, was: Before) {
+        leftAlone = null
+        undoToken = what.token
+        undo = what
+        before = was
+    }
+
+    /** What [undoLast] puts back; a deleted page itself waits in the session. */
+    private class Before(val pages: List<PageBefore> = emptyList(), val order: List<Int>? = null)
+
+    /** Everything the owner can change on a page, as it was. No picture is copied. */
+    private class PageBefore(page: ScanPage) {
+        val id = page.id
+        val quad = page.quad
+        val cleanUp = page.cleanUp
+        val picked = page.picked
+        val marks = page.marks
+        val turns = page.turns
+        val edgesMissing = page.edgesMissing
+
+        /** "Picked" alone is not a change worth an Undo. */
+        fun differs(page: ScanPage) = quad != page.quad || cleanUp != page.cleanUp || marks != page.marks ||
+            turns != page.turns || edgesMissing != page.edgesMissing
+
+        fun restore(page: ScanPage) {
+            page.quad = quad
+            page.cleanUp = cleanUp
+            page.picked = picked
+            page.marks = marks
+            page.turns = turns
+            page.edgesMissing = edgesMissing
+        }
+    }
+
+    /** The pages a change goes to: every page with [allPages], else the open one. */
+    private fun targets(): List<ScanPage> = if (allPages) session.pages.toList() else listOfNotNull(selected)
+
+    /**
+     * Makes one change to [pages] in one go, on the main thread, so a lock or a save never sees half of it; the
+     * pictures follow, one at a time ([redraw]). In the one window it becomes what [undo] takes back.
+     */
+    private fun change(kind: ScanChange, pages: List<ScanPage>, make: (ScanPage) -> Unit) {
+        val all = allPages
+        if (!oneWindow) return pages.forEach(make)
+        endDrag()
+        leftAlone = null
+        val was = pages.map(::PageBefore)
+        pages.forEach(make)
+        offer(kind, was, all)
+    }
+
+    /** Offers the Undo of a change just made to the pages [was] describes; nothing if none of them differs. */
+    private fun offer(kind: ScanChange, was: List<PageBefore>, all: Boolean) {
+        val changed = was.filter { old -> session.page(old.id)?.let(old::differs) == true }
+        val first = changed.firstOrNull() ?: return
+        endUndo()
+        val page = session.page(first.id)
+        // A turn takes the marks with it; corners that move under them do not. Every page at once: see [moveEdges].
+        val loose = if (all || kind == ScanChange.TURN) 0 else changed.count { old ->
+            session.page(old.id)?.let { it.marks.isNotEmpty() && it.quad != old.quad } == true
+        }
+        offerUndo(
+            ScanUndo(
+                undoToken + 1, kind, all,
+                pages = if (all) session.pages.size else 1,
+                changed = if (all) was.size else 1,
+                page = session.pages.indexOf(page) + 1,
+                look = if (kind == ScanChange.LOOK) page?.cleanUp else null,
+                marksToCheck = loose,
+            ),
+            Before(changed),
+        )
+        if (all) redrawAll(changed.map { it.id }) else requestCovers()
+    }
+
+    /** Draws the small pictures of [ids] again, one at a time, and counts them in [redraw]. */
+    private fun redrawAll(ids: List<Int>) {
+        redrawing = redrawing + ids
+        redraw = null
+        requestCovers()
+        val left = leftToDraw()
+        if (left == 0) redrawing = emptySet() else redraw = ScanProgress(0, left)
+    }
+
+    private fun leftToDraw(): Int = session.pages.count {
+        it.id in redrawing && it.coverKey != it.key && (wanted[it.id] == it.key || it.id == drawing || it.id == drag?.id)
+    }
+
+    private fun countRedraw() {
+        val shown = redraw ?: return
+        val left = leftToDraw()
+        redraw = if (left == 0) null else shown.copy(done = (shown.total - left).coerceAtLeast(0))
+        if (left == 0) redrawing = emptySet()
     }
 
     fun showView(next: ScanView) {
         if (saving || next == view) return
         view = next
-        if (next == ScanView.CORNERS) dropPreview()
+        if (next == ScanView.CORNERS) dropPreview(keepLooks = true)
     }
 
     fun dragCorner(corner: Int, x: Float, y: Float) {
         if (saving) return
-        selectedId?.let { session.dragCorner(it, corner, x, y) }
+        pull { session.dragCorner(it, corner, x, y) }
     }
 
     /** P32.8: edge [edge] of the open page shifted by ([dx], [dy]) page pixels from the corners it had at [from]. */
     fun dragEdge(edge: Int, from: ScanQuad, dx: Float, dy: Float) {
         if (saving) return
-        selectedId?.let { session.dragEdge(it, edge, from, dx, dy) }
+        pull { session.dragEdge(it, edge, from, dx, dy) }
     }
 
-    /** A look for the open page; any look fits (P32.2: the limit is pages, not looks). */
+    /** Corners moved by hand, always on the open page alone: part of the drag ([startDrag]), or a change by itself. */
+    private fun pull(make: (Int) -> Unit) {
+        val page = selected ?: return
+        if (oneWindow) allChosen = false
+        if (drag == null) return change(ScanChange.CORNERS, listOf(page)) { make(it.id) }
+        dragged = ScanChange.CORNERS
+        make(page.id)
+    }
+
+    /** A look for the open page, or for every page with [allPages]; any look fits (P32.2: the limit is pages, not looks). */
     fun setCleanUp(cleanUp: CleanUp) {
         if (saving) return
-        val id = selectedId ?: return
-        if (session.setCleanUp(id, cleanUp)) notice = null
+        val pages = targets().ifEmpty { return }
+        change(ScanChange.LOOK, pages) { session.setCleanUp(it.id, cleanUp) }
+        notice = null
     }
 
     /** P27.5 (S8): the open page's look for every page. */
     fun setCleanUpForAll() {
         if (saving) return
         val look = selectedId?.let { session.page(it)?.cleanUp } ?: return
+        endUndo()
         if (session.setCleanUpForAll(look)) notice = null
     }
 
-    /** Turns the open page's saved result a quarter clockwise. */
+    /** Turns the open page's saved result (every page's with [allPages]) a quarter clockwise. */
     fun rotate() {
         if (saving) return
-        selectedId?.let(session::rotate)
+        change(ScanChange.TURN, targets()) { session.rotate(it.id) }
     }
 
-    /** "Whole photo": the corners on the photo's edges, keeping its turns. */
+    /**
+     * "Whole photo": the corners on the photo's edges, keeping its turns; with [allPages], on every page that has no
+     * marks ([leftAlone] counts the others).
+     */
     fun resetCorners() {
         if (saving) return
-        selectedId?.let(session::wholeQuad)
+        moveEdges(ScanChange.WHOLE_PHOTO, targets()) { session.wholeQuad(it.id) }
     }
 
-    /** P34 "Auto": the corners back on the edges the finder found; false when it found none. */
+    /**
+     * New corners for [pages]. With [allPages], a page with marks is left exactly as it is: they would stay in place
+     * over a page that moved under them, and could uncover what they hide where the owner is not looking.
+     */
+    private fun moveEdges(kind: ScanChange, pages: List<ScanPage>, make: (ScanPage) -> Unit) {
+        if (!allPages) return change(kind, pages, make)
+        change(kind, pages.filter { it.marks.isEmpty() }, make)
+        val marked = session.pages.count { it.marks.isNotEmpty() }
+        if (marked > 0) leftAlone = ScanLeftAlone(++undoToken, marked)
+    }
+
+    /**
+     * P34 "Auto": the corners back on the edges the finder found; false when it found none. With [allPages] (P36.9),
+     * on every page that has some and has no marks; the others stay as they are, "no edges" mark included. True also
+     * when marks kept every such page as it was ([leftAlone] says so).
+     */
     fun autoCorners(): Boolean {
         if (saving) return false
-        return selectedId?.let(session::autoQuad) ?: false
+        val pages = targets().filter { if (oneWindow) it.canAuto else it.found != null }
+        if (pages.isEmpty()) return false
+        moveEdges(ScanChange.AUTO_EDGES, pages) { session.autoQuad(it.id) }
+        return true
     }
 
-    /** P34: the open page found its edges, so "Auto" is offered. */
-    val canAutoCorners: Boolean get() = selected?.found != null
+    /** P34: the open page found its edges (with [allPages], any page), so "Auto" is offered. */
+    val canAutoCorners: Boolean get() = if (allPages) session.pages.any { it.canAuto } else selected?.found != null
 
     // ---- P34: black-out boxes, the signature and the watermark --------------------------
 
     /** Markup (black-out boxes and the signature) for the open page, from its editor. */
     fun markup() {
-        if (saving || step != ScanStep.EDIT || selected == null) return
+        if (saving || step != ScanStep.EDIT || selected == null || allPages) return
         dropPreview()
         step = ScanStep.MARKUP
     }
 
-    /** The open page's marks, normalised on the page as it will be saved. */
+    /**
+     * The open page's marks, normalised on the page as it will be saved. They are what a save burns in, whatever step
+     * is open, so in the one window they are never taken off to draw the page without them: that is
+     * [requestPreview] with `withMarks` false.
+     */
     fun setMarks(marks: List<PageMark>) {
         if (saving) return
-        selectedId?.let { session.setMarks(it, marks) }
+        val page = selected ?: return
+        if (oneWindow) allChosen = false
+        if (drag != null) {
+            dragged = ScanChange.MARKS
+            session.setMarks(page.id, marks)
+        } else {
+            change(ScanChange.MARKS, listOf(page)) { session.setMarks(it.id, marks) }
+        }
     }
 
     /** The signature drawn for this scan (Q5: memory only, for one scan); null until one is drawn. */
@@ -1260,8 +1816,8 @@ class ScanModel(
         val at = session.pages.indexOfFirst { it.id == id }
         if (at < 0) return
         val wasSelected = selectedId == id
+        closeUndo()
         session.remove(id)
-        drawing.remove(id)
         notice = null
         if (retakingId == id) retakingId = null
         if (wasSelected) {
@@ -1275,34 +1831,69 @@ class ScanModel(
         }
     }
 
+    /** The page at [from] to place [to] (both from 0). */
     fun move(from: Int, to: Int) {
-        if (!saving) session.move(from, to)
+        if (saving) return
+        if (!oneWindow) return session.move(from, to)
+        endDrag()
+        val order = session.pages.map { it.id }
+        session.move(from, to)
+        if (session.pages.map { it.id } == order) return
+        endUndo()
+        offerUndo(ScanUndo(undoToken + 1, ScanChange.ORDER, all = false, pages = 1, changed = 1, page = to + 1), Before(order = order))
     }
 
     // ---- Small pictures -----------------------------------------------------------
 
-    /** Draws, small, every page that has no picture of itself as it will now be saved. */
+    /**
+     * Draws, small, every page that has no picture of itself as it will now be saved. One at a time (P36.9): the next
+     * is chosen only when one is done, so a change to every page of a long scan has one picture in work, never draws
+     * a look that has since changed again, lets the open page's own picture in between, and stops at a lock.
+     */
     fun requestCovers() {
+        if (session.ended) return
+        wanted = session.pages.filter { it.coverKey != it.key && it.id != drag?.id }.associate { it.id to it.key }
+        if (drawing == null) drawNext()
+    }
+
+    private fun drawNext() {
         val mine = session
-        if (mine.ended) return
-        for (page in mine.pages) {
-            val key = page.key
-            val id = page.id
-            if (page.coverKey == key || drawing[id] == key) continue
-            drawing[id] = key
-            val image = page.image
-            scanWorker {
-                val out = if (mine.ended) null else runCatching { platform.render(image, key.quad, key.cleanUp, COVER_SIDE, key.marks, key.flat) }.getOrNull()
-                main {
-                    if (mine === session && drawing[id] == key) drawing.remove(id)
-                    if (out != null) mine.setCover(id, out, key)
+        if (stopped(mine)) return
+        val page = mine.pages.firstOrNull { it.coverKey != it.key && wanted[it.id] == it.key } ?: return
+        val key = page.key
+        val id = page.id
+        val image = page.image
+        val turns = page.turns
+        // Tried once for each time it is asked for, so one that cannot be drawn does not come round for ever.
+        wanted = wanted - id
+        drawing = id
+        scanWorker {
+            val out = if (stopped(mine)) null else runCatching { platform.render(image, key.quad, key.cleanUp, COVER_SIDE, key.marks, key.flat) }.getOrNull()
+            main {
+                // Changed or undone meanwhile: the page keeps the picture it has until its new one is drawn.
+                if (out != null && mine.page(id)?.key == key) mine.setCover(id, out, key, turns) else out?.wipe()
+                // Not once the scan has ended, nor for a scan "Scan another" has since replaced.
+                if (mine === session && !mine.ended) {
+                    drawing = null
+                    drawNext()
+                    countRedraw()
                 }
             }
         }
     }
 
-    /** Renders the selected page as it will be saved, small, for the Look view. Answers replace older requests. */
-    fun requestPreview() {
+    private fun forgetDrawing() {
+        drawing = null
+        wanted = emptyMap()
+        redrawing = emptySet()
+        redraw = null
+    }
+
+    /**
+     * Renders the selected page as it will be saved, small, for the Look view. Answers replace older requests.
+     * [withMarks] false (P36.9) leaves its marks off the picture only, for Mark up, where they are drawn over it.
+     */
+    fun requestPreview(withMarks: Boolean = true) {
         val page = selected ?: return
         val mine = session
         if (mine.ended) return
@@ -1310,8 +1901,9 @@ class ScanModel(
         val image = page.image
         val quad = page.quad
         val cleanUp = page.cleanUp
-        val marks = page.marks
+        val marks = if (withMarks) page.marks else emptyList()
         val flat = page.flat
+        val turns = page.turns
         previewing = true
         scanWorker {
             val out = if (mine.ended) null else runCatching { platform.render(image, quad, cleanUp, PREVIEW_SIDE, marks, flat) }.getOrNull()
@@ -1323,6 +1915,10 @@ class ScanModel(
                 previewing = false
                 val old = preview
                 preview = out
+                previewTurns = turns
+                previewLook = cleanUp
+                previewQuad = quad
+                previewMarks = marks
                 old?.wipe()
             }
         }
@@ -1338,6 +1934,7 @@ class ScanModel(
         val quad = page.quad
         val marks = page.marks
         val flat = page.flat
+        val turns = page.turns
         scanWorker {
             val out = LinkedHashMap<CleanUp, ScanImage>()
             for (look in CleanUp.entries) {
@@ -1351,18 +1948,25 @@ class ScanModel(
                 }
                 val old = looks
                 looks = out
+                looksTurns = turns
+                looksOf = LooksOf(page.id, quad, marks, flat)
                 old.values.forEach(ScanImage::wipe)
             }
         }
     }
 
-    /** Wipes the Look view's pictures; answers still on their way are wiped when they come. */
-    private fun dropPreview() {
+    /**
+     * Wipes the Look view's pictures; answers still on their way are wiped when they come. [keepLooks]: the page stays
+     * open (only the tool changes), so its small pictures stay for when Look is back ([looksStillRight] guards them).
+     */
+    private fun dropPreview(keepLooks: Boolean = false) {
         previewToken++
         previewing = false
         val old = preview
         preview = null
         old?.wipe()
+        if (keepLooks) return
+        looksOf = null
         looksToken++
         val oldLooks = looks
         looks = emptyMap()
@@ -1376,23 +1980,28 @@ class ScanModel(
         var next = text.replace('\n', ' ').take(ScanSaver.MAX_NAME_CHARS)
         // Never half a character at the cut.
         if (next.isNotEmpty() && next.last().isHighSurrogate()) next = next.dropLast(1)
+        if (next != name) chosen = true
         name = next
     }
 
     fun chooseQuality(next: ScanQuality) {
-        if (!saving) quality = next
+        if (saving || next == quality) return
+        quality = next
+        chosen = true
     }
 
     /** A note's scan is one attachment, so it stays a PDF. */
     fun chooseFormat(next: ScanFormat) {
         if (saving || forNote || next == format) return
         format = next
+        chosen = true
         largeWarning = null
         error = null
     }
 
     fun chooseFolder(id: ObjectId?) {
         if (saving || (id != null && folders.none { it.id == id })) return
+        if (id != folderId) chosen = true
         folderId = id
         folderFailed = false
     }
@@ -1422,6 +2031,7 @@ class ScanModel(
                 } else {
                     loadFolders()
                     folderId = made.id
+                    chosen = true
                 }
             }
         }
@@ -1476,6 +2086,7 @@ class ScanModel(
         error = null
         notice = null
         dropPreview()
+        closeUndo()
         retakingId = null
         step = ScanStep.SEALING
         resumeIdle = holdIdle()
@@ -1556,6 +2167,7 @@ class ScanModel(
         error = null
         notice = null
         dropPreview()
+        closeUndo()
         retakingId = null
         step = ScanStep.SEALING
         resumeIdle = holdIdle()
@@ -1631,10 +2243,7 @@ class ScanModel(
                 // The pages not saved stay; Share makes them afresh from those.
                 job.outputs.forEach(ScanOutput::wipe)
                 step = ScanStep.SAVE
-                for (id in job.pages.take(done)) {
-                    session.remove(id)
-                    drawing.remove(id)
-                }
+                job.pages.take(done).forEach(session::remove)
                 selectedId = session.pages.firstOrNull()?.id
                 // Every place held was used: it was the limit that stopped it.
                 partial = PartialScan(done, job.pages.size - done, limit = done == job.holds.size)
@@ -1805,9 +2414,13 @@ class ScanModel(
     private fun specOf(page: ScanPage) = ScanPageSpec(page.image, page.quad, page.cleanUp, page.marks, page.flat)
 
     private fun wipePictures() {
+        closeUndo()
         session.end()
         dropPreview()
-        drawing.clear()
+        forgetDrawing()
+        allChosen = false
+        opened = null
+        chosen = false
         selectedId = null
         retakingId = null
         largeWarning = null
@@ -1824,6 +2437,7 @@ class ScanModel(
         dropSignatures()
         watermark = null
         cancelCard()
+        choosing = false
         liveChanged()
         step = ScanStep.CAMERA
         saved = null

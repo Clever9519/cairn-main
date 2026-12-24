@@ -16,6 +16,8 @@ internal fun iosVaultEraser(files: VaultFileSystem, keychain: KeychainStore, for
         keychain.deleteAll()
         // P33.12: back to asking about originals. A failure here must not stop the erase.
         runCatching { com.cairnlabs.core.files.OriginalsChoice(files).delete() }
+        // P33.22: Get Started's ticks, so nothing says that a vault was here.
+        runCatching { com.cairnlabs.core.guide.GuideStore(files).delete() }
         // P33.14a: before the erase counts as done, so one the app was killed in takes them at the next launch.
         runCatching(forgetBackups)
     })

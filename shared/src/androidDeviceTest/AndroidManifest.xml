@@ -21,6 +21,9 @@
   as content URIs, as the system file picker does. A documents provider must
   be exported and guarded by MANAGE_DOCUMENTS (only the system holds it); it
   has no roots, so it never appears in the picker. The test APK only.
+
+  ShowActivity: the whole app with made-up content, for tools/show.sh; exported so
+  adb can bring it back to the front. The test APK only.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
@@ -32,6 +35,14 @@
         </intent>
     </queries>
     <application android:allowBackup="false">
+
+        <activity
+            android:name="com.cairnlabs.core.show.ShowActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|keyboardHidden|density|keyboard|navigation|colorMode"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
         <provider
             android:name="com.cairnlabs.core.files.TestDocumentsProvider"
             android:authorities="${applicationId}.testdocs"

@@ -37,6 +37,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -97,9 +99,14 @@ import com.cairnlabs.core.ui.onboarding.HowSideCat
 import com.cairnlabs.core.ui.onboarding.HowTimeline
 import com.cairnlabs.core.ui.onboarding.Line
 import com.cairnlabs.core.ui.onboarding.LocalOnboardingImages
+import com.cairnlabs.core.ui.onboarding.LocalScenePalette
+import com.cairnlabs.core.ui.onboarding.ScenePalette
+import com.cairnlabs.core.ui.onboarding.WEB_SCENE
+import androidx.compose.ui.graphics.Color
 import com.cairnlabs.core.ui.onboarding.OnboardingImages
 import com.cairnlabs.core.ui.onboarding.WebColors
 import com.cairnlabs.core.ui.onboarding.groundAt
+import com.cairnlabs.core.ui.theme.Brand
 import com.cairnlabs.core.ui.theme.LocalVaultAccents
 import com.cairnlabs.core.ui.theme.VaultIcons
 import com.cairnlabs.core.ui.theme.animationsOn
@@ -112,6 +119,12 @@ import com.cairnlabs.core.unlock.PatternRules
 import com.cairnlabs.core.unlock.PinRules
 import com.cairnlabs.core.unlock.StrengthWarning
 import com.cairnlabs.core.unlock.UnlockKind
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberChevron
+import com.cairnlabs.core.ui.ember.EmberShapes
+import com.cairnlabs.core.ui.ember.EmberTile
+import com.cairnlabs.core.ui.ember.emberClickable
+import com.cairnlabs.core.ui.ember.emberUi
 
 /**
  * First-run setup (P5.2; redesigned P8.3): one screen per [SetupStep]. All
@@ -136,11 +149,15 @@ fun SetupScreen(
     // skip question keeps the same buttons.
     // The value screens' pager (P22 B8) is the flow's page made visible: Next, Back, Skip and the system Back change
     // the flow's page and the pager follows; a drag changes the pager and the flow follows once it settles.
-    val pager = rememberPagerState(initialPage = flow.welcomePage.coerceIn(0, VALUE_PAGES.lastIndex)) { VALUE_PAGES.size }
+    // P36.10: Ember has five pages of its own ([EmberWelcome]), kept with the flow in the same way.
+    val pages = if (emberUi()) ONBOARDING_PAGES.size else VALUE_PAGES.size
+    val pager = rememberPagerState(initialPage = flow.welcomePage.coerceIn(0, pages - 1)) { pages }
     if (flow.step == SetupStep.WELCOME) ValuePagerSync(flow, pager)
     val welcome = flow.step == SetupStep.WELCOME
-    DisposableEffect(welcome) {
-        onLightGround(welcome)
+    // Ember (Android): the welcome is on the app's own canvas, so the bar icons go dark only on a light one.
+    val lightGround = if (emberUi()) welcome && !Ember.colors.isDark else welcome
+    DisposableEffect(lightGround) {
+        onLightGround(lightGround)
         onDispose { onLightGround(false) }
     }
     val actions: (@Composable ColumnScope.() -> Unit)? = when {
@@ -159,17 +176,19 @@ fun SetupScreen(
         lastStep = flow.step
     }
     // The ground is drawn before [modifier], which keeps clear of the bars, so it runs under them too.
-    val ground = if (welcome) Modifier.drawBehind { drawRect(groundAt(VALUE_GROUNDS, pager.position()).paper) } else Modifier
+    val grounds = valueGrounds()
+    val ground = if (welcome) Modifier.drawBehind { drawRect(groundAt(grounds, pager.position()).paper) } else Modifier
     Box(Modifier.fillMaxSize().then(ground).then(modifier)) {
     if (welcome) {
         val images = remember { newImages() }
-        CompositionLocalProvider(LocalOnboardingImages provides images) {
-            StepSlide(slide) { Welcome(flow, pager, notice, look, onRestore) }
+        CompositionLocalProvider(LocalOnboardingImages provides images, LocalScenePalette provides scenePalette()) {
+            StepSlide(slide) { if (emberUi()) EmberWelcome(flow, pager, notice, look, onRestore) else Welcome(flow, pager, notice, look, onRestore) }
         }
     } else StepColumn(Modifier, actions = actions) {
         // How far through setup (Onboarding v3): pattern or PIN, the secret, its repeat, the words (P19.3: no typing
         // back). Outside key(step), so it stays while the steps under it change.
-        setupStepPlace(flow.step)?.let { StepBar(it) }
+        // P36.10: Ember's pages say what they are in their titles, and the room goes to the pad and the words.
+        setupStepPlace(flow.step)?.takeUnless { emberUi() }?.let { StepBar(it) }
         // key(step): every step gets fresh pad state, so the first entry's pad
         // is wiped before the confirm step's pad exists.
         // The warning is the same page as the entry, with the same pad (P22.13).
@@ -186,7 +205,7 @@ fun SetupScreen(
                     SetupStep.NEEDS_SCREEN_LOCK -> NeedsScreenLock(flow)
                     SetupStep.ENTER, SetupStep.WARNINGS -> EnterSecret(flow, background, confirming = false, purpose = SecretPurpose.SETUP, look = look)
                     SetupStep.CONFIRM -> EnterSecret(flow, background, confirming = true, purpose = SecretPurpose.SETUP, look = look)
-                    SetupStep.SHOW_PHRASE, SetupStep.SAVING_FILE, SetupStep.CONFIRM_SKIP -> ShowPhrase(flow)
+                    SetupStep.SHOW_PHRASE, SetupStep.SAVING_FILE, SetupStep.CONFIRM_SKIP -> ShowPhrase(flow, look)
                     SetupStep.CREATING -> SetupCreating()
                     SetupStep.FAILED -> Failed(flow)
                     // The vault is handed over in this step; the app then shows the Ready screen over it.
@@ -197,8 +216,9 @@ fun SetupScreen(
         }
     }
     Toast(keySet, { keySet = null }, Modifier.align(Alignment.BottomCenter).padding(bottom = 120.dp), icon = VaultIcons.CheckCircle)
-    // P24.5: the Camera shortcut sheet, once, after the Private camera value page.
-    SetupShortcut(flow)
+    // P24.5: the Camera shortcut sheet, once, after the Private camera value page. P36.10: Ember has a page for it
+    // instead, once the vault exists ([StartPages]).
+    if (!emberUi()) SetupShortcut(flow)
     }
 }
 
@@ -216,7 +236,7 @@ private fun ValuePagerSync(flow: SetupFlow, pager: PagerState) {
     // is not the person's drag and must not be sent back to the flow.
     val going = remember { intArrayOf(-1) }
     LaunchedEffect(flow.welcomePage) {
-        val target = flow.welcomePage.coerceIn(0, VALUE_PAGES.lastIndex)
+        val target = flow.welcomePage.coerceIn(0, pager.pageCount - 1)
         if (pager.currentPage == target && pager.currentPageOffsetFraction == 0f) return@LaunchedEffect
         going[0] = target
         try {
@@ -255,12 +275,14 @@ private fun SetupCreating() {
         CREATING_TASKS.forEachIndexed { i, label ->
             val done = i < ticked
             val now = i == ticked
+            // Ember (Android): the ticks in the text colour, as its checklist; coral stays for create and capture.
+            val tick = if (emberUi()) Ember.colors.textPrimary else MaterialTheme.colorScheme.primary
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 // The tick draws when its task is done; the timer above never waits for it (P22 B8).
                 DrawnTick(
                     done = done,
-                    doneColor = MaterialTheme.colorScheme.primary,
-                    ringColor = if (done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = if (now) 0.6f else 0.25f),
+                    doneColor = tick,
+                    ringColor = if (done) tick else MaterialTheme.colorScheme.onSurface.copy(alpha = if (now) 0.6f else 0.25f),
                     checkColor = MaterialTheme.colorScheme.background,
                 )
                 Text(
@@ -298,6 +320,10 @@ internal fun setupStepPlace(step: SetupStep): StepPlace? = when (step) {
 @Composable
 internal fun StepBar(place: StepPlace, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
+    // Ember (Android): progress fills in the text colour on the outline grey, never coral.
+    val ember = emberUi()
+    val on = if (ember) Ember.colors.textPrimary else scheme.primary
+    val off = if (ember) Ember.colors.outline else scheme.onSurface.copy(alpha = 0.12f)
     Row(
         modifier
             .fillMaxWidth()
@@ -309,7 +335,7 @@ internal fun StepBar(place: StepPlace, modifier: Modifier = Modifier) {
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             repeat(place.count) { i ->
                 val color by animateColorAsState(
-                    if (i <= place.index) scheme.primary else scheme.onSurface.copy(alpha = 0.12f),
+                    if (i <= place.index) on else off,
                     VaultMotion.fadeIn(),
                     label = "step segment",
                 )
@@ -323,6 +349,17 @@ internal fun StepBar(place: StepPlace, modifier: Modifier = Modifier) {
 /** A small capitals line over a step's title (Onboarding v3's eyebrow). */
 @Composable
 internal fun Eyebrow(text: String, modifier: Modifier = Modifier) {
+    if (emberUi()) {
+        // Ember never sets words in capitals: the label in sentence case, quiet, over the title.
+        Text(
+            emberCase(text),
+            style = Ember.type.label,
+            color = Ember.colors.textSecondary,
+            textAlign = TextAlign.Center,
+            modifier = modifier.fillMaxWidth().padding(bottom = 6.dp),
+        )
+        return
+    }
     Text(
         text.uppercase(),
         style = MaterialTheme.typography.labelSmall,
@@ -332,11 +369,22 @@ internal fun Eyebrow(text: String, modifier: Modifier = Modifier) {
     )
 }
 
+/**
+ * A label for Ember, which never shows words in capitals: one written all in capitals is set in sentence case (with
+ * PIN kept), anything else as written. The words themselves are unchanged.
+ */
+internal fun emberCase(text: String): String {
+    if (text != text.uppercase()) return text
+    val sentence = text.lowercase().replaceFirstChar { it.titlecase() }
+    return Regex("\\bpin\\b", RegexOption.IGNORE_CASE).replace(sentence, "PIN")
+}
+
 @Composable
 private fun Welcome(flow: SetupFlow, pager: PagerState, notice: String?, look: AppLook, onRestore: (() -> Unit)?) {
     // The value screens (P31). The page is the flow's, so the system Back can step through them (F22).
     val page = flow.welcomePage
-    val ground by remember(pager) { derivedStateOf { groundAt(VALUE_GROUNDS, pager.position()) } }
+    val grounds = valueGrounds()
+    val ground by remember(pager, grounds) { derivedStateOf { groundAt(grounds, pager.position()) } }
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val pinned = pinsActions(fontScale, maxHeight)
@@ -384,7 +432,7 @@ private fun Welcome(flow: SetupFlow, pager: PagerState, notice: String?, look: A
 }
 
 /** Where the pager is, as one number: 1.5 is half way between pages 1 and 2. */
-private fun PagerState.position(): Float = currentPage + currentPageOffsetFraction
+internal fun PagerState.position(): Float = currentPage + currentPageOffsetFraction
 
 /** Under this much height (a 360×640 phone) the words are set smaller. */
 private val COMPACT_BELOW = 700.dp
@@ -404,7 +452,7 @@ private val MIN_PICTURE = 150.dp
 internal fun ValuePageContent(pager: PagerState, i: Int, look: AppLook = AppLook.Own, compact: Boolean = false, height: Dp? = null) {
     val p = VALUE_PAGES[i]
     val inView by remember(pager, i) { derivedStateOf { sceneVisible(pager.position(), i) } }
-    val ground = VALUE_GROUNDS[i]
+    val ground = valueGrounds()[i]
     CompositionLocalProvider(LocalSceneActive provides inView) {
         BoxWithConstraints((if (height == null) Modifier.fillMaxSize() else Modifier.fillMaxWidth().height(height)).clipToBounds()) {
             val room = maxHeight
@@ -496,6 +544,17 @@ private fun PictureOverWords(room: Dp, modifier: Modifier, picture: @Composable 
 
 @Composable
 private fun PageTitle(text: String, ground: Ground, compact: Boolean, align: TextAlign, modifier: Modifier = Modifier) {
+    if (emberUi()) {
+        // Ember's intro page: the serif display headline; the screen title on a short screen.
+        Text(
+            text,
+            style = if (compact) Ember.type.screenTitle else Ember.type.headline,
+            color = ground.ink,
+            textAlign = align,
+            modifier = modifier.fillMaxWidth().semantics { heading() },
+        )
+        return
+    }
     Text(
         text,
         style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
@@ -508,6 +567,10 @@ private fun PageTitle(text: String, ground: Ground, compact: Boolean, align: Tex
 
 @Composable
 private fun PageBody(text: String, ground: Ground, compact: Boolean, align: TextAlign, modifier: Modifier = Modifier) {
+    if (emberUi()) {
+        Text(text, style = if (compact) Ember.type.help else Ember.type.body, color = ground.ink2, textAlign = align, modifier = modifier.fillMaxWidth())
+        return
+    }
     Text(
         text,
         style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyLarge,
@@ -522,6 +585,25 @@ private fun PageBody(text: String, ground: Ground, compact: Boolean, align: Text
 private fun DarkPill(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null) {
     // A line too long for the screen breaks at its dot, not wherever it runs out.
     var split by remember(text) { mutableStateOf(false) }
+    if (emberUi()) {
+        // Ember (Android): a quiet chip on the raised surface; the words in the text colour.
+        val c = Ember.colors
+        Row(
+            modifier.background(c.surface3, if (split) RoundedCornerShape(18.dp) else CircleShape).padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (icon != null) Icon(icon, contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(14.dp))
+            Text(
+                if (split) text.replace(" · ", "\n") else text,
+                style = Ember.type.help,
+                color = c.textPrimary,
+                textAlign = TextAlign.Center,
+                onTextLayout = { if (it.lineCount > 1 && " · " in text) split = true },
+            )
+        }
+        return
+    }
     Row(
         modifier.background(WebColors.night, if (split) RoundedCornerShape(18.dp) else CircleShape).padding(horizontal = 12.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -573,6 +655,10 @@ private fun SpareKeyWords(p: ValuePage, look: AppLook, ground: Ground, compact: 
 
 @Composable
 private fun PageEyebrow(text: String, ground: Ground, align: TextAlign) {
+    if (emberUi()) {
+        Text(emberCase(text), style = Ember.type.label, color = ground.ink2, textAlign = align, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp))
+        return
+    }
     Text(
         text.uppercase(),
         style = MaterialTheme.typography.labelSmall,
@@ -664,13 +750,20 @@ private val HOW_DRAWING_COMPACT = 104.dp
 @Composable
 private fun ColumnScope.WelcomeActions(flow: SetupFlow, pager: PagerState, onRestore: (() -> Unit)?) {
     val page = flow.welcomePage
-    val ground by remember(pager) { derivedStateOf { groundAt(VALUE_GROUNDS, pager.position()) } }
+    val grounds = valueGrounds()
+    val ground by remember(pager, grounds) { derivedStateOf { groundAt(grounds, pager.position()) } }
     // On Ember the button is the website's dark one, with cream words; on cream it is the Ember gradient. It changes
     // over half way, whole: any mix of the two is a dull brown that reads as a disabled button.
     val onCream by remember(pager) { derivedStateOf { onCreamButton(pager.position()) } }
     PageDots(pager, VALUE_PAGES.size)
     Spacer(Modifier.height(10.dp))
-    GroundAction(
+    if (emberUi()) {
+        // Ember (Android): the main action is the inverse pill on every page.
+        PrimaryAction(
+            valuePrimaryLabel(page),
+            { if (page == VALUE_PAGES.lastIndex) flow.continueFromWelcome() else flow.showWelcomePage(page + 1) },
+        )
+    } else GroundAction(
         valuePrimaryLabel(page),
         { if (page == VALUE_PAGES.lastIndex) flow.continueFromWelcome() else flow.showWelcomePage(page + 1) },
         fill = Brush.linearGradient(if (onCream) listOf(WebColors.emberFrom, WebColors.emberTo) else listOf(WebColors.night, WebColors.night)),
@@ -733,6 +826,22 @@ internal val VALUE_PAGES = listOf(
 
 /** The website's grounds, page by page: Ember, cream, Ember. */
 internal val VALUE_GROUNDS = listOf(EMBER_GROUND, CREAM_GROUND, EMBER_GROUND)
+
+/** The scenes' colours: the website's on the old look; under Ember its accent, white on it, and its text colours. */
+@Composable
+private fun scenePalette(): ScenePalette {
+    if (!emberUi()) return WEB_SCENE
+    val c = Ember.colors
+    return remember(c) { ScenePalette(c.coral, Brand.GradientStart, Brand.GradientEnd, c.onCoral, c.textPrimary, c.textTertiary) }
+}
+
+/** The value screens' grounds: the website's on the old look; Ember's canvas and text colours on every page under Ember. */
+@Composable
+private fun valueGrounds(): List<Ground> {
+    if (!emberUi()) return VALUE_GROUNDS
+    val c = Ember.colors
+    return remember(c) { List(VALUE_GROUNDS.size) { Ground(c.bg, c.textPrimary, c.textSecondary) } }
+}
 private const val CREAM_PAGE = 1
 
 /** Whether the pager at [position] is nearer the cream page than an Ember one. */
@@ -745,6 +854,19 @@ internal fun onCreamButton(position: Float): Boolean = dotNearness(position, CRE
 @Composable
 internal fun ProofChip(text: String, icon: ImageVector, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
+    if (emberUi()) {
+        // Ember (Android): a quiet chip on the raised surface, no coral edge.
+        val c = Ember.colors
+        Row(
+            modifier.heightIn(min = 32.dp).background(c.surface3, CircleShape).padding(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(icon, contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(14.dp))
+            Text(text, style = Ember.type.help, color = c.textPrimary)
+        }
+        return
+    }
     Row(
         modifier
             .heightIn(min = 32.dp)
@@ -778,20 +900,23 @@ internal fun valueShowsSkip(page: Int): Boolean = page < VALUE_PAGES.lastIndex
  */
 @Composable
 private fun PageDots(pager: PagerState, count: Int) {
+    // Ember (Android): 6 dp dots, the current one stretched to 20 dp, in the text colour; still read from the drag.
+    val grounds = valueGrounds()
+    val dot = if (emberUi()) 6.dp else 8.dp
     Row(Modifier.clearAndSetSemantics { }, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         repeat(count) { i ->
             Box(
                 Modifier
                     .layout { measurable, constraints ->
                         val here = dotNearness(pager.currentPage + pager.currentPageOffsetFraction, i)
-                        val w = (8.dp + 14.dp * here).roundToPx()
-                        val h = 8.dp.roundToPx()
+                        val w = (dot + 14.dp * here).roundToPx()
+                        val h = dot.roundToPx()
                         val placeable = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(w, h))
                         layout(w, h) { placeable.place(0, 0) }
                     }
                     .drawBehind {
                         val here = dotNearness(pager.currentPage + pager.currentPageOffsetFraction, i)
-                        val ink = groundAt(VALUE_GROUNDS, pager.position()).ink
+                        val ink = groundAt(grounds, pager.position()).ink
                         drawRoundRect(
                             lerp(ink.copy(alpha = 0.25f), ink, here),
                             cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2f),
@@ -844,6 +969,10 @@ internal fun ChooseKind(flow: ChoosesNewSecret, title: String = "How do you want
 
 @Composable
 internal fun KindCard(icon: ImageVector, title: String, detail: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    if (emberUi()) {
+        EmberChoiceCard(icon, title, detail, modifier, chevron = true, onClick = onClick)
+        return
+    }
     // P21.4: a card like the boards' option rows: a tinted tile, the title, what it is worth, a chevron.
     Surface(
         onClick = onClick,
@@ -891,16 +1020,25 @@ internal fun EnterSecret(
     refused: Boolean = false,
 ) {
     val setup = purpose == SecretPurpose.SETUP
+    // P36.10: first-run setup's page in the new look.
+    val fresh = setup && emberUi()
     val pattern = flow.choice.kind == UnlockKind.PATTERN
     val warned = flow.warned && pattern && !confirming
     var tooShort by remember(pattern) { mutableStateOf(false) }
     val pinPad = if (pattern) null else rememberPinPadState(background)
     val patternPad = if (pattern) rememberPatternPadState(background) else null
+    // P36.1: on a short page the cat goes and the text moves under the pad, so the pad's last row shows.
+    val short = LocalShortPage.current
     if (setup && look.showCat) {
         // P24.3 (plan F3.6): it covers its eyes while anything is entered. It reads the count and the touch only
         // (DESIGN principle 4); nothing on the keys or dots moves for it, and Remove animations gives the still pose.
-        Cat(CatPose.CoveringEyes(catCoversEyes(pinPad?.length ?: 0, patternPad?.touching == true)), Modifier.size(44.dp))
-        Spacer(Modifier.height(4.dp))
+        // P36.10: the new look's page has the still logo, which nothing typed can move.
+        if (fresh) {
+            if (!short) Cat(CatPose.Face, Modifier.padding(bottom = 10.dp).size(56.dp))
+        } else if (!short) {
+            Cat(CatPose.CoveringEyes(catCoversEyes(pinPad?.length ?: 0, patternPad?.touching == true)), Modifier.size(44.dp))
+            Spacer(Modifier.height(4.dp))
+        }
     } else {
         Spacer(Modifier.height(4.dp))
     }
@@ -917,11 +1055,13 @@ internal fun EnterSecret(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (eyebrow != null) Eyebrow(eyebrow)
-                Title(setupEntryTitle(purpose, page, pattern))
-                Body(setupEntryBody(purpose, page, pattern))
+                Title(if (fresh) freshEntryTitle(page, pattern) else setupEntryTitle(purpose, page, pattern))
+                if (fresh) {
+                    if (!short) Body(freshEntryBody(page, pattern))
+                } else if (!short) Body(setupEntryBody(purpose, page, pattern))
                 if (!page) {
                     // P27.2 (S3): the decoy and duress pads are in the kind the unlock screen shows; why, under the title.
-                    if (!allowOtherKind) fixedKindReason(purpose, pattern)?.let { Body(it) }
+                    if (!allowOtherKind && !short) fixedKindReason(purpose, pattern)?.let { Body(it) }
                     chooseNotice?.let { NoticeCard(it, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) }
                     if (flow.screenReaderOn && purpose.choosesKindHere()) {
                         // As the old kind page: the pattern pad cannot be used with a screen reader, so only the PIN pad is offered.
@@ -946,17 +1086,17 @@ internal fun EnterSecret(
     // P24.3, P27.2 (F1): the repeat of a PIN goes on by itself in every flow once it is as long as the first, so it has no button.
     val continuesAt = if (confirming && pinPad != null) flow.repeatContinuesAt else null
     val refusedHint = refused && !confirming && !warned && !tooShort && (pinPad?.length ?: 0) == 0 && patternPad?.touching != true
-    val hint = if (refusedHint) EntryHint(com.cairnlabs.core.protection.DecoySetupFlow.IN_USE, Tone.ERROR) else entryHint(
-        mismatch = flow.choice.mismatch,
-        tooShort = tooShort,
-        confirming = confirming,
-        pattern = pattern,
-        drawn = if (warned) flow.choice.assessment else null,
-        typed = if (!confirming && pinPad != null) pinPad.assessment() else null,
+    val hint = if (refusedHint) EntryHint(com.cairnlabs.core.protection.DecoySetupFlow.IN_USE, Tone.ERROR) else (if (fresh) ::freshEntryHint else ::entryHint)(
+        flow.choice.mismatch,
+        tooShort,
+        confirming,
+        pattern,
+        if (warned) flow.choice.assessment else null,
+        if (!confirming && pinPad != null) pinPad.assessment() else null,
     )
     // A fixed height, so the pad never moves when the hint changes. P27.10 (B2): the room is that of the tallest hint
     // ("Easy to guess" and its longest reason), laid out unseen on both pages, so neither a warning nor the repeat moves the keys.
-    Box(Modifier.heightIn(min = 44.dp).fillMaxWidth().padding(top = 2.dp), contentAlignment = Alignment.TopCenter) {
+    val hintLine: @Composable () -> Unit = { Box(Modifier.heightIn(min = 44.dp).fillMaxWidth().padding(top = 2.dp), contentAlignment = Alignment.TopCenter) {
         if (pattern && !confirming) PatternHintRoom()
         Column(Modifier.graphicsLayer { alpha = 0f }.clearAndSetSemantics { }, horizontalAlignment = Alignment.CenterHorizontally) {
             Text(EASY_TO_GUESS, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
@@ -964,7 +1104,16 @@ internal fun EnterSecret(
         }
         if (hint != null) {
             val scheme = MaterialTheme.colorScheme
-            val color = when (hint.tone) {
+            val color = if (emberUi()) {
+                // Ember (Android): its status colours, as text only.
+                val c = Ember.colors
+                when (hint.tone) {
+                    Tone.ERROR -> c.danger
+                    Tone.WARN -> c.warning
+                    Tone.OK -> c.success
+                    else -> c.textSecondary
+                }
+            } else when (hint.tone) {
                 Tone.ERROR -> scheme.error
                 Tone.WARN -> scheme.tertiary
                 Tone.OK -> LocalVaultAccents.current.ok
@@ -979,7 +1128,9 @@ internal fun EnterSecret(
                 hint.why?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center) }
             }
         }
-    }
+    } }
+    // P36.10: under the circles on the new look's PIN page, over the pad everywhere else.
+    if (!fresh || pinPad == null) hintLine()
     val onPin: (com.cairnlabs.core.crypto.SecretBytes) -> Unit = { secret ->
         if (confirming) {
             flow.confirmed(secret)
@@ -1029,7 +1180,8 @@ internal fun EnterSecret(
     } else if (pinPad != null) {
         // P26.2 (L4): the same pad as unlock and the PIN check: ⌫ left, ✓ right; the ✓ is the Continue.
         // On the repeat the ✓ waits for the first PIN's length, so it never compares a shorter entry (P24.3).
-        PinPad(state = pinPad, onPin = onPin, compact = setup, okFrom = continuesAt ?: PinRules.MIN_DIGITS)
+        if (fresh) PinPad(state = pinPad, onPin = onPin, compact = true, okFrom = continuesAt ?: PinRules.MIN_DIGITS, choosing = !confirming, underDots = hintLine)
+        else PinPad(state = pinPad, onPin = onPin, compact = setup, okFrom = continuesAt ?: PinRules.MIN_DIGITS)
     }
     Spacer(Modifier.height(8.dp))
     notice?.invoke()
@@ -1059,6 +1211,10 @@ internal fun EnterSecret(
         }
         if (timings) KindTimingsSheet { timings = false }
     }
+    if (short) {
+        Body(if (fresh) freshEntryBody(confirming, pattern) else setupEntryBody(purpose, confirming, pattern))
+        if (!allowOtherKind && !confirming) fixedKindReason(purpose, pattern)?.let { Body(it) }
+    }
 }
 
 /** What a pattern and a PIN are worth against a malware that tries them (the two lines the kind cards had). */
@@ -1086,10 +1242,11 @@ private fun PatternHintRoom() {
 }
 
 @Composable
-private fun ShowPhrase(flow: SetupFlow) {
+private fun ShowPhrase(flow: SetupFlow, look: AppLook) {
     val words = flow.words ?: return
-    // Onboarding v3's spare-key page (P21.33).
-    Eyebrow(SpareKeyText.EYEBROW)
+    val ember = emberUi()
+    // Onboarding v3's spare-key page (P21.33). P36.10: Ember has the careful cat in place of the label over the title.
+    if (!ember) Eyebrow(SpareKeyText.EYEBROW) else WordsCat(look)
     RecoveryWordsPanel(
         words = words,
         revealed = flow.wordsShown,
@@ -1097,7 +1254,7 @@ private fun ShowPhrase(flow: SetupFlow) {
         secretName = if (flow.kind == UnlockKind.PATTERN) "pattern" else "PIN",
         saveFailed = flow.saveFailed,
         title = SpareKeyText.TITLE,
-        body = SpareKeyText.body(if (flow.kind == UnlockKind.PATTERN) "pattern" else "PIN"),
+        body = if (ember) OnboardingText.wordsBody(if (flow.kind == UnlockKind.PATTERN) "pattern" else "PIN") else SpareKeyText.body(if (flow.kind == UnlockKind.PATTERN) "pattern" else "PIN"),
     )
     if (flow.step == SetupStep.CONFIRM_SKIP) SkipSpareKeySheet(if (flow.kind == UnlockKind.PATTERN) "pattern" else "PIN", onShow = flow::skipCancelled, onSkip = flow::skipConfirmed)
     flow.keepAsk?.let { ask -> KeepWordsSheet(ask, if (flow.kind == UnlockKind.PATTERN) "pattern" else "PIN", onRemove = flow::removeWords, onKeep = flow::keepWords, onDismiss = flow::dismissKeepAsk) }
@@ -1111,12 +1268,17 @@ private fun ShowPhrase(flow: SetupFlow) {
 @Composable
 private fun PhraseActions(flow: SetupFlow) {
     val busy = flow.step == SetupStep.SAVING_FILE
-    PrimaryAction(RecoveryWordsText.WROTE_DOWN, flow::wroteDown, icon = VaultIcons.Check, enabled = wroteDownEnabled(flow.wordsShown, busy))
+    if (emberUi()) {
+        ShowOrWroteDown(flow.wordsShown, busy, onReveal = flow::showWords, onWroteDown = flow::wroteDown)
+    } else PrimaryAction(RecoveryWordsText.WROTE_DOWN, flow::wroteDown, icon = VaultIcons.Check, enabled = wroteDownEnabled(flow.wordsShown, busy))
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         TonalAction(if (busy) "Saving…" else RecoveryWordsText.SAVE_FILE, flow::saveAsFile, Modifier.weight(1f), enabled = !busy)
         QuietAction(SpareKeyText.LATER, flow::skip, Modifier.weight(1f), enabled = !busy)
     }
 }
+
+/** How long "Show the words", and "I've written them down" in its place, wait after they come up. */
+internal const val WROTE_DOWN_WAIT_MS = 700L
 
 /** "Skip your spare key?" (Onboarding v3; plan G5): showing the words again is the filled answer. */
 @Composable
@@ -1175,6 +1337,10 @@ internal fun KeepWordsSheet(
 /** One answer of [KeepWordsSheet], as the board's option rows: a tinted tile, what it does, why. */
 @Composable
 private fun KeepOption(icon: ImageVector, title: String, detail: String, onClick: () -> Unit) {
+    if (emberUi()) {
+        EmberChoiceCard(icon, title, detail, Modifier, chevron = false, onClick = onClick)
+        return
+    }
     Surface(
         onClick = onClick,
         shape = MaterialTheme.shapes.large,
@@ -1190,6 +1356,35 @@ private fun KeepOption(icon: ImageVector, title: String, detail: String, onClick
                 Spacer(Modifier.height(2.dp))
                 Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
+    }
+}
+
+/**
+ * Ember's choice row (Android), for the kind cards and the keep-or-remove answers: one grouped row on its own, a tinted
+ * tile, the title, the whole line under it (never cut), and a chevron where it opens the next step.
+ */
+@Composable
+private fun EmberChoiceCard(icon: ImageVector, title: String, detail: String, modifier: Modifier, chevron: Boolean, onClick: () -> Unit) {
+    val c = Ember.colors
+    Row(
+        modifier
+            .fillMaxWidth()
+            .background(c.surface2, EmberShapes.Md)
+            .emberClickable(EmberShapes.Md, 0.98f, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        EmberTile(icon, c.tints.coral, size = 40.dp)
+        Spacer(Modifier.size(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = Ember.type.listTitle, color = c.textPrimary)
+            Spacer(Modifier.height(2.dp))
+            Text(detail, style = Ember.type.meta, color = c.textSecondary)
+        }
+        if (chevron) {
+            Spacer(Modifier.size(12.dp))
+            EmberChevron()
         }
     }
 }
@@ -1253,9 +1448,11 @@ internal fun TwelveWordEntry(
     Box(shake.modifier) { WordGrid(count = RecoveryPhrase.WORD_COUNT) { i, cellModifier ->
         val selected = i == current
         val isWrong = i in wrong
+        // Ember (Android): the slot being filled is ringed, and its letters set, in the text colour; coral is not a state.
+        val mark = if (emberUi()) Ember.colors.textPrimary else MaterialTheme.colorScheme.primary
         val borderColor by animateColorAsState(
             when {
-                selected -> MaterialTheme.colorScheme.primary
+                selected -> mark
                 isWrong -> MaterialTheme.colorScheme.error
                 else -> MaterialTheme.colorScheme.outlineVariant
             },
@@ -1271,14 +1468,14 @@ internal fun TwelveWordEntry(
                 .padding(vertical = 6.dp, horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("${i + 1}", modifier = Modifier.width(34.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("${i + 1}", modifier = if (emberUi()) Modifier.widthIn(min = 24.dp) else Modifier.width(34.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             // P27.3: what is being typed shows in the highlighted slot, with a caret; an empty one says what to do.
             val typedNow = if (selected) entry.typed else ""
             val word = entered[i]
             when {
-                typedNow.isNotEmpty() -> Text(typedNow + "▏", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1)
-                word != null -> Text(word, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                selected -> Text("Type the word", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                typedNow.isNotEmpty() -> SlotText(typedNow + "▏", MaterialTheme.typography.titleMedium, mark)
+                word != null -> SlotText(word, MaterialTheme.typography.titleMedium)
+                selected -> SlotText("Type the word", MaterialTheme.typography.bodySmall, MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     } }
@@ -1302,6 +1499,17 @@ internal fun TwelveWordEntry(
         )
     }
     secondary()
+}
+
+/** One line in a word's slot. P36.12: in the new look it is set smaller where it would be cut (a narrow phone, large text). */
+@Composable
+internal fun SlotText(text: String, style: TextStyle, color: Color = Color.Unspecified) {
+    if (!emberUi()) {
+        Text(text, style = style, color = color, maxLines = 1)
+        return
+    }
+    val sizes = remember(style.fontSize) { TextAutoSize.StepBased(minFontSize = 6.5.sp, maxFontSize = style.fontSize, stepSize = 0.5.sp) }
+    Text(text, style = style, color = color, maxLines = 1, softWrap = false, autoSize = sizes)
 }
 
 @Composable

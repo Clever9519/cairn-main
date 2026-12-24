@@ -25,6 +25,11 @@ import androidx.compose.ui.unit.dp
 import com.cairnlabs.core.imports.IncomingShare
 import com.cairnlabs.core.imports.LockedShareModel
 import com.cairnlabs.core.ui.theme.VaultIcons
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberTint
+import com.cairnlabs.core.ui.ember.EmberTintCircle
+import com.cairnlabs.core.ui.ember.emberUi
 
 /**
  * P21.4: no board for this screen; it is built from the B2 pieces (a hero tile, the gradient Save, a tonal Unlock
@@ -36,6 +41,9 @@ import com.cairnlabs.core.ui.theme.VaultIcons
  */
 @Composable
 internal fun LockedShareScreen(model: LockedShareModel, incoming: IncomingShare, modifier: Modifier) {
+    // Ember (Android only): the intro page (components.md 32): a tint circle, a serif question, the body in secondary,
+    // then full-width pills, the one primary first. The same steps, buttons and checks as before.
+    val ember = emberUi()
     Column(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -48,34 +56,38 @@ internal fun LockedShareScreen(model: LockedShareModel, incoming: IncomingShare,
                     val progress by animateFloatAsState(target, VaultMotion.progress(), label = "lockedShare")
                     ProgressRing({ progress }, label = "${model.processed}/${model.total}")
                     Spacer(Modifier.height(20.dp))
-                    Text(LockedShareModel.progress(model.processed, model.total), style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+                    Text(LockedShareModel.progress(model.processed, model.total), style = if (ember) Ember.type.screenTitle else MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(12.dp))
                     QuietAction("Stop", model::stop)
                 }
                 model.finished -> {
                     val trouble = model.failed > 0 || model.locationNotRemoved > 0 || model.notTried > 0 || model.noSpace > 0
-                    HeroIcon(if (trouble) VaultIcons.Warning else VaultIcons.CheckCircle, tone = if (trouble) Tone.WARN else Tone.OK)
+                    if (ember) {
+                        ShareMark(if (trouble) VaultIcons.Warning else VaultIcons.CheckCircle, if (trouble) Ember.colors.tints.amber else Ember.colors.tints.green)
+                    } else {
+                        HeroIcon(if (trouble) VaultIcons.Warning else VaultIcons.CheckCircle, tone = if (trouble) Tone.WARN else Tone.OK)
+                    }
                     Spacer(Modifier.height(20.dp))
-                    Text(model.summary(), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                    Text(model.summary(), style = if (ember) Ember.type.listTitle else MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(24.dp))
-                    PrimaryAction("Done", model::done)
+                    PrimaryAction("Done", model::done, if (ember) Modifier.fillMaxWidth() else Modifier)
                 }
                 else -> {
                     val count = incoming.items.size
-                    HeroIcon(VaultIcons.AddPhotoAlternate)
-                    Spacer(Modifier.height(20.dp))
-                    Text(IncomingShare.question(count), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+                    if (ember) ShareMark(VaultIcons.AddPhotoAlternate, Ember.colors.tints.coral) else HeroIcon(VaultIcons.AddPhotoAlternate)
+                    Spacer(Modifier.height(if (ember) 24.dp else 20.dp))
+                    Text(IncomingShare.question(count), style = if (ember) Ember.type.headline else MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(12.dp))
                     Text(
                         listOfNotNull(
                             IncomingShare.capNote(incoming.sent),
                             if (model.canSave) LockedShareModel.promise(count) else LockedShareModel.noSave(count),
                         ).joinToString("\n\n"),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = if (ember) Ember.type.body else MaterialTheme.typography.bodyMedium,
+                        color = if (ember) Ember.colors.textSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                     )
-                    Spacer(Modifier.height(28.dp))
+                    Spacer(Modifier.height(if (ember) 32.dp else 28.dp))
                     // Phase 11 §6.1: once Pro has ended there is no Save, and Unlock first is the main button.
                     if (model.canSave) {
                         // Review M1: where the button is, so a covered tap on it can be dropped; forgotten when it goes.
@@ -83,19 +95,24 @@ internal fun LockedShareScreen(model: LockedShareModel, incoming: IncomingShare,
                         PrimaryAction(
                             LockedShareModel.SAVE,
                             model::save,
-                            modifier = Modifier.onGloballyPositioned { c ->
+                            modifier = (if (ember) Modifier.fillMaxWidth() else Modifier).onGloballyPositioned { c ->
                                 val r = c.boundsInWindow()
                                 model.saveButtonBounds = floatArrayOf(r.left, r.top, r.right, r.bottom)
                             },
                         )
                         if (model.obscuredTap) {
                             Spacer(Modifier.height(8.dp))
-                            Text(LockedShareModel.OBSCURED, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+                            Text(
+                                LockedShareModel.OBSCURED,
+                                style = if (ember) Ember.type.help else MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                textAlign = TextAlign.Center,
+                            )
                         }
-                        Spacer(Modifier.height(8.dp))
-                        TonalAction(LockedShareModel.UNLOCK_FIRST, model::unlockFirst)
+                        Spacer(Modifier.height(if (ember) 12.dp else 8.dp))
+                        TonalAction(LockedShareModel.UNLOCK_FIRST, model::unlockFirst, if (ember) Modifier.fillMaxWidth() else Modifier)
                     } else {
-                        PrimaryAction(LockedShareModel.UNLOCK_FIRST, model::unlockFirst)
+                        PrimaryAction(LockedShareModel.UNLOCK_FIRST, model::unlockFirst, if (ember) Modifier.fillMaxWidth() else Modifier)
                     }
                     Spacer(Modifier.height(4.dp))
                     QuietAction("Cancel", model::cancel)
@@ -103,4 +120,10 @@ internal fun LockedShareScreen(model: LockedShareModel, incoming: IncomingShare,
             }
         }
     }
+}
+
+/** Ember: the page's mark, a 64 dp tint circle (adapting.md "Empty states", components.md 32). */
+@Composable
+private fun ShareMark(icon: ImageVector, tint: EmberTint) {
+    EmberTintCircle(icon, tint, size = 64.dp)
 }

@@ -26,6 +26,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
@@ -42,6 +46,10 @@ import com.cairnlabs.core.protection.FingerprintDecoyNote
 import com.cairnlabs.core.protection.DuressStep
 import com.cairnlabs.core.protection.duressWording
 import com.cairnlabs.core.protection.FindStep
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberSettingsRow
+import com.cairnlabs.core.ui.ember.EmberShapes
+import com.cairnlabs.core.ui.ember.emberUi
 import com.cairnlabs.core.ui.theme.VaultIcons
 import com.cairnlabs.core.unlock.UnlockKind
 
@@ -121,7 +129,13 @@ private fun PointsGroup(points: List<Point>, modifier: Modifier = Modifier) {
 /** The top of an "it is on" page: a green tile, what is on, and how it opens. */
 @Composable
 private fun StatusCard(icon: ImageVector, title: String, detail: String, modifier: Modifier = Modifier) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.large, modifier = modifier.fillMaxWidth()) {
+    val ember = emberUi()
+    Surface(
+        // Ember: a surface1 card with 16 dp corners.
+        color = if (ember) Ember.colors.surface1 else MaterialTheme.colorScheme.surfaceContainer,
+        shape = if (ember) EmberShapes.Md else MaterialTheme.shapes.large,
+        modifier = modifier.fillMaxWidth(),
+    ) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             IconTile(icon, Tone.OK, size = 48.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -163,6 +177,7 @@ fun DecoySetupScreen(
             {
                 RecoveryWordsActions(
                     revealed = flow.wordsShown,
+                    onReveal = flow::showWords,
                     // P28.3: "I've written them down" asks onboarding's "Keep a copy in the app?", which has the remove choice.
                     onWroteDown = flow::wroteDown,
                     onSaveFile = flow::saveAsFile,
@@ -395,7 +410,22 @@ fun DecoyPage(
                         )
                     }
                     Spacer(Modifier.height(16.dp))
-                    ListGroup {
+                    if (emberUi()) {
+                        // Ember: a destructive row says so in the danger colour (skill 29); the same tap, the same dialog.
+                        Column(Modifier.fillMaxWidth().clip(EmberShapes.Md).background(Ember.colors.surface1)) {
+                            EmberSettingsRow(
+                                title = "Delete the decoy",
+                                onClick = { confirming = true },
+                                icon = VaultIcons.DeleteForever,
+                                help = if (duressOn) {
+                                    duressWording("Everything in it is erased, and the duress PIN stops working", kind)
+                                } else {
+                                    "Everything in it is erased"
+                                },
+                                danger = true,
+                            )
+                        }
+                    } else ListGroup {
                         ListRow(
                             title = "Delete the decoy",
                             icon = VaultIcons.DeleteForever,
@@ -657,7 +687,7 @@ private fun DuressExplain(flow: DuressSetupFlow, onBegin: () -> Unit, onCancel: 
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // The row is the control; the box only shows it.
-        Checkbox(checked = understood, onCheckedChange = null)
+        if (emberUi()) EmberTickBox(understood) else Checkbox(checked = understood, onCheckedChange = null)
         Text(DURESS_UNDERSTAND, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
     }
     Spacer(Modifier.height(12.dp))
@@ -827,3 +857,24 @@ internal fun FingerprintBackDialog(
 
 internal val FINGERPRINT_BACK_TITLE get() = "Turn ${com.cairnlabs.core.unlock.BiometricWords.now.unlockInText} back on?"
 internal val FINGERPRINT_BACK_TEXT get() = "It is off now. Your pattern or PIN still works. Turn it on to open this vault with ${com.cairnlabs.core.unlock.BiometricWords.now.yoursInText} again."
+
+/**
+ * Ember's checkbox (skill: checklist): 22 dp, 6 dp corners, a 1.5 dp edge when off; the inverse fill and a tick when on.
+ * It only shows the state: the row around it is the control, as with the Material box it stands in for.
+ */
+@Composable
+internal fun EmberTickBox(checked: Boolean, modifier: Modifier = Modifier) {
+    val c = Ember.colors
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(6.dp)
+    Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+        Box(
+            modifier
+                .size(22.dp)
+                .clip(shape)
+                .then(if (checked) Modifier.background(c.inverse) else Modifier.border(1.5.dp, c.toggleOffEdge, shape)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (checked) Icon(VaultIcons.Check, contentDescription = null, tint = c.onInverse, modifier = Modifier.size(16.dp))
+        }
+    }
+}

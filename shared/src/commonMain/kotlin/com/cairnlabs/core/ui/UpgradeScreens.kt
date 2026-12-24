@@ -21,6 +21,8 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.emberUi
 import com.cairnlabs.core.ui.theme.VaultIcons
 import com.cairnlabs.core.upgrade.UpgradeFlow
 import com.cairnlabs.core.upgrade.UpgradeStep
@@ -87,29 +89,34 @@ internal fun upgradeEstimate(bytes: Long): String {
 
 @Composable
 private fun Intro(flow: UpgradeFlow) {
-    Spacer(Modifier.height(40.dp))
-    HeroIcon(VaultIcons.Shield)
-    Spacer(Modifier.height(24.dp))
-    Title("A one-time upgrade")
-    Body(
-        "This version of the app keeps your vault in a newer, stronger format. Your " +
-            "${if (flow.itemCount == 1) "item is" else "${flow.itemCount} items are"} copied into it once, which " +
-            "takes ${upgradeEstimate(flow.totalBytes)}. Your pattern or PIN stays the same.",
-    )
-    Body(
-        "You will need your recovery words. Keep the app open until it is done: leaving it stops the upgrade, " +
-            "safely, and it starts again the next time you unlock.",
-    )
-    Spacer(Modifier.height(20.dp))
-    PrimaryAction("Continue", flow::start)
-    QuietAction("Not now", flow::cancel)
+    StepPage(VaultIcons.Shield, "A one-time upgrade", actions = {
+        PrimaryAction("Continue", flow::start)
+        QuietAction("Not now", flow::cancel)
+    }) {
+        StepWords(
+            "This version of the app keeps your vault in a newer, stronger format. Your " +
+                "${if (flow.itemCount == 1) "item is" else "${flow.itemCount} items are"} copied into it once, which " +
+                "takes ${upgradeEstimate(flow.totalBytes)}. Your pattern or PIN stays the same.",
+        )
+        StepWords(
+            "You will need your recovery words. Keep the app open until it is done: leaving it stops the upgrade, " +
+                "safely, and it starts again the next time you unlock.",
+        )
+    }
 }
+
+/** The title and the line over the word slots; small in the new look, so slots, keypad and buttons fit (F26). */
+@Composable
+private fun WordsTitle(text: String) = if (emberUi()) EntryTitle(text) else Title(text)
+
+@Composable
+private fun WordsBody(text: String) = if (emberUi()) EntryBody(text) else Body(text)
 
 @Composable
 private fun Phrase(flow: UpgradeFlow) {
-    Spacer(Modifier.height(16.dp))
+    if (!emberUi()) Spacer(Modifier.height(16.dp))
     Eyebrow("Recovery words")
-    Title("Your recovery words")
+    WordsTitle("Your recovery words")
     when {
         flow.invalidPhrase -> NoticeCard(
             INVALID_WORDS_TEXT,
@@ -121,7 +128,7 @@ private fun Phrase(flow: UpgradeFlow) {
             tone = Tone.ERROR,
             modifier = Modifier.padding(bottom = 12.dp),
         )
-        else -> Body("The twelve words you wrote down when you set up the vault. The upgraded vault uses the same ones.")
+        else -> WordsBody("The twelve words you wrote down when you set up the vault. The upgraded vault uses the same ones.")
     }
     TwelveWordEntry(
         wrong = emptySet(),
@@ -148,8 +155,8 @@ private fun NewPhrase(flow: UpgradeFlow) {
             WordGrid(count = words.size) { i, cellModifier ->
                 Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.medium, modifier = cellModifier) {
                     Row(Modifier.padding(vertical = 12.dp, horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("${i + 1}", modifier = Modifier.widthIn(min = 26.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                        Text(words[i], style = MaterialTheme.typography.titleMedium)
+                        Text("${i + 1}", modifier = Modifier.widthIn(min = 26.dp), style = MaterialTheme.typography.labelLarge, color = if (emberUi()) Ember.colors.textSecondary else MaterialTheme.colorScheme.primary)
+                        if (emberUi()) SlotText(words[i], MaterialTheme.typography.titleMedium) else Text(words[i], style = MaterialTheme.typography.titleMedium)
                     }
                 }
             }
@@ -163,12 +170,12 @@ private fun NewPhrase(flow: UpgradeFlow) {
 @Composable
 private fun ConfirmNewPhrase(flow: UpgradeFlow) {
     val wrong = flow.wrongPositions
-    Spacer(Modifier.height(16.dp))
-    Title("Type your new words back")
+    if (!emberUi()) Spacer(Modifier.height(16.dp))
+    WordsTitle("Type your new words back")
     if (wrong.isNotEmpty()) {
         NoticeCard(wrongWordsText(wrong), tone = Tone.ERROR, modifier = Modifier.padding(bottom = 12.dp))
     } else {
-        Body("All twelve, in order, so a copying mistake is caught now and not on the day you need them.")
+        WordsBody("All twelve, in order, so a copying mistake is caught now and not on the day you need them.")
     }
     TwelveWordEntry(
         wrong = wrong,
@@ -192,34 +199,30 @@ private fun Working(title: String, body: String) {
 @Composable
 private fun Unreadable(flow: UpgradeFlow) {
     val n = flow.unreadable.size
-    Spacer(Modifier.height(40.dp))
-    HeroIcon(VaultIcons.Warning, tone = Tone.ERROR)
-    Spacer(Modifier.height(24.dp))
-    Title(if (n == 1) "1 item cannot be opened" else "$n items cannot be opened")
-    Body(
-        "The upgrade can continue without ${if (n == 1) "it" else "them"}; everything else comes across. If you stop, " +
-            "nothing has been changed and your vault stays as it is.",
-    )
-    Spacer(Modifier.height(20.dp))
-    PrimaryAction("Leave ${if (n == 1) "it" else "them"} out and continue", flow::leaveOutUnreadable)
-    QuietAction("Stop", flow::cancel)
+    StepPage(VaultIcons.Warning, if (n == 1) "1 item cannot be opened" else "$n items cannot be opened", Tone.ERROR, barred = true, actions = {
+        PrimaryAction("Leave ${if (n == 1) "it" else "them"} out and continue", flow::leaveOutUnreadable)
+        QuietAction("Stop", flow::cancel)
+    }) {
+        StepWords(
+            "The upgrade can continue without ${if (n == 1) "it" else "them"}; everything else comes across. If you stop, " +
+                "nothing has been changed and your vault stays as it is.",
+        )
+    }
 }
 
 @Composable
 private fun NoSpace(flow: UpgradeFlow) {
     val mb = { b: Long -> (b + 1_048_575) / 1_048_576 }
-    Spacer(Modifier.height(40.dp))
-    HeroIcon(VaultIcons.Warning, tone = Tone.ERROR)
-    Spacer(Modifier.height(24.dp))
-    Title("Not enough free space")
-    Body(
-        "The upgrade needs room for a second copy while it works: about ${mb(flow.neededBytes)} MB, and " +
-            "${mb(flow.availableBytes)} MB is free. Free up about ${mb(flow.neededBytes - flow.availableBytes)} MB " +
-            "on this phone, then try again. Nothing has been changed.",
-    )
-    Spacer(Modifier.height(20.dp))
-    PrimaryAction("Try again", flow::checkSpaceAgain)
-    QuietAction("Not now", flow::cancel)
+    StepPage(VaultIcons.Warning, "Not enough free space", Tone.ERROR, barred = true, actions = {
+        PrimaryAction("Try again", flow::checkSpaceAgain)
+        QuietAction("Not now", flow::cancel)
+    }) {
+        StepWords(
+            "The upgrade needs room for a second copy while it works: about ${mb(flow.neededBytes)} MB, and " +
+                "${mb(flow.availableBytes)} MB is free. Free up about ${mb(flow.neededBytes - flow.availableBytes)} MB " +
+                "on this phone, then try again. Nothing has been changed.",
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -235,29 +238,19 @@ private fun Running(flow: UpgradeFlow) {
 
 @Composable
 private fun Done(flow: UpgradeFlow, onTurnOnFingerprint: (() -> Unit)?) {
-    Spacer(Modifier.height(40.dp))
-    HeroIcon(VaultIcons.CheckCircle, tone = Tone.OK)
-    Spacer(Modifier.height(24.dp))
-    Title("Your vault is upgraded")
-    Body("Everything was copied and checked, and the old copy was removed.")
-    if (flow.fingerprintWasOn && onTurnOnFingerprint != null) {
-        Body("${com.cairnlabs.core.unlock.BiometricWords.now.unlock} is off for now. Turn it on again in Vault › Unlock and lock, or now.")
-        Spacer(Modifier.height(20.dp))
+    val offer = flow.fingerprintWasOn && onTurnOnFingerprint != null
+    StepPage(VaultIcons.CheckCircle, "Your vault is upgraded", Tone.OK, actions = {
         PrimaryAction("Open the vault", flow::openVault)
-        QuietAction("Open and turn on ${com.cairnlabs.core.unlock.BiometricWords.now.name}", { flow.openVault(); onTurnOnFingerprint() })
-    } else {
-        Spacer(Modifier.height(20.dp))
-        PrimaryAction("Open the vault", flow::openVault)
+        if (offer) QuietAction("Open and turn on ${com.cairnlabs.core.unlock.BiometricWords.now.name}", { flow.openVault(); onTurnOnFingerprint?.invoke() })
+    }) {
+        StepWords("Everything was copied and checked, and the old copy was removed.")
+        if (offer) StepWords("${com.cairnlabs.core.unlock.BiometricWords.now.unlock} is off for now. Turn it on again in Vault › Unlock and lock, or now.")
     }
 }
 
 @Composable
 private fun Failed(flow: UpgradeFlow) {
-    Spacer(Modifier.height(40.dp))
-    HeroIcon(VaultIcons.Warning, tone = Tone.ERROR)
-    Spacer(Modifier.height(24.dp))
-    Title("The upgrade stopped")
-    Body("Your vault is as it was. It will try again the next time you unlock.")
-    Spacer(Modifier.height(20.dp))
-    PrimaryAction("OK", flow::cancel)
+    StepPage(VaultIcons.Warning, "The upgrade stopped", Tone.ERROR, actions = { PrimaryAction("OK", flow::cancel) }) {
+        StepWords("Your vault is as it was. It will try again the next time you unlock.")
+    }
 }

@@ -34,6 +34,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -48,6 +49,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.cairnlabs.core.ui.theme.Brand
@@ -85,6 +87,12 @@ sealed interface CatPose {
      * how much of it (DESIGN.md principle 4).
      */
     data class CoveringEyes(val covering: Boolean) : CatPose
+
+    /**
+     * One of the eight approved moods on the orange circle (P36.5, `CatMoods.kt`). Ember only, and it takes
+     * **only a mood's name**: nothing about the vault, the area or what is typed.
+     */
+    data class Mood(val mood: CatMood) : CatPose
 }
 
 /** How far up the paws are: all the way over the eyes, or out of sight. */
@@ -171,6 +179,12 @@ private fun path(data: String): Path = PathParser().parsePathString(data).toPath
 internal class CatShapes {
     val leftEar = path("M27 47L28 19Q29 15 33 18L47 33Z")
     val rightEar = path("M73 47L72 19Q71 15 67 18L53 33Z")
+    val largeEars = listOf(leftEar, rightEar).map { ear ->
+        Path().apply {
+            addPath(ear)
+            transform(Matrix().apply { scale(EARS_LARGE, EARS_LARGE) })
+        }
+    }
     val closedEyes = path("M33 58Q40 63 47 58M53 58Q60 63 67 58")
     val body = path("M38 50C30 59 27 74 30 87Q31 91 37 91H63Q69 91 70 87C73 74 70 59 62 50Z")
     val tail = path("M66 85C80 84 83 92 71 93Q59 94.5 48 91.5")
@@ -179,6 +193,9 @@ internal class CatShapes {
     val sleepingTail = path("M96 66Q110 72 98 80Q80 84 58 80")
     val zees = path("M86.5 28.5H91.5L86.5 34H91.5M94.5 19.5H98L94.5 23.5H98")
 }
+
+/** How much larger [CatShapes.largeEars] are than the ears: past any size the head is drawn at. */
+private const val EARS_LARGE = 8f
 
 /** Where the tail leaves the body: it turns about this point. */
 private val TAIL_ROOT = Offset(66f, 85f)
@@ -194,7 +211,16 @@ private val GLOW_RINGS = listOf(
  * and holds still when the system's "Remove animations" setting is on.
  */
 @Composable
-fun Cat(pose: CatPose, modifier: Modifier = Modifier) {
+fun Cat(
+    pose: CatPose,
+    modifier: Modifier = Modifier,
+    /** P36.12: false leaves out the Ember disc of [CatPose.CoveringEyes], for the lock screen's door, which is one. */
+    disc: Boolean = true,
+) {
+    if (pose is CatPose.Mood) {
+        MoodCat(pose.mood, modifier.size(catSize(pose)))
+        return
+    }
     val shapes = remember { CatShapes() }
     val motion = if (pose != CatPose.Asleep && animationsOn()) movingCat() else STILL
     val lift by animateFloatAsState(
@@ -204,7 +230,8 @@ fun Cat(pose: CatPose, modifier: Modifier = Modifier) {
     )
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     Canvas(modifier.size(catSize(pose)).clearAndSetSemantics { }) {
-        val box = artBox(pose)
+        val bare = !disc && pose is CatPose.CoveringEyes
+        val box = if (bare) HEAD_BOX else artBox(pose)
         val scale = min(size.width / box.width, size.height / box.height)
         withTransform({
             translate((size.width - box.width * scale) / 2, (size.height - box.height * scale) / 2)
@@ -212,10 +239,11 @@ fun Cat(pose: CatPose, modifier: Modifier = Modifier) {
         }) {
             when (pose) {
                 CatPose.Face -> face(shapes, motion.blink(), lift = 0f)
-                is CatPose.CoveringEyes -> face(shapes, motion.blink(), lift)
+                is CatPose.CoveringEyes -> if (bare) head(shapes, motion.blink(), lift, to = Offset(32f, 36f), scale = 1f) else face(shapes, motion.blink(), lift)
                 is CatPose.Sitting -> sitting(shapes, pose.glance, motion)
                 is CatPose.Peeking -> peeking(shapes, pose.glance, motion)
                 CatPose.Asleep -> asleep(shapes, quiet)
+                is CatPose.Mood -> Unit // drawn by MoodCat above
             }
         }
     }
@@ -238,10 +266,14 @@ private fun DrawScope.headGlow(s: CatShapes, reach: Float, color: Color) {
 }
 
 private fun DrawScope.headFur(s: CatShapes) {
-    val line = Stroke(3f, join = StrokeJoin.Round)
-    for (ear in listOf(s.leftEar, s.rightEar)) {
-        drawPath(ear, FUR)
-        drawPath(ear, FUR, style = line)
+    // P36.12: Android 8 stretches a small path's picture under a scaled canvas, which leaves soft edges, so the ears are
+    // drawn from outlines made large, on a canvas shrunk by as much.
+    val line = Stroke(3f * EARS_LARGE, join = StrokeJoin.Round)
+    withTransform({ scale(1f / EARS_LARGE, 1f / EARS_LARGE, Offset.Zero) }) {
+        for (ear in s.largeEars) {
+            drawPath(ear, FUR)
+            drawPath(ear, FUR, style = line)
+        }
     }
     drawOval(FUR, Offset(22f, 33f), Size(56f, 48f))
 }
@@ -314,8 +346,16 @@ private fun DrawScope.face(s: CatShapes, blink: Float, lift: Float) {
         radius = 48f,
         center = Offset(50f, 50f),
     )
+    head(s, blink, lift, to = Offset(50f, 51f), scale = 0.86f)
+}
+
+/** The head alone, a little room round it. */
+private val HEAD_BOX = Size(64f, 72f)
+
+/** The head with its eyes, or its paws over them, its middle at [to]. */
+private fun DrawScope.head(s: CatShapes, blink: Float, lift: Float, to: Offset, scale: Float) {
     val up = lift.coerceIn(0f, 1f)
-    place(to = Offset(50f, 51f), scale = 0.86f, from = Offset(50f, 48f)) {
+    place(to = to, scale = scale, from = Offset(50f, 48f)) {
         headFur(s)
         eyes(Glance.AHEAD, blink, alpha = 1f - up)
         pawsOverEyes(lift)
@@ -427,14 +467,25 @@ internal fun EmptyState(
     rises: Boolean = true,
     /** A smaller cat and closer gaps, where something above leaves less room. */
     small: Boolean = false,
+    /** P36.14: closer still, on the shortest phones, with [shortCat] in place of the pose's own size. */
+    snug: Boolean = false,
+    shortCat: Dp? = null,
     actions: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     Column(modifier.widthIn(max = 480.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(if (rises) Modifier.riseIn(0) else Modifier) {
-            Cat(pose, if (small) Modifier.size(catSize(pose) * SMALL_CAT) else Modifier)
-            if (bubble != null) Bubble(bubble, Modifier.align(Alignment.TopEnd).offset(x = 26.dp, y = 14.dp))
+            Cat(
+                pose,
+                when {
+                    shortCat != null -> Modifier.size(shortCat)
+                    small || snug -> Modifier.size(catSize(pose) * SMALL_CAT)
+                    else -> Modifier
+                },
+            )
+            // A mood says it with its own props, and the bubble would cover its ears and z's.
+            if (bubble != null && pose !is CatPose.Mood) Bubble(bubble, Modifier.align(Alignment.TopEnd).offset(x = 26.dp, y = 14.dp))
         }
-        Spacer(Modifier.height(if (small) 8.dp else 20.dp))
+        Spacer(Modifier.height(if (snug) 4.dp else if (small) 8.dp else 20.dp))
         Column((if (rises) Modifier.riseIn(1) else Modifier).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 title,
@@ -448,16 +499,16 @@ internal fun EmptyState(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = 8.dp).widthIn(max = 320.dp),
+                    modifier = Modifier.padding(top = if (snug) 4.dp else 8.dp).widthIn(max = 320.dp),
                 )
             }
         }
         if (actions != null) {
-            Spacer(Modifier.height(if (small) 16.dp else 24.dp))
+            Spacer(Modifier.height(if (snug) 10.dp else if (small) 16.dp else 24.dp))
             Column(
                 (if (rises) Modifier.riseIn(2) else Modifier).fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(if (snug) 8.dp else 10.dp),
                 content = actions,
             )
         }

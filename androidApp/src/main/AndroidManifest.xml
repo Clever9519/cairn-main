@@ -77,13 +77,20 @@
           start it by their own filters, and nothing else changes for the caller.
           The merged-manifest check in androidApp/build.gradle.kts and DisguiseResourcesTest
           pin this shape.
+
+          density (P36.1, F4): the two screens of a foldable often differ in it. Without it here a fold recreated this
+          activity, and setup, which lives in memory only (rule 2), started again. Every screen is Compose and reads
+          the density again by itself.
+
+          keyboard, navigation, colorMode (P36.13): the same for a keyboard put on a tablet and for the other screen's colours.
+          Upright is only where it starts: ScreenTurning lets tablets and open foldables turn.
         -->
         <activity
             android:name="app.fl.Main"
             android:screenOrientation="portrait"
             android:exported="true"
             android:launchMode="singleTask"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|density|keyboard|navigation|colorMode"
             android:theme="@style/Theme.Cairn" />
 
         <!--

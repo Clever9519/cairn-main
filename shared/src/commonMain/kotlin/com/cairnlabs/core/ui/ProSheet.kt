@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -16,6 +17,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -29,13 +31,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberShapes
+import com.cairnlabs.core.ui.ember.emberUi
 import com.cairnlabs.core.imports.ImportModel
 import com.cairnlabs.core.limits.ItemAllowance
 import com.cairnlabs.core.limits.LimitKind
@@ -124,7 +132,7 @@ internal const val PRO_COPY_EMAIL = "Copy email"
 internal const val PRO_COPIED = "Copied"
 
 /** Where the offer is answered (P23.7; "for now", kept until a brand domain exists, D3). The one place it is written. */
-internal const val PRO_OFFER_ADDRESS = "cairn.support@example.com"
+internal const val PRO_OFFER_ADDRESS = SUPPORT_EMAIL
 
 /** Why the Pro sheet opened. */
 sealed interface ProReason {
@@ -249,6 +257,11 @@ internal fun proSheetContent(reason: ProReason, view: ProView, price: ProPrice):
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun ProSheet(reason: ProReason, onDismiss: () -> Unit) {
+    // P36.11: in the new look every place that opens this gets the full page.
+    if (emberUi()) {
+        ProPage(reason, onDismiss)
+        return
+    }
     val pro = LocalPro.current
     val view = proView()
     DisposableEffect(pro) {
@@ -348,9 +361,105 @@ internal fun ProSheet(reason: ProReason, onDismiss: () -> Unit) {
     }
 }
 
+/** The Pro page's heading and the line under it: the trial's own words when the owner asked, else why it opened. */
+internal fun paywallHeading(reason: ProReason, view: ProView, content: ProSheetContent): Pair<String, String?> =
+    if (reason is ProReason.None && view.status is ProStatus.Trial) StartText.priceTitle(view.status) to StartText.priceBody(view.status)
+    // Two sentences: the first is the heading.
+    else content.subtitle.split(". ", limit = 2).let { if (it.size == 2) "${it[0]}." to it[1] else it[0] to null }
+
+/** The page's buying button: Google Play's own price, or none. */
+internal fun payOnceLabel(price: ProPrice): String = if (price is ProPrice.Known) "Pay once, ${price.text}" else GET_PRO
+
+/** The line under the table: what the payment buys, or why the button has no price yet. */
+internal fun paywallNote(price: ProPrice): String = when (price) {
+    is ProPrice.Known -> "Yours for good. $NO_SUBSCRIPTION"
+    ProPrice.Loading -> PRO_PRICE_LOADING
+    ProPrice.Unavailable -> PRO_UNAVAILABLE
+}
+
+/**
+ * P36.11: the paywall as a full page (Ember). The same content, states and store rules as the sheet ([proSheetContent]):
+ * the store is connected for as long as the page is open, and the price is Play's (rule 3).
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun ProPage(reason: ProReason, onDismiss: () -> Unit) {
+    val pro = LocalPro.current
+    val view = proView()
+    DisposableEffect(pro) {
+        pro?.open()
+        onDispose { pro?.close() }
+    }
+    val price = pro?.price ?: ProPrice.Unavailable
+    val content = proSheetContent(reason, view, price)
+    val c = Ember.colors
+    var otherWays by remember { mutableStateOf(false) }
+    EmberFullPage(onClosed = onDismiss) { close ->
+        if (otherWays) OtherWaysSheet { otherWays = false }
+        val buy = {
+            if (reason is ProReason.TrialEnded) pro?.trialEndSeen()
+            pro?.buy()
+            Unit
+        }
+        val under: @Composable (String, Modifier) -> Unit = { text, modifier ->
+            Text(text, style = Ember.type.help, color = c.textSecondary, textAlign = TextAlign.Center, modifier = modifier.fillMaxWidth())
+        }
+        FullPageColumn(
+            title = PRO_TITLE,
+            onClose = close,
+            actions = {
+                pro?.message?.let { under(it, Modifier.padding(bottom = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }) }
+                if (content.closePrimary && content.close != null) PrimaryAction(content.close, close)
+                if (content.getPro) {
+                    if (content.closePrimary) QuietAction(payOnceLabel(price), buy, Modifier.fillMaxWidth(), enabled = content.getProEnabled)
+                    else PrimaryAction(payOnceLabel(price), buy, enabled = content.getProEnabled)
+                }
+                if (!content.closePrimary) content.close?.let { if (content.getPro) QuietAction(it, close, Modifier.fillMaxWidth()) else PrimaryAction(it, close) }
+                content.trial?.let { under(it, Modifier.padding(top = 8.dp)) }
+                androidx.compose.foundation.layout.FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                ) {
+                    if (content.restore) VaultTextButton(onClick = { pro?.restore() }) { Text(RESTORE_PURCHASE) }
+                    if (content.otherWays) VaultTextButton(onClick = { otherWays = true }) { Text(PRO_FOR_FREE) }
+                }
+            },
+        ) { tight ->
+            val (heading, body) = paywallHeading(reason, view, content)
+            PriceHero(heading, body, CatPose.Mood(CatMood.ON_GUARD), tight)
+            ProTable(content.rows, content.highlight)
+            content.state?.let { NoticeCard(it, Modifier.padding(top = 14.dp), tone = if (it == PRO_OWNED) Tone.OK else Tone.INFO) }
+            // The button says the price; a second, large one here made the page scroll (Owner, 2026-12-23).
+            if (content.price != null) under(paywallNote(price), Modifier.padding(top = 12.dp))
+            content.footer?.let { under(it, Modifier.padding(top = 4.dp)) }
+        }
+    }
+}
+
+/**
+ * The top of a price page (P36.16): the words, with the cat beside them, so that it takes no height of its own and the
+ * page fits one screen. With large text the words need the whole width, and the cat is left out.
+ */
+@Composable
+internal fun PriceHero(heading: String, body: String?, pose: CatPose?, tight: Boolean) {
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = if (tight) 12.dp else 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            PageHeading(heading, tight)
+            body?.let { Text(it, style = Ember.type.body.copy(fontSize = 15.sp, lineHeight = 21.sp), color = Ember.colors.textSecondary, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) }
+        }
+        if (pose != null && LocalDensity.current.fontScale <= HERO_CAT_MAX_FONT) Cat(pose, Modifier.size(if (tight) 72.dp else 92.dp))
+    }
+}
+
+private const val HERO_CAT_MAX_FONT = 1.15f
+
 /** The Free vs Pro table: two narrow columns; the row a gate asked for is marked and bold (P26.3, H1). */
 @Composable
-private fun ProTable(rows: List<ProRow>, highlight: ProBenefit?) {
+internal fun ProTable(rows: List<ProRow>, highlight: ProBenefit?) {
     val scheme = MaterialTheme.colorScheme
     // P26.10 (B1): the Pro column grows with the font, so "Unlimited" never splits mid-word at large text.
     val grow = (LocalDensity.current.fontScale - 1f).coerceIn(0f, 1f)
@@ -358,47 +467,67 @@ private fun ProTable(rows: List<ProRow>, highlight: ProBenefit?) {
     val proW = (84f + 64f * grow).dp
     // P26.11 (B11): from 1.5× text the widened columns would squeeze the names ("Disgui / sed"), so each row stacks.
     val stacked = LocalDensity.current.fontScale >= 1.5f
-    Surface(color = scheme.surfaceContainer, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
+    val ember = emberUi()
+    // P36.16, as the prototype: the Pro column is in the brand's orange (its text shade, readable on light too).
+    val proColor = if (ember) Ember.colors.coralText else scheme.primary
+    val freeColor = if (ember) Ember.colors.textSecondary else scheme.onSurfaceVariant
+    val markFill = if (ember) Ember.colors.surface3 else scheme.primary.copy(alpha = 0.12f)
+    Surface(
+        color = if (ember) Ember.colors.surface1 else scheme.surfaceContainer,
+        shape = if (ember) EmberShapes.Lg else MaterialTheme.shapes.large,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        val head = if (ember) Ember.type.meta.copy(fontWeight = FontWeight.SemiBold) else MaterialTheme.typography.labelMedium
         Column(Modifier.padding(vertical = 6.dp)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.weight(1f))
-                Text("Free", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.width(freeW))
-                Text("Pro", style = MaterialTheme.typography.labelMedium, color = scheme.primary, textAlign = TextAlign.Center, modifier = Modifier.width(proW))
+                Text("Free", style = head, color = freeColor, textAlign = TextAlign.Center, modifier = Modifier.width(freeW))
+                Text("Pro", style = head, color = proColor, textAlign = TextAlign.Center, modifier = Modifier.width(proW))
             }
             for (row in rows) {
                 val marked = highlight != null && row.benefit == highlight
                 val rowModifier = Modifier
                     .fillMaxWidth()
-                    .background(if (marked) scheme.primary.copy(alpha = 0.12f) else Color.Transparent)
+                    .background(if (marked) markFill else Color.Transparent)
                     .semantics(mergeDescendants = true) { }
-                    .padding(horizontal = 14.dp, vertical = 3.dp)
+                    .then(if (ember) Modifier.padding(horizontal = 14.dp, vertical = tableRowPadding(LocalPageHeight.current)) else Modifier.padding(horizontal = 14.dp, vertical = 3.dp))
                 val label = @Composable { modifier: Modifier ->
                     Text(
                         row.label,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = if (ember) Ember.type.meta.copy(fontSize = 13.sp, lineHeight = 17.sp) else MaterialTheme.typography.bodyMedium,
+                        color = if (ember) Ember.colors.textPrimary else Color.Unspecified,
                         fontWeight = if (marked) FontWeight.SemiBold else null,
                         modifier = modifier,
                     )
                 }
+                // Thin lines between the rows.
+                if (ember) Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(1.dp).background(Ember.colors.surface3))
                 if (stacked) {
                     // P26.11 (B11): at large text the name gets the full width, and its two cells sit under it.
                     Column(rowModifier) {
                         label(Modifier.fillMaxWidth())
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                            TableCell(row.free, scheme.onSurfaceVariant, Modifier.width(freeW))
-                            TableCell(row.pro, scheme.primary, Modifier.width(proW))
+                            TableCell(row.free, freeColor, Modifier.width(freeW))
+                            TableCell(row.pro, proColor, Modifier.width(proW))
                         }
                     }
                 } else {
                     Row(rowModifier, verticalAlignment = Alignment.CenterVertically) {
                         label(Modifier.weight(1f).padding(end = 8.dp))
-                        TableCell(row.free, scheme.onSurfaceVariant, Modifier.width(freeW))
-                        TableCell(row.pro, scheme.primary, Modifier.width(proW))
+                        TableCell(row.free, freeColor, Modifier.width(freeW))
+                        TableCell(row.pro, proColor, Modifier.width(proW))
                     }
                 }
             }
         }
     }
+}
+
+/** The table's rows sit closer on a short page, so that a price page still fits one screen, and wider on a tall one. */
+private fun tableRowPadding(page: Dp): Dp = when {
+    page < 720.dp -> 4.dp
+    page < 765.dp -> 6.dp
+    else -> 8.dp
 }
 
 @Composable
@@ -409,7 +538,7 @@ private fun TableCell(text: String, color: Color, modifier: Modifier) {
         } else {
             Text(
                 text,
-                style = MaterialTheme.typography.bodyMedium,
+                style = if (emberUi()) Ember.type.meta.copy(fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold) else MaterialTheme.typography.bodyMedium,
                 color = color,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
@@ -477,7 +606,8 @@ internal fun ProBanner(modifier: Modifier = Modifier) {
     var getPro by remember { mutableStateOf(false) }
     if (getPro) ProSheet(ProReason.None) { getPro = false }
     NoticeCard(
-        text,
+        // Ember: the card's own star says it once.
+        if (emberUi()) text.removePrefix("★ ") else text,
         modifier = modifier,
         tone = Tone.NEUTRAL,
         icon = VaultIcons.StarFilled,
@@ -547,7 +677,7 @@ internal fun proPillDescription(status: ProStatus): String =
     if (status is ProStatus.Trial) "Pro, ${trialDays(status.msLeft)} left" else "Pro"
 
 /** "7 days", "1 day": a started day counts as a day. */
-private fun trialDays(msLeft: Long): String {
+internal fun trialDays(msLeft: Long): String {
     val days = ((msLeft + ProRules.DAY_MS - 1) / ProRules.DAY_MS).coerceAtLeast(1)
     return if (days == 1L) "1 day" else "$days days"
 }

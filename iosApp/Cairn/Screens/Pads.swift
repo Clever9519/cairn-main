@@ -28,6 +28,48 @@ struct PinDots: View {
     }
 }
 
+/// P33.22: the circles while a new PIN is chosen: one for each digit, at least six, and a plus while more fit. One row
+/// that shrinks to the width, also with sixteen on a narrow phone. VoiceOver reads only the count.
+struct NewPinDots: View {
+    let count: Int
+    let circles: Int
+    let plus: Bool
+    let error: Bool
+    @State private var width: CGFloat = 0
+
+    var body: some View {
+        let marks = circles + (plus ? 1 : 0)
+        let full: CGFloat = CGFloat(marks) * 13 + CGFloat(max(0, marks - 1)) * 16
+        let scale: CGFloat = width > 0 ? min(1, width / full) : 1
+        Color.clear
+            .frame(maxWidth: .infinity)
+            .frame(height: 16)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .overlay { row(dot: 13 * scale, gap: 16 * scale) }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(count == 1 ? String("1 digit entered") : String("\(count) digits entered")))
+    }
+
+    private func row(dot: CGFloat, gap: CGFloat) -> some View {
+        let ink: Color = error ? Palette.rose : Color.primary
+        return HStack(spacing: gap) {
+            ForEach(0..<circles, id: \.self) { i in
+                Circle().strokeBorder(ink, lineWidth: 1.5)
+                    .background(Circle().fill(i < count ? ink : Color.clear))
+                    .frame(width: dot, height: dot)
+            }
+            if plus {
+                Image(systemName: "plus")
+                    .resizable()
+                    .fontWeight(.semibold)
+                    .foregroundStyle(error ? Palette.rose : Palette.muted)
+                    .frame(width: dot, height: dot)
+            }
+        }
+        .fixedSize()
+    }
+}
+
 /// The ten digit keys, Delete and OK. `pad.order` says which digit sits in each place (shuffled when that is on).
 struct PinPadView: View {
     let pad: PinPadModel
@@ -117,6 +159,8 @@ struct PatternPadView: View {
         let length = Int(pad.length)
         let error = pad.showError
         let touching = pad.touching
+        // Read here, not only inside the drawing: SwiftUI draws again for a state it has seen this view read.
+        let at = finger
         GeometryReader { space in
             let side = min(space.size.width, space.size.height)
             let cell = side / 3
@@ -128,7 +172,7 @@ struct PatternPadView: View {
             // Plain values only go into the drawing (its closure may run apart from this view).
             let dots = (0..<9).map(center)
             let path = trail.map(center)
-            let tip = touching ? finger : nil
+            let tip = touching ? at : nil
             let trailOn = showTrail
             let ink: Color = error ? Palette.rose : Palette.ember
             Canvas { context, _ in

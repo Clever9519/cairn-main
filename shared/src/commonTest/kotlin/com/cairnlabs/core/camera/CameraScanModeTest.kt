@@ -20,6 +20,8 @@ class CameraScanModeTest {
         override fun focusAt(x: Float, y: Float) {}
         override fun setMode(mode: CaptureMode) { modes += mode }
         override fun release() {}
+        var zoomSet: Float? = null
+        override fun setZoom(ratio: Float) { zoomSet = ratio }
 
         /** P34.3: the frame listener the model set, and each focus on the page before a shot. */
         var frames: ((ScanFrame) -> Unit)? = null
@@ -112,6 +114,66 @@ class CameraScanModeTest {
         assertEquals(0, m.saving)
         assertEquals(0, m.failed)
         assertContentEquals(ByteArray(8) { 3 }, scan.jpegs.single())
+    }
+
+    /** An engine that has opened and can zoom from 0.6 to 5. */
+    private fun opened() = engines.last().events.run {
+        onOpened()
+        onZoomRange(0.6f, 5f)
+    }
+
+    @Test
+    fun docScanUsesTheBackLensAtOneAndPhotoGetsItsOwnBack() {
+        val scan = FakeScan()
+        val m = model(scan)
+        opened()
+        m.switchLens()
+        opened()
+        m.zoomTo(2f)
+        m.selectScan()
+        assertEquals(Lens.BACK, m.lens)
+        assertEquals(1f, m.zoom)
+        opened()
+        assertNotNull(engines.last().frames, "the new lens's engine reads the frames")
+        m.zoomTo(3f) // a pinch still zooms
+        m.selectMode(CaptureMode.PHOTO)
+        assertEquals(Lens.FRONT, m.lens)
+        opened()
+        assertEquals(2f, m.zoom)
+        assertEquals(2f, engines.last().zoomSet)
+        assertNull(engines.last().frames)
+    }
+
+    @Test
+    fun leavingDocScanForVideoOnTheSameLensPutsTheZoomBack() {
+        val m = model(FakeScan())
+        opened()
+        m.zoomTo(0.6f)
+        m.selectScan()
+        assertEquals(1f, m.zoom)
+        val engine = engines.last()
+        m.selectMode(CaptureMode.VIDEO)
+        assertEquals(0.6f, m.zoom)
+        assertEquals(0.6f, engine.zoomSet)
+        assertEquals(1, engines.size, "nothing was reopened")
+    }
+
+    @Test
+    fun aPhoneWithOnlyAFrontCameraStillScans() {
+        val m = CameraModel(
+            permission,
+            hasLens = { it == Lens.FRONT },
+            newEngine = { _, events -> FakeEngine(events).also { engines += it } },
+            save = { _, done -> done(null) },
+            scan = FakeScan(),
+        )
+        m.start()
+        opened()
+        m.selectScan()
+        assertTrue(m.scanning)
+        assertEquals(Lens.FRONT, m.lens)
+        m.selectMode(CaptureMode.PHOTO)
+        assertEquals(Lens.FRONT, m.lens)
     }
 
     @Test

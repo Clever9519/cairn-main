@@ -1,26 +1,49 @@
 package com.cairnlabs.core.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.cairnlabs.core.files.FilesTabModel
 import com.cairnlabs.core.files.FolderRow
 import com.cairnlabs.core.format.Album
 import com.cairnlabs.core.format.ObjectId
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberChevron
+import com.cairnlabs.core.ui.ember.EmberMotion
+import com.cairnlabs.core.ui.ember.EmberSmallPill
+import com.cairnlabs.core.ui.ember.EmberTint
+import com.cairnlabs.core.ui.ember.EmberTintCircle
+import com.cairnlabs.core.ui.ember.GroupPos
+import com.cairnlabs.core.ui.ember.emberPress
+import com.cairnlabs.core.ui.ember.emberUi
 import com.cairnlabs.core.ui.theme.VaultIcons
+import com.cairnlabs.core.ui.ember.groupShape as emberGroupShape
 
 /**
  * Folders on the Files tab (P20.4): albums for files (manifest schema 7, Album field 5). The same shapes as albums on
@@ -62,7 +85,15 @@ internal fun groupShape(index: Int, count: Int): Shape {
 /** "Folders" over the folder rows, with the button that makes one. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun FoldersHeader(onNew: () -> Unit, modifier: Modifier = Modifier) {
+internal fun FoldersHeader(onNew: () -> Unit, modifier: Modifier = Modifier, count: Int? = null) {
+    if (emberUi()) {
+        // Ember: the section title with its count, and a small outlined pill; with large text the pill wraps under it.
+        FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
+            EmberLibraryHeader("Folders", count)
+            EmberSmallPill("New folder", onNew, Modifier.padding(top = 12.dp))
+        }
+        return
+    }
     // With large text the button moves under the label instead of squeezing it.
     FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
         GroupLabel("Folders")
@@ -72,7 +103,11 @@ internal fun FoldersHeader(onNew: () -> Unit, modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun FolderRowCard(row: FolderRow, shape: Shape, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun FolderRowCard(row: FolderRow, shape: Shape, onClick: () -> Unit, modifier: Modifier = Modifier, pos: GroupPos = GroupPos.Single) {
+    if (emberUi()) {
+        EmberFolderRow(row, pos, onClick, modifier)
+        return
+    }
     Surface(shape = shape, modifier = modifier.fillMaxWidth()) {
         // P26.6 (M7): a starter folder keeps its own icon and tint (known by its name); the rest are the orange folder.
         val starter = com.cairnlabs.core.files.StarterFolders.of(row.folder)
@@ -84,6 +119,79 @@ internal fun FolderRowCard(row: FolderRow, shape: Shape, onClick: () -> Unit, mo
             end = RowEnd.Chevron,
             onClick = onClick,
         )
+    }
+}
+
+/* ---- Ember (Android only): grouped rows, section titles and tints shared by Audio and Files ---- */
+
+/**
+ * Ember: one row of a grouped list (components.md 7): surface1, 16 dp outer corners and 4 dp where rows meet, stacked
+ * 2 dp apart by the list. [selected] fills it with surface4, as a picked row.
+ */
+@Composable
+internal fun EmberLibraryCard(
+    pos: GroupPos,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    /** The whole card shrinks a little while pressed (Ember's press); off where the card holds controls of its own. */
+    pressable: Boolean = true,
+    content: @Composable () -> Unit,
+) {
+    val c = Ember.colors
+    val fill by animateColorAsState(if (selected) c.surface4 else c.surface1, EmberMotion.quick(), label = "row fill")
+    Box(modifier.fillMaxWidth().emberPress(enabled = pressable, pressed = 0.98f).clip(emberGroupShape(pos)).background(fill)) { content() }
+}
+
+/**
+ * Ember: a section title with its count in tertiary grey ("Today 3"), on the list's 16 dp keyline. The list puts
+ * 2 dp between items, so this is 24 dp under what is above it and 12 dp over its rows.
+ */
+@Composable
+internal fun EmberLibraryHeader(title: String, count: Int? = null, modifier: Modifier = Modifier) {
+    val c = Ember.colors
+    Row(modifier.padding(top = 22.dp, bottom = 10.dp), verticalAlignment = Alignment.Bottom) {
+        Text(title, style = Ember.type.sectionTitle, color = c.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        if (count != null) {
+            Spacer(Modifier.width(6.dp))
+            Text(count.toString(), style = Ember.type.count.copy(fontFeatureSettings = "tnum"), color = c.textTertiary, modifier = Modifier.padding(bottom = 1.dp))
+        }
+    }
+}
+
+/** Ember: a starter folder's tint circle, as its row's tone (yellow ID card, pink heart, green cash, blue briefcase). */
+@Composable
+internal fun emberStarterTint(starter: com.cairnlabs.core.files.StarterFolder): EmberTint {
+    val c = Ember.colors
+    return when (starter) {
+        com.cairnlabs.core.files.StarterFolder.IDS -> c.tints.amber
+        com.cairnlabs.core.files.StarterFolder.HEALTH -> EmberTint(c.danger.copy(alpha = 0.16f), c.danger)
+        com.cairnlabs.core.files.StarterFolder.MONEY -> c.tints.green
+        com.cairnlabs.core.files.StarterFolder.WORK -> c.tints.blue
+    }
+}
+
+/** Ember: a folder as a grouped row: its tinted circle, name, count and a chevron (it opens inside the tab). */
+@Composable
+private fun EmberFolderRow(row: FolderRow, pos: GroupPos, onClick: () -> Unit, modifier: Modifier) {
+    val c = Ember.colors
+    val starter = com.cairnlabs.core.files.StarterFolders.of(row.folder)
+    EmberLibraryCard(pos, modifier) {
+        Row(
+            Modifier.fillMaxWidth()
+                .clickable(role = Role.Button, onClick = onClick)
+                .heightIn(min = 72.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            EmberTintCircle(starter?.let(::starterIcon) ?: VaultIcons.Folder, starter?.let { emberStarterTint(it) } ?: c.tints.coral)
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(row.folder.name, style = Ember.type.listTitle, color = c.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(countOf(row.count, "file"), style = Ember.type.meta, color = c.textSecondary, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            EmberChevron()
+        }
     }
 }
 

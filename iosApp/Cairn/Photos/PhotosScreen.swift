@@ -17,6 +17,7 @@ struct PhotosScreen: View {
     let onDeleted: () -> Void
 
     @Environment(\.horizontalSizeClass) private var widthClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selecting = false
     @State private var columns = 3
     @State private var searchText = ""
@@ -51,11 +52,18 @@ struct PhotosScreen: View {
                 if !inAlbum && !selecting, let card = tab.backupCard {
                     BackupCard(card: card, onOpen: { tab.openBackup() }, onClose: { tab.closeBackupCard() })
                 }
+                if !inAlbum && !selecting && !searching && searchText.isEmpty {
+                    GetStartedCard(
+                        guide: tab.guide, watch: watch,
+                        covered: viewing != nil || addToAlbum != nil || shareKeys != nil
+                    )
+                }
                 if let line = tab.importLine {
                     ImportCard(tab: tab, watch: watch, line: line)
                 }
                 if empty != IosEmpty.notEmpty {
-                    emptyView(empty)
+                    // Not while photos are still coming in: the page is not empty for long.
+                    if !tab.importing { emptyView(empty) }
                 } else {
                     ForEach(months, id: \.key) { month in
                         MonthHeader(tab: tab, watch: watch, month: month, selecting: selecting)
@@ -72,6 +80,7 @@ struct PhotosScreen: View {
                 }
                 Color.clear.frame(height: 80)
             }
+            .animation(reduceMotion ? nil : .snappy, value: tab.guide.open)
             .coordinateSpace(.named(photosGridSpace))
             .gesture(SelectPan(enabled: selecting, space: photosGridSpace, scroller: scroller) { point, state in dragSelect(point, state) })
         }
@@ -313,20 +322,27 @@ struct PhotosScreen: View {
     @ViewBuilder
     private func emptyView(_ empty: IosEmpty) -> some View {
         if empty == IosEmpty.emptyVault {
-            EmptyMessage(title: W.EMPTY_VAULT, line: W.EMPTY_VAULT_LINE, button: W.IMPORT, action: { tab.importPhotos() })
+            // No button: Camera and Import float below.
+            EmptyMessage(title: W.EMPTY_VAULT, line: W.EMPTY_VAULT_LINE, mood: CatMood.sayCheese)
         } else if empty == IosEmpty.emptyAlbum {
-            EmptyMessage(title: W.EMPTY_ALBUM, line: W.EMPTY_ALBUM_LINE, button: W.IMPORT, action: { tab.importPhotos() })
+            EmptyMessage(title: W.EMPTY_ALBUM, line: W.EMPTY_ALBUM_LINE, mood: CatMood.sayCheese)
         } else if empty == IosEmpty.inAlbums {
-            EmptyMessage(title: W.IN_ALBUMS, line: W.IN_ALBUMS_LINE, button: W.SHOW_EVERYTHING, action: { tab.setShow(index: 0) })
+            EmptyMessage(
+                title: W.IN_ALBUMS, line: W.IN_ALBUMS_LINE, mood: CatMood.sayCheese,
+                button: W.SHOW_EVERYTHING, action: { tab.setShow(index: 0) }
+            )
         } else if empty == IosEmpty.noFavourites {
-            EmptyMessage(title: W.NO_FAVOURITES, line: W.NO_FAVOURITES_LINE, button: W.SHOW_EVERYTHING, action: { tab.clearFilter() })
+            EmptyMessage(
+                title: W.NO_FAVOURITES, line: W.NO_FAVOURITES_LINE, mood: CatMood.nothingFound,
+                button: W.SHOW_EVERYTHING, action: { tab.clearFilter() }
+            )
         } else if empty == IosEmpty.nothingMatches {
-            EmptyMessage(title: W.NOTHING_MATCHES, button: W.CLEAR_SEARCH, action: {
+            EmptyMessage(title: W.NOTHING_MATCHES, mood: CatMood.nothingFound, button: W.CLEAR_SEARCH, action: {
                 searchText = ""
                 tab.setSearch(text: "")
             })
         } else {
-            EmptyMessage(title: W.NO_FIT, button: W.SHOW_EVERYTHING, action: { tab.clearFilter() })
+            EmptyMessage(title: W.NO_FIT, mood: CatMood.nothingFound, button: W.SHOW_EVERYTHING, action: { tab.clearFilter() })
         }
     }
 }

@@ -56,7 +56,14 @@ struct PhotosHome: View {
                 if let notes { NotesScreen(gallery: gallery, box: notes) } else { Color.clear }
             }
             Tab(V.TITLE, systemImage: "lock.shield", value: 4) {
-                if let vault { VaultScreen(gallery: gallery, box: vault, asksForLockPage: gallery.asksForLockPage, asksForBackupPage: gallery.asksForBackupPage) } else { Color.clear }
+                if let vault {
+                    VaultScreen(
+                        gallery: gallery, box: vault, asksForLockPage: gallery.asksForLockPage,
+                        asksForBackupPage: gallery.asksForBackupPage, asksForWordsPage: gallery.asksForWordsPage
+                    )
+                } else {
+                    Color.clear
+                }
             }
         }
         .onChange(of: gallery.tabIndex, initial: true) { _, now in show(Int(now)) }
@@ -217,16 +224,36 @@ struct ThumbView: View {
     }
 }
 
-/// The asleep cat, a title, a line and an optional button: an empty grid.
+/// P33.22: the cat on an empty page: 140 points, 100 on a short phone, none at accessibility text sizes.
+struct EmptyCat: View {
+    let mood: CatMood
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        if !textSize.isAccessibilitySize {
+            let side: CGFloat = shortScreen ? 100 : 140
+            MoodCat(mood: mood).frame(width: side, height: side)
+        }
+    }
+
+    private var shortScreen: Bool {
+        let scenes = UIApplication.shared.connectedScenes
+        let height = scenes.compactMap { ($0 as? UIWindowScene)?.screen.bounds.height }.first
+        return (height ?? 800) < 700
+    }
+}
+
+/// An empty page: the cat, a title, a line and at most one button.
 struct EmptyMessage: View {
     let title: String
     var line: String? = nil
+    let mood: CatMood
     var button: String? = nil
     var action: () -> Void = {}
 
     var body: some View {
         VStack(spacing: 12) {
-            Cat(pose: .asleep).frame(width: 120, height: 84)
+            EmptyCat(mood: mood)
             Text(title).font(.title3.weight(.semibold)).multilineTextAlignment(.center)
             if let line {
                 Text(line).font(.subheadline).foregroundStyle(Palette.muted).multilineTextAlignment(.center)

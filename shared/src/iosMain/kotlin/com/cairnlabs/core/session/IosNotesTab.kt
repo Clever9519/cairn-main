@@ -318,13 +318,14 @@ class IosNoteEditor internal constructor(
     private var kept by mutableStateOf(false)
     private var closed = false
     private val pictures = host.newSwiftGallery(vault)
+    private val area = vault.area
     private val model = host.newNoteEditor(
         vault, item, kind,
         onSaved = {
             kept = true
             onSaved()
         },
-        onLost = { host.nav.notice = noteProblemText(NoteProblem.LOCKED) },
+        onLost = { host.nav.sayLate(area, noteProblemText(NoteProblem.LOCKED)) },
     )
 
     /** What was in the vault before a camera, a recorder, a scan or an import was opened for this note. */

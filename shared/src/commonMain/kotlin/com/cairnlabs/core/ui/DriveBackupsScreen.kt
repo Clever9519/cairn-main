@@ -1,5 +1,6 @@
 package com.cairnlabs.core.ui
 
+import com.cairnlabs.core.ui.ember.EmberBarButtons
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +36,8 @@ import com.cairnlabs.core.backup.drive.DriveBackupKind
 import com.cairnlabs.core.backup.drive.DriveBackupRow
 import com.cairnlabs.core.backup.drive.DriveBackupsModel
 import com.cairnlabs.core.backup.drive.DriveBackupsProblem
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.emberUi
 import com.cairnlabs.core.ui.theme.VaultIcons
 
 internal const val DRIVE_BACKUPS_TITLE = "Backups on Google Drive"
@@ -79,12 +82,17 @@ fun DriveBackupsScreen(model: DriveBackupsModel, now: () -> Long, onBack: () -> 
     ) {
         LargeFlexibleTopAppBar(
             title = { Text(DRIVE_BACKUPS_TITLE) },
-            navigationIcon = { VaultIconButton(onClick = onBack) { Icon(VaultIcons.ArrowBack, contentDescription = "Back") } },
+            navigationIcon = { EmberBarButtons { VaultIconButton(onClick = onBack) { Icon(VaultIcons.ArrowBack, contentDescription = "Back") } }},
             scrollBehavior = appBar,
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface,
-                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-            ),
+            colors = if (emberUi()) {
+                // Ember: the title sits on the canvas; no fill when the page scrolls under it.
+                TopAppBarDefaults.topAppBarColors(containerColor = Ember.colors.bg, scrolledContainerColor = Ember.colors.bg)
+            } else {
+                TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                )
+            },
         )
         Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
             Column(

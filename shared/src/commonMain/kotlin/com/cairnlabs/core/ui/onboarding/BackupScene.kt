@@ -78,19 +78,24 @@ internal fun BackupScene(t: () -> Float, cat: Boolean, modifier: Modifier = Modi
     val s = remember { BackupShapes() }
     val text = rememberTextMeasurer()
     val family = MaterialTheme.typography.labelLarge.fontFamily
+    val palette = LocalScenePalette.current
     Canvas(modifier.semantics { contentDescription = BACKUP_DESCRIPTION }) {
+        scene = palette
         inViewBox(BACKUP_WIDTH, 430f) { withTransform({ translate(-BACKUP_LEFT, 0f) }) { draw(s, images, text, family, t(), cat) } }
     }
 }
 
+/** The palette of the drawing under way: set as each frame starts, read by the parts below (all on one thread). */
+private var scene: ScenePalette = WEB_SCENE
+
 private fun DrawScope.draw(s: BackupShapes, images: OnboardingImages?, text: TextMeasurer, family: FontFamily?, t: Float, cat: Boolean) {
     val dashes = Stroke(4f, cap = StrokeCap.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(1f, 11f)))
-    drawPath(s.way1, WebColors.onEmber, alpha = BackupTimeline.way1.at(t), style = dashes)
-    drawPath(s.way2, WebColors.onEmber, alpha = BackupTimeline.way2.at(t), style = dashes)
+    drawPath(s.way1, scene.onGround, alpha = BackupTimeline.way1.at(t), style = dashes)
+    drawPath(s.way2, scene.onGround, alpha = BackupTimeline.way2.at(t), style = dashes)
     lostPhone(s, t)
     disc(s, t)
     val cap = { i: Int, label: String, x: Float, y: Float ->
-        caption(text, label, x, y, 18f, WebColors.onEmber, family, BackupTimeline.captions[i].at(t))
+        caption(text, label, x, y, 18f, scene.onGround, family, BackupTimeline.captions[i].at(t))
     }
     cap(0, "Encrypted backup", 230f, 154f)
     words(t)
@@ -137,8 +142,8 @@ private fun DrawScope.disc(s: BackupShapes, t: Float) {
         drawCircle(WebColors.night, 50f, centre)
         drawCircle(WebColors.night2, 40f, centre)
         drawCircle(WebColors.nightRule, 40f, centre, style = Stroke(2f))
-        drawPath(s.shackle, WebColors.ember, style = Stroke(6.5f, cap = StrokeCap.Round))
-        roundRect(WebColors.ember, rectOf(210f, 76f, 40f, 30f), 7f)
+        drawPath(s.shackle, scene.accent, style = Stroke(6.5f, cap = StrokeCap.Round))
+        roundRect(scene.accent, rectOf(210f, 76f, 40f, 30f), 7f)
         drawPath(s.hole, WebColors.night, style = Stroke(5f, cap = StrokeCap.Round))
     }
 }
@@ -182,8 +187,8 @@ private fun DrawScope.newPhone(s: BackupShapes, images: OnboardingImages?, text:
         val tick = BackupTimeline.tick.at(t)
         if (tick > 0f) {
             withTransform({ scale(tick, tick, Offset(397f, 310f)) }) {
-                drawCircle(WebColors.ember, 21f, Offset(397f, 310f))
-                drawPath(s.tick, WebColors.onEmber, style = Stroke(5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawCircle(scene.accent, 21f, Offset(397f, 310f))
+                drawPath(s.tick, scene.onAccent, style = Stroke(5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
         }
         caption(text, "Everything’s back", 397f, 356f, 14f, WebColors.cream, family, BackupTimeline.done.at(t))

@@ -6,7 +6,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.cairnlabs.core.DECOY_NOT_SET_UP
 import com.cairnlabs.core.IosAppHost
-import com.cairnlabs.core.backup.BackupReminder
 import com.cairnlabs.core.engine.v2.UnlockedVaultV2
 import com.cairnlabs.core.format.ObjectId
 import com.cairnlabs.core.history.HistoryKind
@@ -19,10 +18,8 @@ import com.cairnlabs.core.settings.AppSettings
 import com.cairnlabs.core.settings.ProtectionInfo
 import com.cairnlabs.core.storage.DuplicateGroup
 import com.cairnlabs.core.storage.StorageModel
-import com.cairnlabs.core.ui.StatusAction
-import com.cairnlabs.core.ui.Tone
+import com.cairnlabs.core.ui.IphoneBackupCard
 import com.cairnlabs.core.ui.VaultFact
-import com.cairnlabs.core.ui.VaultHeader
 import com.cairnlabs.core.ui.VaultWords
 import com.cairnlabs.core.ui.countOf
 import com.cairnlabs.core.ui.duplicateKindName
@@ -32,12 +29,12 @@ import com.cairnlabs.core.ui.formatDate
 import com.cairnlabs.core.ui.formatTime
 import com.cairnlabs.core.ui.historyDays
 import com.cairnlabs.core.ui.iphoneAboutFacts
+import com.cairnlabs.core.ui.iphoneBackupCard
 import com.cairnlabs.core.ui.localOffsetMs
 import com.cairnlabs.core.ui.movedCopiesText
 import com.cairnlabs.core.ui.storageBar
 import com.cairnlabs.core.ui.storageItemsLine
 import com.cairnlabs.core.ui.storageParts
-import com.cairnlabs.core.ui.vaultStatus
 import com.cairnlabs.core.unlock.FingerprintSetup
 import com.cairnlabs.core.unlock.UnlockKind
 
@@ -58,6 +55,9 @@ class IosVaultTab internal constructor(private val host: IosAppHost, private val
 
     /** P33.14a: the Backup and Recovery page, and what the card says about it. */
     val backup = IosBackup(host, vault)
+
+    /** P33.22: the Help and Privacy page. It reads nothing from the vault, so it is the same in every area. */
+    val help = IosHelp(host) { open }
     private val open: Boolean get() = !closed && !vault.isLocked
 
     /** The tab came back, or one of its pages closed: everything is read again. */
@@ -68,11 +68,13 @@ class IosVaultTab internal constructor(private val host: IosAppHost, private val
         kind = host.unlockKind()
         storage.load()
         readFaceId()
+        backup.forgetFirst()
         backup.refresh()
     }
 
     fun watched(): Any? {
         backup.watched()
+        help.watched()
         version; settings; kind; protection; storage.report; faceIdOn; faceIdBusy; faceIdProblem; faceIdOpensHere; working; failed; notSaved; decoyNotice
         return null
     }
@@ -88,50 +90,16 @@ class IosVaultTab internal constructor(private val host: IosAppHost, private val
 
     // ---- The status card and the rows ----
 
-    private fun lastBackupAt(): Long = maxOf(vault.manifest.lastBackupAt, host.lastAutoBackupAt(vault))
-
-    private fun status() = vaultStatus(
-        VaultHeader(
-            items = vault.items.size,
-            lastBackup = BackupReminder.lastBackupText(lastBackupAt(), host.nowMillis()),
-            autoBackup = backup.folderLine,
-            wordsSaved = vault.wordsSaved,
-            backedUp = lastBackupAt() > 0L,
-        ),
-    )
-
     private inline fun <T> shown(gone: T, read: () -> T): T {
         version
         return if (open) read() else gone
     }
 
-    /** The last copy to the folder did not work: the card says so before anything else but unsaved words. */
-    private val behind: Boolean get() = vault.wordsSaved && backup.folderFails
+    /** P33.22: the card says what the Backup page's ring says, with its cat, from the same [IosBackup.top]. Read it once for each drawing. */
+    val card: IphoneBackupCard get() = shown(null) { iphoneBackupCard(backup.top) } ?: iphoneBackupCard(com.cairnlabs.core.ui.IphoneBackupTop.GONE)
 
-    val statusTitle: String get() = shown("") { if (behind) VaultWords.NOT_UP_TO_DATE else status().headline }
-    // This app has no Google Drive copy yet (P33.14b).
-    val statusLine: String get() = shown("") { if (behind) backup.folderLine.orEmpty() else status().sub.replace("to Drive or a folder", "to a folder") }
-    val statusSealed: Boolean get() = shown(false) { !behind && status().sealed }
-    val statusWarns: Boolean get() = shown(false) { behind || status().tone == Tone.WARN }
-
-    /** The card's one button, or null when there is no step to take. */
-    val statusButton: String?
-        get() = shown(null) {
-            when {
-                statusBacksUp -> if (backup.backingUp) null else VaultWords.BACK_UP_NOW
-                behind -> VaultWords.CHOOSE_FOLDER_AGAIN
-                else -> status().button?.let { com.cairnlabs.core.ui.iphoneCase(it) }
-            }
-        }
-
-    /** The card's button starts a backup; it opens a page otherwise. */
-    val statusBacksUp: Boolean get() = shown(false) { vault.wordsSaved && backup.folderOn && !backup.folderGone }
-
-    /** The card's button saves the recovery words. */
-    val statusSavesWords: Boolean get() = shown(false) { status().action == StatusAction.SAVE_WORDS }
-
-    /** "Not saved" or "On" beside Backup and Recovery, or null. */
-    val backupValue: String? get() = shown(null) { if (!vault.wordsSaved) VaultWords.WORDS_NOT_SAVED else if (backup.folderOn) VaultWords.ON else null }
+    /** "On" or "Off" beside Backup and Recovery; the card above says the rest. */
+    val backupValue: String get() = if (backup.folderOn) VaultWords.ON else VaultWords.OFF
 
     /** "PIN, Face ID". */
     val lockValue: String

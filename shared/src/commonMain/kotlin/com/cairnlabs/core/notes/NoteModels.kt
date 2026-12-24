@@ -15,19 +15,92 @@ import com.cairnlabs.core.format.NoteKind
 import com.cairnlabs.core.format.NotePayload
 import com.cairnlabs.core.format.NotePayloadCodec
 import com.cairnlabs.core.format.ObjectId
+import com.cairnlabs.core.gallery.ItemChoice
 import com.cairnlabs.core.io.ByteSource
 
+/** The order of the Notes view (P36.7). [label] is the menu's line, [short] the word on the button. */
+enum class NotesSort(val label: String, val short: String) {
+    LAST_EDITED("Last edited first", "Last edited"),
+    OLDEST("Oldest first", "Oldest"),
+    NAME("Name, A to Z", "Name"),
+}
+
+/** What the Notes view shows (P36.7), one at a time, as on Photos. */
+enum class NotesShow(val label: String) {
+    ALL("All notes"),
+    CHECKLISTS("Checklists"),
+    WITH_ATTACHMENTS("With attachments"),
+    ;
+
+    /** An attachment counts as it does on the note's card. */
+    fun admits(note: ItemV2): Boolean = when (this) {
+        ALL -> true
+        CHECKLISTS -> note.noteKind == NoteKind.CHECKLIST
+        WITH_ATTACHMENTS -> note.linkedIds.isNotEmpty()
+    }
+}
+
 /**
- * The Notes tab's list (P18.3): every note, most recently edited first, from
- * the index alone (title, preview and kind, spec §6.3): no note is opened to
- * list it. Main thread.
+ * The order and filter of the Notes view while the vault is open (P36.7). **Memory only**: never in the index, a
+ * setting or a file. The app keeps it in `GalleryView`, which is made again at every lock, so each unlock starts fresh.
  */
-class NotesLibrary(private val vault: UnlockedVaultV2) {
-    /** The notes shown: all of them, or those the search finds. */
+class NotesView {
+    var sort by mutableStateOf(NotesSort.LAST_EDITED)
+    var show by mutableStateOf(NotesShow.ALL)
+
+    fun reset() {
+        sort = NotesSort.LAST_EDITED
+        show = NotesShow.ALL
+    }
+}
+
+/**
+ * The Notes tab's list (P18.3): every note, most recently edited first unless
+ * another order is chosen (P36.7), from the index alone (title, preview and
+ * kind, spec §6.3): no note is opened to list it. Main thread.
+ */
+class NotesLibrary(
+    private val vault: UnlockedVaultV2,
+    /** The order and the filter (P36.7); the app keeps one per open vault. */
+    private val view: NotesView = NotesView(),
+) {
+    /** What is chosen (P36.7), always among [notes]. An edit gives a note a new id, so an edited note leaves the choice. */
+    val choice = ItemChoice()
+
+    /** The chosen notes, in the list's order. */
+    val chosenItems: List<ItemV2> get() = notes.filter { it.id in choice }
+
+    fun selectAll() = choice.all(notes.map { it.id })
+
+    /** The order (P36.7). It holds in a search too, as on Photos. */
+    val sort: NotesSort get() = view.sort
+
+    /** The filter (P36.7). */
+    val show: NotesShow get() = view.show
+
+    fun setSort(sort: NotesSort) {
+        if (view.sort == sort) return
+        view.sort = sort
+        refresh()
+    }
+
+    fun setShow(show: NotesShow) {
+        if (view.show == show) return
+        view.show = show
+        refresh()
+    }
+
+    /** The vault locked (P36.7): the choice, the order and the filter go at once. */
+    fun locked() {
+        choice.clear()
+        view.reset()
+    }
+
+    /** The notes shown: all of them, or those the filter and the search find. */
     var notes by mutableStateOf<List<ItemV2>>(emptyList())
         private set
 
-    /** How many notes there are before the search (P16.3): tells "none yet" from "nothing matches". */
+    /** How many notes there are before the filter and the search (P16.3): tells "none yet" from "nothing matches". */
     var total by mutableStateOf(0)
         private set
 
@@ -48,10 +121,22 @@ class NotesLibrary(private val vault: UnlockedVaultV2) {
         if (vault.isLocked) return
         val all = notesOf(vault.items)
         total = all.size
-        notes = all.filter { ItemSearch.matches(it, terms) }
+        val wanted = all.filter { view.show.admits(it) && ItemSearch.matches(it, terms) }
+        notes = when (view.sort) {
+            NotesSort.LAST_EDITED -> wanted
+            NotesSort.OLDEST -> wanted.reversed()
+            // A note with no words goes last. Equal names stay last edited first (the sort is stable).
+            NotesSort.NAME -> wanted.sortedWith(compareBy({ nameOf(it).isEmpty() }, { nameOf(it).lowercase() }))
+        }
+        choice.keepOnly(notes.mapTo(HashSet()) { it.id })
     }
 
     companion object {
+        /** What a note is sorted by: its title, or its first words (a checklist's first item without its box). */
+        fun nameOf(note: ItemV2): String = note.title.trim().ifEmpty {
+            note.preview.lineSequence().map { it.trimStart('\u2610', '\u2611', ' ').trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
+        }
+
         /**
          * Notes and checklists, newest edit first (an edit is a new item, so `added_at` is when it was last edited).
          * P18.10: journal entries are only in Journal, and records (`note_kind` 4, no longer made) show nowhere.
@@ -316,6 +401,20 @@ class NoteEditorModel(
     }
 
     /**
+     * [close] from beside the note (P36.13: a wide window's list and tabs, which stay in reach while it saves): what was
+     * typed during the save is saved too before [then]. Not run if the save failed or the vault locked meanwhile.
+     */
+    fun closeFully(locked: () -> Boolean, then: () -> Unit) {
+        close {
+            when {
+                locked() -> Unit
+                changed -> closeFully(locked, then)
+                else -> then()
+            }
+        }
+    }
+
+    /**
      * Leaving the app: saves now if it changed. [onSettled] runs on the worker
      * once the save is done or failed, so the host may wait for it. Returns
      * false, and never calls it, if there was nothing to save.
@@ -324,6 +423,44 @@ class NoteEditorModel(
         if (saving || !changed) return false
         save(onDone = {}, onSettled = onSettled)
         return true
+    }
+
+    /** Something here is not in the vault yet: a save is due, or still running. */
+    val unsaved: Boolean get() = saving || changed
+
+    /** The vault is about to lock and this note is being saved for it ([saveForLock]): its screen may go, its text stays until the lock. */
+    var savingForLock = false
+        private set
+
+    /** Run once a save or a delete that was running has ended ([saveForLock]). */
+    private var afterRunning: (() -> Unit)? = null
+
+    /**
+     * The Lock button beside the open note (P36.14): saves what is not saved yet, also what was typed while an earlier save
+     * was running, then [settled] once, saved or not. Main thread; the writing is on the worker. A note that could not be
+     * saved is said after the lock, as one the lock was too fast for ([onLost]).
+     */
+    fun saveForLock(settled: () -> Unit) {
+        if (savingForLock) return
+        savingForLock = true
+        saveRest(settled)
+    }
+
+    private fun saveRest(settled: () -> Unit) {
+        when {
+            saving -> afterRunning = { saveRest(settled) }
+            changed -> save(onDone = { ok ->
+                settled()
+                if (!ok && problem == NoteProblem.NOT_SAVED) onLost()
+            })
+            else -> settled()
+        }
+    }
+
+    private fun ranOut() {
+        val next = afterRunning ?: return
+        afterRunning = null
+        next()
     }
 
     private fun save(onDone: (Boolean) -> Unit, onSettled: () -> Unit = {}) {
@@ -359,9 +496,12 @@ class NoteEditorModel(
                 val entry = result.getOrNull()
                 if (entry != null) {
                     current = entry
-                    saved = payload
+                    // Dropped meanwhile ([clear]): the text is not kept again through the save's end.
+                    saved = payload.takeUnless { cleared }
                     run {
-                        val added = links.filter { it !in sentLinks }
+                        // P36.14: only what is still in the vault. One that left it can never be saved, so it would count as a change for ever.
+                        val known = if (vault.isLocked) emptySet() else vault.manifest.items.mapTo(HashSet()) { it.id }
+                        val added = links.filter { it !in sentLinks && it in known }
                         savedLinks = entry.linkedIds
                         links = entry.linkedIds + added
                     }
@@ -372,6 +512,7 @@ class NoteEditorModel(
                     if (locked) onLost()
                     onDone(false)
                 }
+                ranOut()
             }
             onSettled()
         }
@@ -393,6 +534,7 @@ class NoteEditorModel(
                 if (ok) onMoved(item.id)
                 if (ok) clear() else problem = NoteProblem.NOT_SAVED
                 then(ok)
+                ranOut()
             }
         }
     }

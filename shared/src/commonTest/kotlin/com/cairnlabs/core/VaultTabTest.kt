@@ -219,12 +219,12 @@ class VaultTabTest {
     // ---- The tab's rows ----------------------------------------------------------------------------------
 
     @Test
-    fun theVaultTabListsTheSixGroupsInOrder() {
+    fun theVaultTabListsTheSevenGroupsInOrder() {
         assertEquals(
-            listOf("Backup and recovery", "Unlock and lock", "Disguise and decoy", "Camera", "Storage", "About security"),
+            listOf("Backup and recovery", "Unlock and lock", "Disguise and decoy", "Camera", "Storage", "About security", "Help and privacy"),
             vaultGroups(backup = true, storage = true, privacy = true).map { it.title },
         )
-        assertEquals(listOf(VaultGroup.LOCK, VaultGroup.CAMERA, VaultGroup.ABOUT), vaultGroups(backup = false, storage = false, privacy = false))
+        assertEquals(listOf(VaultGroup.LOCK, VaultGroup.CAMERA, VaultGroup.ABOUT, VaultGroup.HELP), vaultGroups(backup = false, storage = false, privacy = false))
         // P26.4 (H9): the shield is the status card's alone; the Backup group is a cloud and Unlock a key.
         assertEquals(VaultTab.VAULT, VaultTab.entries.last())
         assertEquals("Vault", VaultTab.VAULT.label)
@@ -296,7 +296,8 @@ class VaultTabTest {
         assertEquals(first, decoy, "a decoy's Vault tab is a first vault's, row for row")
         assertEquals(first, parent, "and its parent's")
         assertTrue(SETTINGS_LABEL in first)
-        for (group in VaultGroup.entries) assertTrue(group.title in first, group.title)
+        // "Appearance" is Ember's own row (P36.8); it reads the phone alone.
+        for (group in VaultGroup.entries - VaultGroup.APPEARANCE) assertTrue(group.title in first, group.title)
     }
 
     @Test

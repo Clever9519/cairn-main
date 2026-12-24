@@ -1,5 +1,6 @@
 package com.cairnlabs.core.ui
 
+import com.cairnlabs.core.ui.ember.emberBarCircle
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material3.Button
@@ -13,6 +14,12 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import com.cairnlabs.core.ui.ember.emberFilledColors
+import com.cairnlabs.core.ui.ember.emberFilledIconColors
+import com.cairnlabs.core.ui.ember.emberIconColors
+import com.cairnlabs.core.ui.ember.emberTextColors
+import com.cairnlabs.core.ui.ember.emberTonalColors
+import com.cairnlabs.core.ui.ember.emberUi
 import com.cairnlabs.core.ui.theme.pressScale
 
 /*
@@ -28,13 +35,14 @@ internal fun VaultIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    colors: IconButtonColors = IconButtonDefaults.iconButtonColors(),
+    colors: IconButtonColors = if (emberUi()) emberIconColors() else IconButtonDefaults.iconButtonColors(),
     content: @Composable () -> Unit,
 ) {
     IconButton(
         onClick = onClick,
         shapes = IconButtonDefaults.shapes(),
-        modifier = Modifier.pressScale(enabled).then(modifier),
+        // Ember: in a top bar, a floating circle (components.md 1).
+        modifier = Modifier.pressScale(enabled).then(modifier).emberBarCircle(),
         enabled = enabled,
         colors = colors,
         content = content,
@@ -47,7 +55,7 @@ internal fun VaultFilledIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    colors: IconButtonColors = IconButtonDefaults.filledIconButtonColors(),
+    colors: IconButtonColors = if (emberUi()) emberFilledIconColors() else IconButtonDefaults.filledIconButtonColors(),
     content: @Composable () -> Unit,
 ) {
     FilledIconButton(onClick = onClick, modifier = Modifier.pressScale(enabled).then(modifier), enabled = enabled, colors = colors, content = content)
@@ -59,7 +67,7 @@ internal fun VaultTextButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    colors: ButtonColors = ButtonDefaults.textButtonColors(),
+    colors: ButtonColors = if (emberUi()) emberTextColors() else ButtonDefaults.textButtonColors(),
     contentPadding: PaddingValues = ButtonDefaults.TextButtonContentPadding,
     content: @Composable RowScope.() -> Unit,
 ) {
@@ -80,7 +88,7 @@ internal fun VaultTonalButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    colors: ButtonColors = ButtonDefaults.filledTonalButtonColors(),
+    colors: ButtonColors = if (emberUi()) emberTonalColors() else ButtonDefaults.filledTonalButtonColors(),
     content: @Composable RowScope.() -> Unit,
 ) {
     FilledTonalButton(
@@ -96,5 +104,9 @@ internal fun VaultTonalButton(
 /** A filled Ember button in a bar (Save in the photo editor). A screen's one main action is [PrimaryAction]. */
 @Composable
 internal fun VaultButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, content: @Composable RowScope.() -> Unit) {
-    Button(onClick = onClick, shapes = ButtonDefaults.shapes(), modifier = Modifier.pressScale(enabled).then(modifier), enabled = enabled, content = content)
+    if (emberUi()) {
+        Button(onClick = onClick, shapes = ButtonDefaults.shapes(), modifier = Modifier.pressScale(enabled).then(modifier), enabled = enabled, colors = emberFilledColors(), content = content)
+    } else {
+        Button(onClick = onClick, shapes = ButtonDefaults.shapes(), modifier = Modifier.pressScale(enabled).then(modifier), enabled = enabled, content = content)
+    }
 }

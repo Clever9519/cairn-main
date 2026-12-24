@@ -88,6 +88,8 @@ class GalleryModel<I>(
     private val lastAutoBackupAt: () -> Long = { 0L },
     /** An automatic backup failing for 3 days, for the owner only (null otherwise); main thread (P10.9). */
     private val autoBackupTrouble: () -> com.cairnlabs.core.backup.auto.BackupTrouble? = { null },
+    /** Automatic backup is on for this area, for Get started on iPhone (P33.22); on Android the screen adds it. Main thread. */
+    private val autoBackupOn: () -> Boolean = { false },
 ) : ThumbnailRequests<I> {
     /**
      * The album open in the grid (P16.1), or null for the whole vault. The
@@ -169,8 +171,10 @@ class GalleryModel<I>(
         val all = vault.items
         return GuideDone(
             wordsSaved = vault.wordsSaved,
-            cameraPhoto = all.any { it.source == ItemV2.SOURCE_VAULT_CAMERA && it.mediaType == ItemV2.MEDIA_PHOTO },
+            // P36.11: a photo from the phone's own camera app (the first one in setup may be) is a private photo taken too.
+            cameraPhoto = all.any { (it.source == ItemV2.SOURCE_VAULT_CAMERA || it.source == ItemV2.SOURCE_PHONE_CAMERA) && it.mediaType == ItemV2.MEDIA_PHOTO },
             scan = all.any { it.source == ItemV2.SOURCE_SCANNER },
+            backupOn = autoBackupOn(),
         )
     }
 
@@ -180,6 +184,32 @@ class GalleryModel<I>(
             view.guideOpen = value
             if (!value) view.guideAbout = null
         }
+
+    /** P36.11: Get started opens by itself; [endGuidePeek] folds it again, unless it was touched meanwhile. */
+    fun startGuidePeek() {
+        view.guideTouched = false
+        guideOpen = true
+    }
+
+    fun endGuidePeek() {
+        if (!view.guideTouched) guideOpen = false
+    }
+
+    fun touchGuide() {
+        view.guideTouched = true
+    }
+
+    var guideAllSet: Boolean
+        get() = view.guideAllSet
+        set(value) {
+            view.guideAllSet = value
+        }
+
+    /** P36.16: the cat is seen: the list is closed and finished with. */
+    fun guideAllSetShown() {
+        guideAllSet = true
+        guideOpen = false
+    }
 
     var guideAbout: GuideTask?
         get() = view.guideAbout
@@ -315,6 +345,17 @@ class GalleryModel<I>(
         private set
 
     val selecting: Boolean get() = selection.isNotEmpty()
+
+    /** P36.6: "Select" in the Photos menu, before anything is chosen. The first choice ends it; [selecting] then rules. */
+    var picking by mutableStateOf(false)
+        private set
+
+    /** Whether the grid is choosing: something is chosen, or "Select" was tapped. */
+    val choosing: Boolean get() = picking || selecting
+
+    fun startChoosing() {
+        picking = true
+    }
 
     var deleting by mutableStateOf(false)
         private set
@@ -492,6 +533,7 @@ class GalleryModel<I>(
 
     /** Selects every item the grid shows. */
     fun selectAll() {
+        picking = false
         selection = items.mapTo(LinkedHashSet()) { it.id }
     }
 
@@ -505,6 +547,7 @@ class GalleryModel<I>(
     fun toggleMonth(month: MonthKey) {
         val group = months.firstOrNull { it.month == month } ?: return
         val ids = (group.start until group.start + group.count).map { items[it].id }
+        picking = false
         selection = if (ids.all { it in selection }) selection - ids.toSet() else selection + ids
     }
 
@@ -517,6 +560,7 @@ class GalleryModel<I>(
     fun openAlbum(id: ObjectId) {
         if (albums.none { it.album.id == id }) return
         openAlbumId = id
+        picking = false
         selection = emptySet()
         albumError = null
         refresh()
@@ -526,6 +570,7 @@ class GalleryModel<I>(
     fun closeAlbum() {
         if (openAlbumId == null) return
         openAlbumId = null
+        picking = false
         selection = emptySet()
         albumError = null
         refresh()
@@ -688,10 +733,12 @@ class GalleryModel<I>(
     }
 
     fun toggle(id: ObjectId) {
+        picking = false
         selection = if (id in selection) selection - id else selection + id
     }
 
     fun clearSelection() {
+        picking = false
         selection = emptySet()
     }
 
@@ -709,26 +756,31 @@ class GalleryModel<I>(
 
     /**
      * Moves [ids] (the selection, or the photo open in the viewer, P6.3) to
-     * Recently deleted in one commit, dated by [now] (P16.2). It is all or
-     * nothing, so [deleteFailures] is 0 or every id. [onDone] runs on the main
-     * thread with true if it worked.
+     * Recently deleted in one commit, dated by [now] (P16.2). P36.7: an id that
+     * is no longer here (its timer ran out, another phone's delete arrived, an
+     * edit replaced the note) does not stop the others; [lastDeleted] is then
+     * exactly what this delete moved, and [deleteFailures] how many it did not.
+     * [onDone] runs on the main thread with true if anything moved.
      */
     fun delete(ids: List<ObjectId>, onDone: (Boolean) -> Unit = {}) {
         if (ids.isEmpty() || deleting) return
         deleting = true
         deleteFailures = 0
         worker {
-            val moved = !vault.isLocked && runCatching { vault.moveToRecentlyDeleted(ids, now()) }.isSuccess
+            val moved = if (vault.isLocked) emptyList() else runCatching {
+                val here = vault.items.mapTo(HashSet()) { it.id }
+                ids.distinct().filter { it in here }.also { if (it.isNotEmpty()) vault.moveToRecentlyDeleted(it, now()) }
+            }.getOrDefault(emptyList())
             main {
                 deleting = false
-                deleteFailures = if (moved) 0 else ids.size
-                if (moved && !vault.isLocked) {
-                    lastDeleted = ids
+                deleteFailures = ids.distinct().size - moved.size
+                if (moved.isNotEmpty() && !vault.isLocked) {
+                    lastDeleted = moved
                     lastMoved = null // the newer action wins: one Undo bar at a time
                 }
                 selection = emptySet()
                 refresh()
-                onDone(moved)
+                onDone(moved.isNotEmpty())
             }
         }
     }
@@ -758,6 +810,15 @@ class GalleryModel<I>(
     /** The Undo bar timed out or was dismissed. */
     fun clearUndo() {
         lastDeleted = emptyList()
+    }
+
+    /** The vault locked (P36.7): the choice, both Undo offers, the order and the filter go at once. */
+    fun locked() {
+        clearSelection()
+        lastDeleted = emptyList()
+        lastMoved = null
+        view.sort = GallerySort.DEFAULT
+        view.filter = GalleryFilter()
     }
 
     /** Memory pressure: drop thumbnails not on screen. */

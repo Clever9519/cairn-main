@@ -10,6 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.cairnlabs.core.backup.auto.DriveSyncView
 import com.cairnlabs.core.format.v2.SyncDevice
@@ -60,11 +61,12 @@ internal fun DriveSyncNotices(
 
 /** P34.7: "Phones using this backup", under the Drive switch. Opens [DevicesSheet]. */
 @Composable
-internal fun DevicesRow(view: DriveSyncView?, enabled: Boolean, onOpen: () -> Unit) {
+internal fun DevicesRow(view: DriveSyncView?, enabled: Boolean, onOpen: () -> Unit, icon: ImageVector? = null) {
     val active = view?.devices?.count { !it.revoked } ?: return
     if (view.revoked || active == 0) return
     ListRow(
         title = "Phones using this backup",
+        icon = icon,
         detail = if (active == 1) "Only this phone" else "This phone and ${active - 1} more",
         value = active.toString(),
         end = RowEnd.Chevron,

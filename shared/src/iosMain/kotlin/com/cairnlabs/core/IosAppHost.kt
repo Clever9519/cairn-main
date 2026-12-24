@@ -199,6 +199,14 @@ internal class IosAppHost(
         cameraAskNow = null
     }
 
+    /**
+     * P33.22: Get Started's ticks, in `guide` beside `settings` (kept out of the system's backup as every file here). For
+     * the whole install, as on Android: it holds only what was read or opened, never what a vault holds.
+     */
+    override val guide: com.cairnlabs.core.guide.GuideModel by lazy {
+        com.cairnlabs.core.guide.GuideModel(com.cairnlabs.core.guide.GuideStore(files), io = worker, tasks = com.cairnlabs.core.guide.IphoneGuideWords.TASKS)
+    }
+
     /** The SwiftUI Camera button, inside [album] if one is open. Main thread. */
     internal fun askForCamera(album: ObjectId?) = askForCamera(com.cairnlabs.core.camera.CameraAsk(album))
 
@@ -220,7 +228,12 @@ internal class IosAppHost(
     internal var firstActionNow by mutableStateOf<com.cairnlabs.core.ui.FirstAction?>(null)
         private set
 
+    /** P33.22: the proof after the first shot is SwiftUI's (`Screens/ProofPage.swift`), through [com.cairnlabs.core.session.IosProof]. */
+    override val startPagesElsewhere: Boolean get() = true
+
     override fun firstActionElsewhere(action: com.cairnlabs.core.ui.FirstAction): Boolean {
+        // The scan whose Open was tapped waits in [filesShowNow] for the SwiftUI Files tab.
+        if (action == com.cairnlabs.core.ui.FirstAction.OPEN_SCAN) return true
         val here = action == com.cairnlabs.core.ui.FirstAction.IMPORT || action == com.cairnlabs.core.ui.FirstAction.NOTE ||
             action == com.cairnlabs.core.ui.FirstAction.RECORD
         if (here) firstActionNow = action
@@ -590,7 +603,10 @@ internal class IosAppHost(
                 // P10.6 decision 8: the phone's own backup set goes with the vault, and the folder's saved permission.
                 runCatching { backups.sets.forget() }
                 duressErase.forget()
-                main { applyDefaults() }
+                main {
+                    applyDefaults()
+                    guide.forget()
+                }
             }
             return erased
         }
@@ -752,6 +768,25 @@ internal class IosAppHost(
             io = worker,
             main = main,
         )
+    }
+
+    // ---- Help and privacy (P33.22) ---------------------------------------------------------
+
+    /** From the bundle: "1.0 (18)". */
+    override val appVersion: String
+        get() {
+            val bundle = platform.Foundation.NSBundle.mainBundle
+            fun value(key: String) = (bundle.objectForInfoDictionaryKey(key) as? String).orEmpty()
+            return com.cairnlabs.core.ui.VaultWords.versionLine(value("CFBundleShortVersionString"), value("CFBundleVersion"))
+        }
+
+    /**
+     * Another app, so the vault locks as this one goes to the background: no grace is begun (rule 5). Only the address and
+     * the subject are given. [onDone] gets false when no app took it. Main thread.
+     */
+    internal fun openMail(onDone: (Boolean) -> Unit) {
+        val url = platform.Foundation.NSURL.URLWithString(com.cairnlabs.core.ui.supportMailAddress())
+        if (url == null) onDone(false) else UIApplication.sharedApplication.openURL(url, emptyMap<Any?, Any?>()) { opened -> onDone(opened) }
     }
 
     override fun nowMillis(): Long = (NSDate().timeIntervalSince1970 * 1000.0).toLong()
@@ -967,11 +1002,13 @@ internal class IosAppHost(
 
     // ---- Photos: the picker, the import, the grid, the viewer ------------------------------------
 
-    override fun pickMedia(onResult: (PickResult) -> Unit) {
+    override fun pickMedia(onResult: (PickResult) -> Unit) = pickFromPhotos(scanRoom = null, onResult)
+
+    private fun pickFromPhotos(scanRoom: Int?, onResult: (PickResult) -> Unit) {
         // Apple's picker opens on top of the app, so it needs no grace (rule 5 on iPhone); leaving the app while it
         // is open locks the vault as always. The idle lock waits while it is open, as Android's picker grace does.
         val idle = holdIdle()
-        val opened = photoPicker.open { providers ->
+        val opened = photoPicker.open(scanRoom) { providers ->
             idle()
             onResult(
                 when {
@@ -994,7 +1031,7 @@ internal class IosAppHost(
             // Each item's place is held while it is encrypted (P11.3a review I1).
             importOne = { v, handle ->
                 allowance.importing { allowed ->
-                    IosMediaImporter.importOne(v, handle, ::nowMillis, allowed, onTrouble = { why -> main { if (importTrouble == null) importTrouble = why } }, capture = files as? com.cairnlabs.core.io.IosVaultFileSystem)
+                    IosMediaImporter.importOne(v, handle, ::nowMillis, allowed, onTrouble = { why -> main { if (importTrouble == null && !v.isLocked) importTrouble = why } }, capture = files as? com.cairnlabs.core.io.IosVaultFileSystem)
                 }
             },
             worker = worker,
@@ -1089,6 +1126,7 @@ internal class IosAppHost(
             zoneOffsetMs = ::zoneOffsetMs,
             lastAutoBackupAt = { lastAutoBackupAt(vault) },
             autoBackupTrouble = { autoBackupTrouble(vault) },
+            autoBackupOn = { backups.folderOn(vault) },
         ).also { model -> backups.onStanding = { if (!vault.isLocked) model.refresh() } }
 
     // ---- Backup (P33.14a) -------------------------------------------------------------------
@@ -1151,6 +1189,7 @@ internal class IosAppHost(
     /** "Save a Backup File": into a folder the owner picks, under a name that is free. */
     internal fun newBackupExport(vault: UnlockedVaultV2): com.cairnlabs.core.backup.BackupExportModel {
         var picked: IosPickedUrl? = null
+        val area = vault.area
         return com.cairnlabs.core.backup.BackupExportModel(
             vault = vault,
             chooseDocument = { name, onResult ->
@@ -1180,7 +1219,7 @@ internal class IosAppHost(
             now = ::nowMillis,
             holdIdle = ::holdIdle,
             keepScreenOn = ::setKeepScreenOn,
-            onLockedOutcome = { nav.notice = it },
+            onLockedOutcome = { nav.sayLate(area, it) },
         ).also { backupSaving = it }
     }
 
@@ -1205,6 +1244,43 @@ internal class IosAppHost(
             main = main,
             now = ::nowMillis,
         )
+
+    /**
+     * P33.22, as [pictureOf] for SwiftUI: [item]'s picture decrypted into memory only (the photo itself, else its
+     * thumbnail), null if there is none. The answer lets go of it and wipes it; a lock wipes it at once, whoever holds it.
+     */
+    internal fun swiftPictureOf(vault: UnlockedVaultV2, item: ItemV2, onLoaded: (platform.UIKit.UIImage?) -> Unit): () -> Unit {
+        val longEdge = UIScreen.mainScreen.nativeBounds.useContents { IosPhotos.longEdgeFor(size.width.toInt(), size.height.toInt()) }
+        val photos = com.cairnlabs.core.media.IosUiPhotos(vault, longEdge)
+        val thumbnails = com.cairnlabs.core.media.IosUiThumbnailSource(vault)
+        var gone = false
+        var held: com.cairnlabs.core.engine.ThumbnailLease<platform.UIKit.UIImage>? = null
+        worker {
+            val shown = runCatching {
+                val photo = if (item.mediaType == ItemV2.MEDIA_PHOTO) photos.load(item) else null
+                (photo as? com.cairnlabs.core.viewer.PhotoResult.Shown)?.lease ?: thumbnails.lease(item.id)
+            }.getOrNull()
+            main {
+                if (gone || vault.isLocked) {
+                    worker { runCatching { shown?.close() } }
+                    if (!gone) onLoaded(null)
+                } else {
+                    held = shown
+                    onLoaded(shown?.value)
+                }
+            }
+        }
+        return {
+            gone = true
+            val lease = held
+            held = null
+            worker {
+                runCatching { lease?.close() }
+                runCatching { photos.close() }
+                runCatching { thumbnails.close() }
+            }
+        }
+    }
 
     /** The SwiftUI viewer's photos, as [newViewer]. */
     internal fun newSwiftViewer(
@@ -1490,7 +1566,7 @@ internal class IosAppHost(
     @Composable
     override fun CameraPreview(model: com.cairnlabs.core.camera.CameraModel, modifier: Modifier) {}
 
-    /** P33.11: the scanner, all in memory, with Apple's Vision for the page's corners. */
+    /** P33.11: the scanner, all in memory, with Apple's Vision for the page's corners. P33.22: one window holds every page. */
     override fun newScan(vault: UnlockedVaultV2, onSaved: (ItemV2) -> Unit) = com.cairnlabs.core.scan.ScanModel(
         vault = vault,
         platform = scanPlatform,
@@ -1502,7 +1578,34 @@ internal class IosAppHost(
         scanWorker = ::onScanWorker,
         allowance = itemAllowance(vault),
         holdIdle = ::holdIdle,
-    )
+        gallery = scanGallery,
+    ).also { it.oneWindow = true }.also { scanUsedPhotos = false }
+
+    /** The newest scan was given photos from Apple's Photos, which still has them: the proof does not say it has none. Main thread. */
+    internal var scanUsedPhotos = false
+        private set
+
+    /** Doc Scan's "+": photos from Apple's picker, read into memory only (rule 6); the originals are not touched. */
+    private val scanGallery = object : com.cairnlabs.core.scan.ScanGallery {
+        override fun pick(max: Int, onResult: (PickResult) -> Unit) = pickFromPhotos(max) { result ->
+            if (result is PickResult.Picked && result.items.isNotEmpty()) scanUsedPhotos = true
+            onResult(result)
+        }
+
+        override fun read(handle: Any): ByteArray? = read(handle) { false }
+
+        override fun read(handle: Any, stop: () -> Boolean): ByteArray? {
+            val provider = handle as? platform.Foundation.NSItemProvider ?: return null
+            return kotlinx.cinterop.autoreleasepool {
+                val photo = com.cairnlabs.core.imports.IosPickedPhoto(provider)
+                try {
+                    if (photo.load(stop)) photo.take() else null
+                } finally {
+                    photo.wipe()
+                }
+            }
+        }
+    }
 
     private val scanPlatform = com.cairnlabs.core.scan.IosScanPlatform()
 

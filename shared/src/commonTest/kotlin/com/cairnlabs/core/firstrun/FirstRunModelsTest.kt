@@ -172,7 +172,7 @@ class FirstRunModelsTest {
         val flow = Chooser()
         val model = NewSecretModel(flow, SecretPurpose.SETUP, confirming = { flow.confirming })
         assertEquals("Choose a PIN", model.title)
-        assertEquals("At least 6 digits.", model.hint?.line)
+        assertEquals("6 to 16 digits. Longer is safer.", model.hint?.line)
         model.type(0, 4, 8, 2, 6, 9, 1) // 1 5 9 3 7 0 2
         assertFalse(model.isConfirming)
         model.ok()
@@ -183,6 +183,28 @@ class FirstRunModelsTest {
         assertNull(flow.confirmed, "not compared before the first PIN's length")
         model.press(1)
         assertContentEquals("1593702".encodeToByteArray(), flow.confirmed)
+    }
+
+    @Test
+    fun aNewPinShowsACircleForEachDigitAndAPlusUntilSixteen() {
+        val flow = Chooser()
+        val model = NewSecretModel(flow, SecretPurpose.SETUP, confirming = { flow.confirming })
+        for (typed in 0..16) {
+            assertEquals(typed.coerceIn(6, 16), model.pinCircles, "$typed typed")
+            assertEquals(typed < 16, model.pinPlus, "$typed typed")
+            if (typed < 16) model.type(typed % 9)
+        }
+    }
+
+    @Test
+    fun theLineUnderTheCirclesFollowsTheLengthAndAsksForTheSamePinAgain() {
+        val flow = Chooser()
+        val model = NewSecretModel(flow, SecretPurpose.SETUP, confirming = { flow.confirming })
+        model.type(0, 4, 8, 2, 6, 9, 1, 3) // 1 5 9 3 7 0 2 4
+        assertEquals("Good. You can still add more.", model.hint?.line)
+        assertEquals(Tone.OK, model.hint?.tone)
+        model.ok()
+        assertEquals("Enter the same PIN again", model.hint?.line)
     }
 
     @Test

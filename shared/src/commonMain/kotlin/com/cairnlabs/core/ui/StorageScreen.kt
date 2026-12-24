@@ -1,5 +1,6 @@
 package com.cairnlabs.core.ui
 
+import com.cairnlabs.core.ui.ember.EmberBarButtons
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -60,11 +61,28 @@ import com.cairnlabs.core.ui.theme.VaultIcons
 import com.cairnlabs.core.limits.LimitKind
 import com.cairnlabs.core.ui.theme.riseIn
 import com.cairnlabs.core.ui.theme.tabular
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberDangerText
+import com.cairnlabs.core.ui.ember.EmberEmptyState
+import com.cairnlabs.core.ui.ember.EmberMotion
+import com.cairnlabs.core.ui.ember.EmberShapes
+import com.cairnlabs.core.ui.ember.emberReduced
+import com.cairnlabs.core.ui.ember.emberUi
 
 /**
  * P16.6: what the vault holds and the phone has left, and copies found byte for byte. The look is the Storage
  * board's (P21.8a): the total, a bar by type with its legend, then Recently deleted and Duplicates.
  */
+/** The height the page leaves for the Undo bar under Ember, its words on two lines included. */
+private val UNDO_ROOM = 72.dp
+
 @Composable
 fun StorageScreen(
     model: StorageModel,
@@ -80,20 +98,27 @@ fun StorageScreen(
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmEmpty by remember { mutableStateOf(false) }
     val appBar = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    // Ember (Android): adapting.md "Storage / stats page": the bar in content tints that grows in once, a legend of
+    // tint dots, grouped rows, danger text for what deletes for good, no radio buttons in the duplicate groups.
+    val ember = emberUi()
+    // P36.8, Ember: the Undo bar sits where it does on a tab, and the page ends above it, so it is never over a button.
+    val undoGap = if (ember) undoSpot(cameraOrScan = false, overViewer = false).gap else 12.dp
+    val pageEnd = if (ember && model.moved.isNotEmpty()) Modifier.navigationBarsPadding().padding(bottom = undoGap + UNDO_ROOM) else Modifier
     Box(modifier.fillMaxSize()) {
         Column(
             Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                .then(pageEnd)
                 .nestedScroll(appBar.nestedScrollConnection),
         ) {
             LargeFlexibleTopAppBar(
                 title = { Text("Storage") },
-                navigationIcon = { VaultIconButton(onClick = onBack) { Icon(VaultIcons.ArrowBack, contentDescription = "Back") } },
+                navigationIcon = { EmberBarButtons { VaultIconButton(onClick = onBack) { Icon(VaultIcons.ArrowBack, contentDescription = "Back") } }},
                 scrollBehavior = appBar,
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    scrolledContainerColor = if (ember) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainer,
                 ),
             )
             Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
@@ -104,7 +129,7 @@ fun StorageScreen(
                         .padding(horizontal = 16.dp)
                         .navigationBarsPadding()
                         // Room under the last button for the Undo bar.
-                        .padding(bottom = if (model.moved.isEmpty()) 32.dp else 104.dp),
+                        .padding(bottom = if (model.moved.isEmpty() || ember) 32.dp else 104.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     val report = model.report
@@ -114,9 +139,28 @@ fun StorageScreen(
                         Usage(report, limited)
                     }
 
-                    GroupLabel("Clean up", Modifier.semantics { heading() })
+                    if (ember) {
+                        // Sentence case on the 32 dp keyline, 24 dp above its card (with the column's 12 dp gap).
+                        Text(
+                            "Clean up",
+                            style = Ember.type.sectionLabel,
+                            color = Ember.colors.textLabel,
+                            modifier = Modifier.padding(start = 16.dp, top = 12.dp).semantics { heading() },
+                        )
+                    } else {
+                        GroupLabel("Clean up", Modifier.semantics { heading() })
+                    }
                     // P16.2: what deleting has not yet freed. Open it to restore, or Empty to free the room.
-                    if (report != null) {
+                    if (report != null && ember) {
+                        ListGroup {
+                            EmberRecentlyDeletedRow(
+                                detail = recentlyDeletedLine(report.recentlyDeleted, report.recentlyDeletedBytes),
+                                canEmpty = report.recentlyDeleted > 0 && !model.deleting,
+                                onEmpty = { confirmEmpty = true },
+                                onOpen = onOpenRecentlyDeleted,
+                            )
+                        }
+                    } else if (report != null) {
                         ListGroup {
                             ListRow(
                                 title = "Recently deleted",
@@ -148,7 +192,7 @@ fun StorageScreen(
             onUndo = { model.undoDelete() },
             onTimeout = model::clearUndo,
             text = movedCopiesText(model.moved.size),
-            modifier = Modifier.align(Alignment.BottomCenter).widthIn(max = 640.dp).navigationBarsPadding().padding(bottom = 12.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).widthIn(max = 640.dp).navigationBarsPadding().padding(bottom = undoGap),
         )
     }
 
@@ -184,6 +228,30 @@ fun StorageScreen(
             icon = VaultIcons.Delete,
             tone = Tone.ERROR,
         )
+    }
+}
+
+/** Ember's Recently deleted row: a settings-style row that opens the page, with Empty as danger text at its end. */
+@Composable
+private fun EmberRecentlyDeletedRow(detail: String, canEmpty: Boolean, onEmpty: () -> Unit, onOpen: () -> Unit) {
+    val c = Ember.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(c.surface1)
+            .clickable(role = Role.Button, onClick = onOpen)
+            .heightIn(min = 56.dp)
+            .padding(start = 14.dp, top = 10.dp, end = 4.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconTile(VaultIcons.Delete, Tone.INFO)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("Recently deleted", style = Ember.type.rowTitle, color = c.textPrimary)
+            Text(detail, style = Ember.type.help, color = c.textTertiary)
+        }
+        // It deletes for good (after a question), so it is danger words, not a button the same weight as the row.
+        EmberDangerText("Empty", onEmpty, enabled = canEmpty)
     }
 }
 
@@ -231,6 +299,10 @@ private fun Usage(report: StorageReport, limited: Boolean) {
 /** The bar by type: a segment per kind that takes room, as wide as its share. Decorative; the legend says it all. */
 @Composable
 private fun UsageBar(parts: List<StoragePart>, modifier: Modifier = Modifier) {
+    if (emberUi()) {
+        EmberUsageBar(parts, modifier)
+        return
+    }
     Row(
         modifier
             .fillMaxWidth()
@@ -246,8 +318,67 @@ private fun UsageBar(parts: List<StoragePart>, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * Ember's bar (adapting.md "Storage / stats page"): 16 dp tall, fully round, on `surface3`, a segment per kind in
+ * its content tint with 2 dp of track between them. The segments grow in from the left once, 420 ms on the Nav
+ * curve (plan: "bar segments grow 420 ms"); with calmer motion they are there at once.
+ */
+@Composable
+private fun EmberUsageBar(parts: List<StoragePart>, modifier: Modifier = Modifier) {
+    val reduced = emberReduced()
+    val grow = remember { Animatable(if (reduced) 1f else 0f) }
+    LaunchedEffect(Unit) { grow.animateTo(1f, EmberMotion.nav(EmberMotion.ContainerOpenMs)) }
+    Row(
+        modifier
+            .fillMaxWidth()
+            .height(16.dp)
+            .clip(CircleShape)
+            .background(Ember.colors.surface3)
+            .clearAndSetSemantics { }
+            .drawWithContent { clipRect(right = size.width * grow.value) { this@drawWithContent.drawContent() } },
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        for ((kind, weight) in storageBar(parts)) {
+            Box(Modifier.weight(weight).fillMaxHeight().background(partColor(kind)))
+        }
+    }
+}
+
+/** Ember's legend row: a tint dot, the kind in `rowTitle` with its count in `help`, the size in `meta`. */
+@Composable
+private fun EmberLegendRow(part: StoragePart) {
+    val c = Ember.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(c.surface1)
+            .semantics(mergeDescendants = true) {}
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        // Edged, so the track-coloured swatch (thumbnails) still shows on the card.
+        Box(Modifier.size(10.dp).background(partColor(part.kind), CircleShape).border(1.dp, c.hairline, CircleShape))
+        Column(Modifier.weight(1f)) {
+            Text(part.kind.label, style = Ember.type.rowTitle, color = c.textPrimary)
+            if (part.detail != null) Text(part.detail, style = Ember.type.help, color = c.textTertiary)
+        }
+        Text(
+            fileSize(part.bytes),
+            style = Ember.type.meta.tabular(),
+            color = c.textSecondary,
+            textAlign = TextAlign.End,
+        )
+    }
+}
+
 @Composable
 private fun LegendRow(part: StoragePart) {
+    if (emberUi()) {
+        EmberLegendRow(part)
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     Row(
         Modifier
@@ -276,6 +407,21 @@ private fun LegendRow(part: StoragePart) {
 
 @Composable
 private fun partColor(kind: StorageKind): Color {
+    if (emberUi()) {
+        // Ember: one content tint per kind (tokens.md "Category tints"), the icon colour of each so it reads on the track.
+        val c = Ember.colors
+        return when (kind) {
+            StorageKind.PHOTOS -> c.tints.coral.content
+            StorageKind.VIDEOS -> c.tints.violet.content
+            StorageKind.RECORDINGS -> c.tints.green.content
+            StorageKind.NOTES -> c.tints.amber.content
+            StorageKind.FILES -> c.tints.blue.content
+            StorageKind.OTHER -> c.textSecondary
+            StorageKind.DELETED -> c.textTertiary
+            // Not on the bar: its swatch is the bar's own empty colour.
+            StorageKind.THUMBNAILS, StorageKind.OVERHEAD -> c.surface3
+        }
+    }
     val scheme = MaterialTheme.colorScheme
     return when (kind) {
         StorageKind.PHOTOS -> scheme.primary
@@ -313,7 +459,11 @@ private fun Duplicates(model: StorageModel, onMove: () -> Unit) {
     if (model.checking) return
     if (groups.isEmpty()) {
         Box(Modifier.fillMaxWidth().padding(top = 12.dp), contentAlignment = Alignment.Center) {
-            EmptyState(CatPose.Asleep, "No duplicates.", body = "Every item in your vault is one of a kind.", rises = false)
+            if (emberUi()) {
+                EmberEmptyState(VaultIcons.PhotoLibrary, "No duplicates.", pose = CatPose.Mood(CatMood.ASLEEP), body = "Every item in your vault is one of a kind.", tint = Ember.colors.tints.green)
+            } else {
+                EmptyState(CatPose.Asleep, "No duplicates.", body = "Every item in your vault is one of a kind.", rises = false)
+            }
         }
         return
     }
@@ -328,7 +478,7 @@ private fun Duplicates(model: StorageModel, onMove: () -> Unit) {
     Text(
         "They stay in Recently deleted for 30 days first.",
         style = MaterialTheme.typography.bodySmall,
-        color = scheme.onSurfaceVariant,
+        color = if (emberUi()) Ember.colors.textTertiary else scheme.onSurfaceVariant,
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth(),
     )
@@ -337,6 +487,10 @@ private fun Duplicates(model: StorageModel, onMove: () -> Unit) {
 /** One group of true copies: a row each; the one kept is marked Keep. */
 @Composable
 private fun DuplicateCard(group: DuplicateGroup, model: StorageModel) {
+    if (emberUi()) {
+        EmberDuplicateCard(group, model)
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     Surface(color = scheme.surfaceContainer, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(vertical = 8.dp)) {
@@ -374,6 +528,49 @@ private fun DuplicateCard(group: DuplicateGroup, model: StorageModel) {
                             modifier = Modifier.background(scheme.primary, CircleShape).padding(horizontal = 10.dp, vertical = 4.dp),
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Ember's duplicate group: a `surface1` card with 16 dp corners. Each copy is a row; the one kept takes the link
+ * colour and a check with the word Keep (components.md 26: no radio buttons). The row is the control, as before.
+ */
+@Composable
+private fun EmberDuplicateCard(group: DuplicateGroup, model: StorageModel) {
+    val c = Ember.colors
+    Column(Modifier.fillMaxWidth().clip(EmberShapes.Md).background(c.surface1).padding(vertical = 8.dp)) {
+        Text(
+            "${group.items.size} copies, ${fileSize(group.items.first().plaintextSize)} each",
+            style = Ember.type.meta.tabular(),
+            color = c.textSecondary,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+        for (item in group.items) {
+            val kept = model.kept(group) == item.id
+            val tint = if (kept) c.link else c.textPrimary
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .selectable(selected = kept, role = Role.RadioButton, onClick = { model.choose(group, item.id) })
+                    .heightIn(min = 56.dp)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(duplicateKindName(item.mediaType), style = Ember.type.rowTitle, color = tint)
+                    Text(
+                        "Added ${formatDate(item.addedAt)}" + if (item.albumIds.isNotEmpty()) ", in ${countOf(item.albumIds.size, "album")}" else "",
+                        style = Ember.type.help,
+                        color = if (kept) c.link else c.textTertiary,
+                    )
+                }
+                if (kept) {
+                    Text("Keep", style = Ember.type.label, color = c.link)
+                    Icon(VaultIcons.Check, contentDescription = null, tint = c.link, modifier = Modifier.size(22.dp))
                 }
             }
         }

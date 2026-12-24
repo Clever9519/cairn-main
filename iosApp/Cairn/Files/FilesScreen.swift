@@ -175,6 +175,7 @@ private struct FilesScreen: View {
     private var empty: some View {
         if let help = tab.starterHelp, inFolder {
             VStack(spacing: 12) {
+                EmptyCat(mood: CatMood.hello)
                 Text(help.heading).font(.title3.weight(.semibold)).multilineTextAlignment(.center)
                 Text(help.body).font(.subheadline).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
                 ForEach(help.examples, id: \.self) { example in
@@ -185,17 +186,20 @@ private struct FilesScreen: View {
             .padding(.vertical, 30)
             .frame(maxWidth: .infinity)
         } else if !searchText.isEmpty {
-            EmptyMessage(title: W.NOTHING_MATCHES, button: W.CLEAR_SEARCH, action: { searchText = "" })
+            EmptyMessage(title: W.NOTHING_MATCHES, mood: CatMood.nothingFound, button: W.CLEAR_SEARCH, action: { searchText = "" })
         } else if tab.favouritesOnly {
-            EmptyMessage(title: W.NO_FAVOURITES, line: W.NO_FAVOURITES_LINE, button: W.SHOW_EVERYTHING, action: { tab.setFavouritesOnly(on: false) })
+            EmptyMessage(
+                title: W.NO_FAVOURITES, line: W.NO_FAVOURITES_LINE, mood: CatMood.nothingFound,
+                button: W.SHOW_EVERYTHING, action: { tab.setFavouritesOnly(on: false) }
+            )
         } else if tab.chipIndex != 0 {
-            EmptyMessage(title: T.NO_KIND_HERE, button: W.SHOW_EVERYTHING, action: { tab.selectChip(index: 0) })
+            EmptyMessage(title: T.NO_KIND_HERE, mood: CatMood.nothingFound, button: W.SHOW_EVERYTHING, action: { tab.selectChip(index: 0) })
         } else if inFolder {
-            EmptyMessage(title: "Nothing in this folder yet", line: "Add files or scan a document.")
+            EmptyMessage(title: "Nothing in this folder yet", line: "Add files or scan a document.", mood: CatMood.hello)
         } else if tab.total > 0 {
-            EmptyMessage(title: T.ALL_IN_FOLDERS)
+            EmptyMessage(title: T.ALL_IN_FOLDERS, mood: CatMood.hello)
         } else {
-            EmptyMessage(title: "No files yet", line: "Add documents from your phone with +.")
+            EmptyMessage(title: "No files yet", line: "Add documents from your phone with +.", mood: CatMood.hello)
         }
     }
 

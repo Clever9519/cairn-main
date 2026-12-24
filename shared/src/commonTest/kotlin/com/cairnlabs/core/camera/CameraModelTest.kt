@@ -59,6 +59,60 @@ class CameraModelTest {
         assertEquals(1440, m.previewHeight)
     }
 
+    /** P36.16: the camera waits for its page to grow; a tap on the shutter meanwhile opens it and is not lost. */
+    @Test
+    fun aShutterTapWhileTheCameraIsHeldIsTakenWhenItOpens() {
+        granted = true
+        val m = model()
+        m.holdStart()
+        assertTrue(engines.isEmpty(), "not opened while the page grows")
+        m.shutter()
+        assertEquals(1, engines.size, "the tap opens it at once")
+        val engine = engines.single()
+        assertTrue(engine.shots.isEmpty())
+        engine.events.onOpened()
+        assertEquals(1, engine.shots.size)
+    }
+
+    @Test
+    fun theShutterStaysLiveUntilThePreviewIsThere() {
+        granted = true
+        val m = model()
+        m.holdStart()
+        m.start()
+        assertEquals(CameraStatus.OPENING, m.status)
+        assertTrue(m.takesEarlyTap)
+        m.shutter()
+        m.shutter()
+        engines.single().events.onOpened()
+        assertFalse(m.takesEarlyTap)
+        assertEquals(1, engines.single().shots.size, "two early taps are one photo")
+    }
+
+    @Test
+    fun anEarlyTapIsForgottenWhenTheCameraIsRefused() {
+        val m = model()
+        m.holdStart()
+        m.shutter()
+        answer(false)
+        assertEquals(CameraStatus.DENIED, m.status)
+        granted = true
+        m.retry()
+        engines.single().events.onOpened()
+        assertTrue(engines.single().shots.isEmpty(), "Try again takes no photo by itself")
+    }
+
+    @Test
+    fun aHeldCameraWithNoTapTakesNothing() {
+        granted = true
+        val m = model()
+        m.holdStart()
+        m.start()
+        assertFalse(m.held)
+        engines.single().events.onOpened()
+        assertTrue(engines.single().shots.isEmpty())
+    }
+
     @Test
     fun withoutPermissionItAsksAndOpensOnYes() {
         val m = model()

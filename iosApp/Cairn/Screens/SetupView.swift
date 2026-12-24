@@ -2,7 +2,7 @@ import Shared
 import SwiftUI
 
 /*
- * P33.9: first-run setup on iPhone, on the shared `SetupFlow` (through `SetupSession`): three welcome pages, the
+ * P33.9: first-run setup on iPhone, on the shared `SetupFlow` (through `SetupSession`): five onboarding pages, the
  * passcode check, the new PIN or pattern, the 12 recovery words, then creating the vault. Android's order and words
  * (`ui/SetupScreens.kt`), Apple's look. The session is opened when the screen appears and closed when it goes, which
  * wipes anything entered; leaving the app before the vault is made starts setup again (SetupFlow.onBackground).
@@ -112,7 +112,7 @@ private struct SetupSteps: View {
     }
 }
 
-/// "Creating your vault": the cat asleep and three lines ticked off, about 0.7 s apart.
+/// "Creating your vault": the sleeping cat and three lines ticked off, about 0.7 s apart.
 private struct CreatingPage: View {
     @State private var ticked = 0
 
@@ -120,7 +120,7 @@ private struct CreatingPage: View {
         let tasks = IphoneFirstRunWords.shared.CREATING_TASKS
         VStack(spacing: 18) {
             Spacer()
-            Cat(pose: .asleep).frame(width: 120, height: 84)
+            MoodCat(mood: CatMood.asleep).frame(width: 120, height: 120)
             PageTitle(text: iphoneCase(FirstRunWordsKt.CREATING_TITLE))
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(Array(tasks.enumerated()), id: \.offset) { i, task in
@@ -147,130 +147,372 @@ private struct CreatingPage: View {
     }
 }
 
-/// The three welcome pages: swipe or Next; Skip goes straight to the PIN; "I Already Have a Backup" to restore.
+/// Onboarding's five pages (P33.22): swipe or Continue, with Skip on pages 1 to 4 going straight to the PIN. "I Already
+/// Have a Backup" is on the first page only. The main button stays where it is on every page. The words are
+/// `IphoneFirstRunWords`'.
 private struct WelcomeView: View {
     @Bindable var model: SetupScreenModel
     let firstRun: IosFirstRun
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var textSize
+    /// A phone under 700 pt high: smaller art.
+    @State private var short = false
+    @State private var howShown = false
 
     var body: some View {
+        let _ = model.watch.tick
         let flow = model.session.flow
         let page = model.welcomePage
+        let words = IphoneFirstRunWords.shared
+        let last = words.ONBOARDING.count - 1
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Cat(pose: .face(covering: false)).frame(width: 30, height: 30)
-                Text(firstRun.appName).font(.headline)
+            HStack {
                 Spacer()
-                if page < 2 {
-                    Button(FirstRunWordsKt.WELCOME_SKIP) { flow.continueFromWelcome() }.frame(minHeight: 44)
-                }
+                Button(words.SKIP) { flow.continueFromWelcome() }
+                    .frame(minWidth: 44, minHeight: 44)
+                    .opacity(page < last ? 1 : 0)
+                    .disabled(page >= last)
+                    .accessibilityHidden(page >= last)
             }
             .padding(.horizontal, 20)
-            .frame(minHeight: 48)
-            if page == 0 {
-                if let notice = firstRun.nav.setupNotice { NoticeLine(text: notice).padding(.horizontal, 20) }
-                if flow.phraseDiscarded { NoticeLine(text: FirstRunWordsKt.PHRASE_DISCARDED).padding(.horizontal, 20) }
-            }
             TabView(selection: $model.welcomePage) {
-                WelcomePage(index: 0).tag(0)
-                WelcomePage(index: 1).tag(1)
-                WelcomePage(index: 2).tag(2)
+                pageView(0, shown: page).tag(0)
+                pageView(1, shown: page).tag(1)
+                pageView(2, shown: page).tag(2)
+                pageView(3, shown: page).tag(3)
+                pageView(4, shown: page).tag(4)
             }
             .tabViewStyle(.page(indexDisplayMode: .always))
             .indexViewStyle(.page(backgroundDisplayMode: .always))
             VStack(spacing: 4) {
-                MainButton(title: iphoneCase(page >= 2 ? FirstRunWordsKt.WELCOME_LAST : FirstRunWordsKt.WELCOME_NEXT)) {
-                    if page >= 2 {
+                MainButton(title: page >= last ? words.CREATE : words.CONTINUE) {
+                    if page >= last {
                         flow.continueFromWelcome()
                     } else {
                         withAnimation(reduceMotion ? nil : .default) { model.welcomePage = page + 1 }
                     }
                 }
-                if firstRun.sessions.canRestore {
-                    Button(iphoneCase(FirstRunWordsKt.HAVE_A_BACKUP)) { firstRun.nav.startRestore() }.frame(minHeight: 44)
-                }
+                secondRow(page)
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 12)
             .frame(maxWidth: 560)
         }
+        .onGeometryChange(for: Bool.self) { $0.size.height < 700 } action: { short = $0 }
+        .sheet(isPresented: $howShown) { HowSheet() }
+    }
+
+    /// Both buttons are always laid out, one over the other, so the row is as high on every page and the main button
+    /// never moves.
+    private func secondRow(_ page: Int) -> some View {
+        let restore = page == 0 && firstRun.sessions.canRestore
+        let how = page == 1
+        return ZStack {
+            Button(IphoneFirstRunWords.shared.RESTORE) { firstRun.nav.startRestore() }
+                .frame(minHeight: 44)
+                .opacity(restore ? 1 : 0)
+                .disabled(!restore)
+                .accessibilityHidden(!restore)
+            Button(IphoneFirstRunWords.shared.HOW) { howShown = true }
+                .frame(minHeight: 44)
+                .opacity(how ? 1 : 0)
+                .disabled(!how)
+                .accessibilityHidden(!how)
+        }
+    }
+
+    /// Plain values only, so a page is drawn again when one of them changes.
+    private func pageView(_ index: Int, shown: Int) -> OnboardingPageView {
+        let artHeight: CGFloat? = textSize.isAccessibilitySize ? nil : (short ? 140 : 204)
+        let first = index == 0
+        return OnboardingPageView(
+            index: index,
+            shown: index == shown,
+            artHeight: artHeight,
+            notice: first ? firstRun.nav.setupNotice : nil,
+            discarded: first && model.session.flow.phraseDiscarded
+        )
     }
 }
 
-/// One welcome page: its art on the Ember gradient (the welcome art may use it, plan §4.1), then its words.
-private struct WelcomePage: View {
+/// One page: its picture, its title, its words. It scrolls when they do not fit.
+private struct OnboardingPageView: View {
     let index: Int
+    let shown: Bool
+    /// Nil at accessibility text sizes: no picture.
+    let artHeight: CGFloat?
+    let notice: String?
+    let discarded: Bool
 
     var body: some View {
+        let page = IphoneFirstRunWords.shared.ONBOARDING[index]
         ScrollView {
-            VStack(spacing: 14) {
-                art.frame(height: 190).padding(.top, 8)
-                if index == 0 {
-                    Text(FirstRunWordsKt.OFFLINE_BADGE).font(.footnote.weight(.semibold))
-                        .padding(.horizontal, 12).padding(.vertical, 5)
-                        .background(Palette.ember.opacity(0.12), in: .capsule)
-                        .foregroundStyle(Palette.ember)
-                } else {
-                    Text(index == 1 ? FirstRunWordsKt.WELCOME_2_EYEBROW : FirstRunWordsKt.WELCOME_3_EYEBROW)
-                        .font(.footnote.weight(.semibold)).foregroundStyle(Palette.ember)
+            VStack(alignment: .leading, spacing: 14) {
+                if let notice { NoticeLine(text: notice) }
+                if discarded { NoticeLine(text: FirstRunWordsKt.PHRASE_DISCARDED) }
+                if let artHeight {
+                    OnboardingArt(index: index, height: artHeight, shown: shown)
+                        .frame(height: artHeight)
+                        .dynamicTypeSize(.large)
+                        .accessibilityHidden(true)
                 }
-                PageTitle(text: title)
-                PageBody(text: text)
-                if index == 0 {
-                    VStack(alignment: .leading, spacing: 8) {
-                        let symbols = ["checkmark.shield", "person.crop.circle.badge.xmark", "wifi.slash"]
-                        ForEach(Array(FirstRunWordsKt.WELCOME_1_CHIPS.enumerated()), id: \.offset) { i, chip in
-                            Label(chip, systemImage: symbols[min(i, 2)]).font(.subheadline)
-                        }
-                    }
-                } else if index == 1 {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ForEach(Array(FirstRunWordsKt.HOW_STEPS.enumerated()), id: \.offset) { i, step in
-                            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                                Text("\(i + 1)").font(.headline).foregroundStyle(Palette.ember)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(step.title).font(.subheadline.weight(.semibold))
-                                    Text(step.line).font(.subheadline).foregroundStyle(Palette.muted)
-                                }
-                            }
-                            .accessibilityElement(children: .combine)
-                        }
-                    }
-                } else {
-                    Label(IphoneFirstRunWords.shared.WELCOME_3_PROOF, systemImage: "airplane").font(.subheadline)
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(Color(.secondarySystemBackground), in: .capsule)
+                Text(page.title).font(.title.bold()).padding(.top, 8).accessibilityAddTraits(.isHeader)
+                if let text = page.body {
+                    Text(text).font(.body).foregroundStyle(Palette.muted)
+                }
+                ForEach(Array(page.rows.enumerated()), id: \.offset) { _, row in
+                    OnboardingRowView(row: row)
+                }
+                if index == 4 {
+                    Text(IphoneFirstRunWords.shared.LOSE_BOTH)
+                        .font(.subheadline.weight(.medium))
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 14))
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 24)
+            .padding(.top, 8)
             .padding(.bottom, 44)
             .frame(maxWidth: 560)
             .frame(maxWidth: .infinity)
         }
         .scrollBounceBehavior(.basedOnSize)
     }
+}
 
-    private var title: String {
-        [FirstRunWordsKt.WELCOME_1_TITLE, FirstRunWordsKt.WELCOME_2_TITLE, FirstRunWordsKt.WELCOME_3_TITLE][index]
+/// A symbol, what it is, and why it matters; one element for VoiceOver.
+private struct OnboardingRowView: View {
+    let row: IphoneOnboardingRow
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: row.symbol).font(.title3).foregroundStyle(Palette.ember).frame(width: 28)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.title).font(.body.weight(.semibold))
+                Text(row.line).font(.subheadline).foregroundStyle(Palette.muted)
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
     }
+}
 
-    private var text: String {
-        [FirstRunWordsKt.WELCOME_1_BODY, FirstRunWordsKt.WELCOME_2_BODY, IphoneFirstRunWords.shared.WELCOME_3_BODY][index]
-    }
+/// "How It Works in Detail".
+private struct HowSheet: View {
+    @Environment(\.dismiss) private var dismiss
 
-    /// Decoration: VoiceOver skips it.
-    @ViewBuilder private var art: some View {
-        ZStack {
-            Circle().fill(LinearGradient(gradient: Palette.gradient, startPoint: .topLeading, endPoint: .bottomTrailing))
-                .frame(width: 170, height: 170)
-            if index == 0 {
-                Cat(pose: .face(covering: false)).frame(width: 120, height: 120)
-            } else if index == 1 {
-                Image(systemName: "camera.viewfinder").font(.system(size: 64, weight: .medium)).foregroundStyle(Palette.onEmber)
-            } else {
-                Image(systemName: "key.fill").font(.system(size: 60, weight: .medium)).foregroundStyle(Palette.onEmber)
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    ForEach(Array(IphoneFirstRunWords.shared.HOW_ROWS.enumerated()), id: \.offset) { _, row in
+                        OnboardingRowView(row: row)
+                    }
+                }
+                .padding(24)
+                .frame(maxWidth: 560)
+                .frame(maxWidth: .infinity)
+            }
+            .navigationTitle(IphoneFirstRunWords.shared.HOW)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(IphoneFirstRunWords.shared.HOW_CLOSE) { dismiss() }
+                }
             }
         }
-        .accessibilityHidden(true)
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// A photo from Assets filling its place, whatever its shape.
+private struct OnboardingPhoto: View {
+    let name: String
+
+    var body: some View {
+        Color.clear
+            .overlay { Image(name).resizable().scaledToFill() }
+            .clipped()
+    }
+}
+
+/// A page's picture. Decoration: the page hides it from VoiceOver, and its words say all of it.
+private struct OnboardingArt: View {
+    let index: Int
+    let height: CGFloat
+    /// Whether its page is the one on screen: the cat moves only then.
+    let shown: Bool
+
+    private var night: Color { Palette.fur }
+    private var cream: Color { Color(Palette.rgb(0xFBF5F0)) }
+    private var glow: Color { Color(Palette.rgb(0xFFA53A)) }
+    private var ember: LinearGradient {
+        LinearGradient(gradient: Palette.gradient, startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    var body: some View {
+        if index == 0 {
+            kinds
+        } else if index == 1 {
+            seenAndStored
+        } else if index == 2 {
+            MoodCat(mood: CatMood.notLooking, active: shown)
+                .frame(width: min(176, height), height: min(176, height))
+                .frame(maxWidth: .infinity)
+        } else if index == 3 {
+            HStack(spacing: 12) {
+                vault(IphoneFirstRunWords.shared.YOUR_PIN, mine: true)
+                vault(IphoneFirstRunWords.shared.DECOY_PIN, mine: false)
+            }
+        } else {
+            backupPath
+        }
+    }
+
+    /// Page 1: the six kinds of things in one Ember box.
+    private var kinds: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                kind(0)
+                kind(1)
+                kind(2)
+            }
+            HStack(spacing: 8) {
+                kind(3)
+                kind(4)
+                kind(5)
+            }
+        }
+        .padding(10)
+        .background(ember, in: .rect(cornerRadius: 24))
+    }
+
+    private func kind(_ n: Int) -> some View {
+        let photos = ["onb_photo", "onb_beach"]
+        let symbols = ["doc.viewfinder", "folder", "waveform", "note.text"]
+        return ZStack(alignment: .bottomLeading) {
+            if n < 2 {
+                OnboardingPhoto(name: photos[n])
+                LinearGradient(colors: [Color.clear, Color.black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
+            } else {
+                night
+                Image(systemName: symbols[n - 2]).font(.body.weight(.semibold)).foregroundStyle(glow)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            Text(IphoneFirstRunWords.shared.KINDS[n])
+                .font(.caption.weight(.bold))
+                .foregroundStyle(cream)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .padding(8)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipShape(.rect(cornerRadius: 14))
+    }
+
+    /// Page 2: a photo, and what is on the iPhone's storage in its place. The bytes are made up.
+    private var seenAndStored: some View {
+        HStack(spacing: 0) {
+            OnboardingPhoto(name: "onb_hug")
+                .overlay(alignment: .bottomLeading) { side(IphoneFirstRunWords.shared.YOU_SEE) }
+            night
+                .overlay(alignment: .topLeading) {
+                    Text(IphoneFirstRunWords.shared.STORED)
+                        .font(.system(size: 13, design: .monospaced))
+                        .lineSpacing(4)
+                        .foregroundStyle(glow.opacity(0.75))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(12)
+                }
+                .clipped()
+                .overlay(alignment: .bottomLeading) { side(IphoneFirstRunWords.shared.IS_STORED) }
+        }
+        .clipShape(.rect(cornerRadius: 24))
+    }
+
+    private func side(_ text: String) -> some View {
+        Text(text)
+            .font(.caption.weight(.bold))
+            .foregroundStyle(cream)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(night, in: .capsule)
+            .padding(10)
+    }
+
+    /// Page 4: what each PIN opens. The everyday side is drawn, not photographed.
+    private func vault(_ title: String, mine: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.footnote.weight(.bold)).lineLimit(1).minimumScaleFactor(0.7)
+            VStack(spacing: 4) {
+                HStack(spacing: 4) {
+                    tile(0, mine: mine)
+                    tile(1, mine: mine)
+                    tile(2, mine: mine)
+                }
+                HStack(spacing: 4) {
+                    tile(3, mine: mine)
+                    tile(4, mine: mine)
+                    tile(5, mine: mine)
+                }
+            }
+        }
+        .padding(10)
+        .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 16))
+    }
+
+    @ViewBuilder private func tile(_ n: Int, mine: Bool) -> some View {
+        if mine {
+            let photos = ["onb_tile_0", "onb_tile_1", "onb_tile_2", "onb_tile_3", "onb_tile_4", "onb_hug"]
+            OnboardingPhoto(name: photos[n]).clipShape(.rect(cornerRadius: 8))
+        } else {
+            let skies: [UInt32] = [0xBFE0F2, 0xF7D9B0, 0xCFE8EC, 0xE7E1F2, 0xF3E6C8, 0xD6E6F5]
+            let grounds: [UInt32] = [0x6F9873, 0xD0975D, 0x4E98A0, 0x84689F, 0x96A356, 0x5F7EA8]
+            VStack(spacing: 0) {
+                Color(Palette.rgb(skies[n]))
+                Color(Palette.rgb(grounds[n]))
+            }
+            .clipShape(.rect(cornerRadius: 8))
+        }
+    }
+
+    /// Page 5: this iPhone, the backup's folder, a new iPhone.
+    private var backupPath: some View {
+        let circle: CGFloat = height < 204 ? 60 : 76
+        return HStack(alignment: .top, spacing: 0) {
+            stop(0, symbol: "iphone", circle: circle)
+            dots(circle)
+            stop(1, symbol: "folder", circle: circle)
+            dots(circle)
+            stop(2, symbol: "iphone", circle: circle)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func dots(_ circle: CGFloat) -> some View {
+        Image(systemName: "ellipsis").foregroundStyle(.tertiary).frame(height: circle)
+    }
+
+    private func stop(_ n: Int, symbol: String, circle: CGFloat) -> some View {
+        let last = n == 2
+        return VStack(spacing: 8) {
+            ZStack {
+                if last {
+                    Circle().fill(ember)
+                } else {
+                    Circle().fill(Color(.secondarySystemBackground))
+                }
+                Image(systemName: symbol).font(.title2).foregroundStyle(last ? Palette.onEmber : Color.primary)
+            }
+            .frame(width: circle, height: circle)
+            Text(IphoneFirstRunWords.shared.BACKUP_PATH[n])
+                .font(.caption.weight(.medium))
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
     }
 }

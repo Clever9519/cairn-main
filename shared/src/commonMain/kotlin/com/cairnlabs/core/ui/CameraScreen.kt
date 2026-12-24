@@ -7,6 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.layout.BoxWithConstraints
+import com.cairnlabs.core.ui.theme.tabular
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -101,6 +103,26 @@ import com.cairnlabs.core.ui.theme.pressScale
 import com.cairnlabs.core.ui.theme.largeText
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.border
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberMotion
+import com.cairnlabs.core.ui.ember.EmberKeys
+import com.cairnlabs.core.ui.ember.emberGrowContent
+import androidx.compose.runtime.withFrameNanos
+import com.cairnlabs.core.ui.ember.LocalEmberOrigins
+import com.cairnlabs.core.ui.ember.EmberPrimaryPill
+import com.cairnlabs.core.ui.ember.EmberSecondaryPill
+import com.cairnlabs.core.ui.ember.EmberTintCircle
+import com.cairnlabs.core.ui.ember.emberPress
+import com.cairnlabs.core.ui.ember.emberReduced
+import com.cairnlabs.core.ui.ember.emberCalm
+import com.cairnlabs.core.ui.ember.emberUi
+import com.cairnlabs.core.ui.theme.DarkChrome
 
 /** White at a low alpha: the camera's control surfaces, over any preview. */
 internal val Glass = Color.White.copy(alpha = 0.16f)
@@ -173,8 +195,52 @@ fun CameraScreen(
     onFirstShotProofShown: () -> Unit = {},
     /** P31.9: the first camera after setup, which says what to do. */
     firstCamera: Boolean = false,
+    /** P36.12: false keeps the cat's ears away (the locked camera of a disguised app). */
+    ears: Boolean = true,
 ) {
-    LaunchedEffect(model) { model.start() }
+    // Ember (Android only): the camera is dark in both themes, so it always draws in Ember's dark tokens. In both themes the
+    // same way (P36.14): when only the light theme had the wrapper, a change of theme made the preview again.
+    val body: @Composable () -> Unit = {
+        CameraBody(
+            model, gallery, preview, onClose, onOpenPhoto, onPhoneCamera, locked, scan, panels, corner, arrives,
+            firstShotProof, onFirstShotProofShown, firstCamera, ears,
+        )
+    }
+    if (emberUi()) DarkChrome(body) else body()
+}
+
+@Composable
+private fun CameraBody(
+    model: CameraModel,
+    gallery: GalleryModel<ImageBitmap>?,
+    preview: @Composable (CameraModel, Modifier) -> Unit,
+    onClose: () -> Unit,
+    onOpenPhoto: (ItemV2) -> Unit,
+    onPhoneCamera: ((CaptureMode) -> Unit)?,
+    locked: LockedPreviews?,
+    scan: com.cairnlabs.core.scan.ScanModel?,
+    panels: CameraPanels,
+    corner: ItemV2?,
+    arrives: Boolean,
+    firstShotProof: Boolean,
+    onFirstShotProofShown: () -> Unit,
+    firstCamera: Boolean,
+    ears: Boolean,
+) {
+    val ember = emberUi()
+    val reduced = emberReduced()
+    // P36.16, the new look: where the page grows out of its button, the camera opens once it has, not while it does.
+    val origins = LocalEmberOrigins.current
+    val grows = remember(model) { ember && arrives && !reduced && origins?.rect(EmberKeys.CAMERA) != null }
+    if (grows) remember(model) { model.holdStart() }
+    LaunchedEffect(model) {
+        if (grows) {
+            withFrameNanos { }
+            delay(EmberMotion.ContainerOpenMs.toLong())
+        }
+        // A tap on the shutter has opened it already: opening it again would lose that photo.
+        if (!grows || model.held) model.start()
+    }
     val haptic = LocalHapticFeedback.current
     var settingsOpen by remember { mutableStateOf(false) }
 
@@ -214,7 +280,8 @@ fun CameraScreen(
         if (model.shots > 0) {
             haptic.performHapticFeedback(HapticFeedbackType.Confirm)
             blink = true
-            delay(120)
+            // Ember: the shutter's flash lasts 80 ms (adapting.md "Camera").
+            delay(if (ember) 80 else 120)
             blink = false
         }
     }
@@ -230,11 +297,16 @@ fun CameraScreen(
     LaunchedEffect(model.mode, model.makerMode, model.scanning, model.recording, previewing) { panels.quickOpen = false }
 
     val covered = remember { PreviewCover() }
+    // P36.16: what differs between Photo, Video and Doc scan comes in with a short fade. The preview never does.
+    val faded = if (emberUi()) shortFade(Triple(model.scanning, model.mode, scan?.reviewing)) else Modifier
     // P34.5: what Doc scan's buttons and viewfinder say, in one toast.
     val cue = remember { ScanCue() }
 
     // P22.11: only what lies beside and over the preview arrives; the preview is a surface of its own and stays put.
-    val arriving = if (arrives) Modifier.arriveZoom() else Modifier
+    // Ember (Android): the controls grow out of the camera button; the preview still stays put.
+    val arriving = if (emberUi()) {
+        if (arrives) Modifier.emberGrowContent(EmberKeys.CAMERA) else Modifier
+    } else if (arrives) Modifier.arriveZoom() else Modifier
 
     // The preview's shape, kept while a new lens opens, so the preview changes place in one step (P22.9).
     val shape = remember { floatArrayOf(3f / 4f) }
@@ -256,7 +328,7 @@ fun CameraScreen(
                 if (scan?.reviewing == true) return@onPreviewKeyEvent false
                 if (event.type == KeyEventType.KeyUp) held.up(event.key)
                 val pressed = event.type == KeyEventType.KeyDown && held.down(event.key, keyClock.elapsedNow().inWholeMilliseconds)
-                if (pressed && model.status == CameraStatus.PREVIEWING) {
+                if (pressed && (model.status == CameraStatus.PREVIEWING || model.takesEarlyTap)) {
                     if (model.mode == CaptureMode.VIDEO) {
                         haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                         model.record()
@@ -285,7 +357,10 @@ fun CameraScreen(
             onPicture = {
                 Box(arriving.fillMaxSize()) {
                     // P21.34: in Scan mode, the frame and the pill that say what to do, above the zoom.
-                    if (model.scanning && scan != null && previewing) ScanViewfinder(scan, model, cue, covered)
+                    if (model.scanning && scan != null && previewing) {
+                        Box(Modifier.fillMaxSize().then(faded)) { ScanViewfinder(scan, model, cue, covered) }
+                        if (ember) ZoomNumber(model.zoom, Modifier.align(Alignment.BottomCenter).padding(bottom = 72.dp))
+                    }
                     message(model, locked != null)?.let { (text, actions) ->
                         CameraNotice(model, text, actions, locked != null, Modifier.align(Alignment.Center))
                     }
@@ -301,22 +376,37 @@ fun CameraScreen(
                         if (model.focusLocked) FocusLockedPill()
                         MessagePill(cameraStatus(model, justSaved = savedLine && locked != null, scanFull = scan?.isFull == true, proof = proofLine, scanNote = scan?.pickNote), model.videoSaving != null)
                     }
+                    // P36.9: the one-window editor's last page was deleted: it can still be put back from here.
+                    if (model.scanning && scan != null) ScanUndoBar(scan, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
                 }
             },
             zoom = {
                 // P8.17: the lens switch sits at the end of the zoom row; its old place is the phone camera's.
-                val showZoom = previewing && model.zoomPresets.size > 1
-                val showFlip = !model.recording && model.canSwitch && (previewing || model.status == CameraStatus.OPENING)
+                // P36.16: Doc scan has neither: it reads with the back lens at 1× (pinch still zooms).
+                val plain = !(ember && model.scanning)
+                val showZoom = plain && previewing && model.zoomPresets.size > 1
+                val showFlip = plain && !model.recording && model.canSwitch && (previewing || model.status == CameraStatus.OPENING)
                 if (showZoom || showFlip) {
-                    Box(arriving.fillMaxWidth().padding(start = 16.dp, end = 15.dp).heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                    BoxWithConstraints(
+                        arriving.fillMaxWidth().then(faded).padding(start = if (ember) 0.dp else 16.dp, end = if (ember) 0.dp else 15.dp).heightIn(min = 48.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        // P36.16: the lens switch is centred over the last shot where the zoom row leaves the room,
+                        // else it keeps the top bar's edge.
+                        val zooms = if (showZoom) 48.dp * model.zoomPresets.size + 8.dp else 0.dp
+                        val flipEnd = when {
+                            !ember -> 0.dp
+                            (maxWidth - zooms) / 2 >= SideCentre + 24.dp -> SideCentre - 24.dp
+                            else -> TopBarEdge
+                        }
                         if (showZoom) ZoomRow(model)
                         if (showFlip) {
-                            Box(Modifier.align(Alignment.CenterEnd)) { LensSwitch(model, enabled = previewing && !model.taking) }
+                            Box(Modifier.align(Alignment.CenterEnd).padding(end = flipEnd)) { LensSwitch(model, enabled = previewing && !model.taking) }
                         }
                     }
                 }
             },
-            topBar = { Box(arriving, propagateMinConstraints = true) { CameraTopBar(model, scan, locked != null, panels, onClose, cue) } },
+            topBar = { Box(arriving, propagateMinConstraints = true) { CameraTopBar(model, scan, locked != null, panels, onClose, cue, onSkip = onClose.takeIf { firstCamera }) } },
             controls = {
                 Column(arriving.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     // The strip's place is kept while it is away, so the preview does not move.
@@ -324,7 +414,11 @@ fun CameraScreen(
                     val kept = with(LocalDensity.current) { stripHeight.toDp() }
                     Box(Modifier.fillMaxWidth().heightIn(min = maxOf(48.dp, kept)), contentAlignment = Alignment.Center) {
                         val strip = VaultMotion.fade()
-                        androidx.compose.animation.AnimatedVisibility(!model.recording && previewing, enter = strip.enter, exit = strip.exit) {
+                        androidx.compose.animation.AnimatedVisibility(
+                            !model.recording && previewing,
+                            enter = if (ember) EmberMotion.appear(reduced) else strip.enter,
+                            exit = if (ember) EmberMotion.vanish() else strip.exit,
+                        ) {
                             Box(Modifier.onSizeChanged { stripHeight = it.height }) { ModeTabs(model) }
                         }
                     }
@@ -332,6 +426,7 @@ fun CameraScreen(
                     ShutterRow(
                         model, scan, locked, gallery, corner, onOpenPhoto, onPhoneCamera,
                         cornerHint = FirstShotText.OPEN.takeIf { proofLine },
+                        ears = ember && earsShown(ears, emberCalm()),
                         onShutter = {
                             if (model.mode == CaptureMode.VIDEO) {
                                 haptic.performHapticFeedback(HapticFeedbackType.Confirm)
@@ -346,9 +441,9 @@ fun CameraScreen(
                             // Spec S1: the "+" line only where "+" is (not in a retake, nor with 30 pages).
                             if (scan.hasGallery && scan.retakingId == null && !scan.isFull) CAPTURE_NOTE_GALLERY else CAPTURE_NOTE,
                             color = Color.White.copy(alpha = 0.6f),
-                            style = MaterialTheme.typography.bodySmall,
+                            style = if (ember) Ember.type.help else MaterialTheme.typography.bodySmall,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp),
+                            modifier = faded.padding(start = 20.dp, end = 20.dp, top = 10.dp),
                         )
                     }
                     // P21.6: the locked camera says, the whole time, that it is locked and where its captures go.
@@ -364,7 +459,7 @@ fun CameraScreen(
                         ) {
                             Icon(VaultIcons.Lock, contentDescription = null, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(14.dp))
                             Spacer(Modifier.size(6.dp))
-                            Text(LockedCameraText.BADGE, color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.bodySmall)
+                            Text(LockedCameraText.BADGE, color = Color.White.copy(alpha = 0.6f), style = if (ember) Ember.type.help else MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
@@ -376,7 +471,7 @@ fun CameraScreen(
         if (panelShown) {
             Box(Modifier.fillMaxSize().pointerInput(panels) { detectTapGestures { panels.quickOpen = false } })
         }
-        val drop = VaultMotion.pop(origin = TransformOrigin(0.5f, 0f))
+        val drop = if (ember) emberDrop(reduced) else VaultMotion.pop(origin = TransformOrigin(0.5f, 0f))
         AnimatedVisibility(
             panelShown,
             enter = drop.enter,
@@ -392,8 +487,8 @@ fun CameraScreen(
         // The settings sheet (P8.10), over everything but the screen flash.
         AnimatedVisibility(
             settingsOpen && !model.recording,
-            enter = VaultMotion.fade().enter,
-            exit = VaultMotion.fade().exit,
+            enter = if (ember) EmberMotion.appear(reduced) else VaultMotion.fade().enter,
+            exit = if (ember) EmberMotion.vanish() else VaultMotion.fade().exit,
             modifier = Modifier.fillMaxSize(),
         ) { CameraSettingsSheet(model, onClose = { settingsOpen = false }) }
 
@@ -405,6 +500,10 @@ fun CameraScreen(
 /** Why there is no picture, and what can be done about it. */
 @Composable
 private fun CameraNotice(model: CameraModel, text: String, actions: Boolean, locked: Boolean, modifier: Modifier) {
+    if (emberUi()) {
+        EmberCameraNotice(model, text, actions, locked, modifier)
+        return
+    }
     Column(
         modifier.verticalScroll(rememberScrollState()).padding(horizontal = 32.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -509,7 +608,8 @@ private fun ModeTabs(model: CameraModel) {
     var dragged by remember(labels) { mutableStateOf<Float?>(null) }
     val places = remember { TrackPlaces() }
     val gentle = animationsOn()
-    val move = VaultMotion.move<Float>()
+    // Ember (Android only): the track slides on the indicator spring, a barely seen overshoot (motion.md 2).
+    val move: androidx.compose.animation.core.FiniteAnimationSpec<Float> = if (emberUi()) EmberMotion.springIndicator() else VaultMotion.move()
     LaunchedEffect(shown, chosen) { if (gentle) shown.animateTo(chosen.toFloat(), move) else shown.snapTo(chosen.toFloat()) }
     val haptic = LocalHapticFeedback.current
     val drag = rememberDraggableState { delta ->
@@ -575,6 +675,10 @@ private fun Modifier.fadedEnds(width: Dp): Modifier = graphicsLayer {
 
 @Composable
 private fun ModeLabel(tab: ModeTab, enabled: Boolean, others: List<ModeTab>) {
+    if (emberUi()) {
+        EmberModeLabel(tab, enabled, others)
+        return
+    }
     Column(
         Modifier
             .pressScale(enabled)
@@ -611,7 +715,8 @@ private fun ModeLabel(tab: ModeTab, enabled: Boolean, others: List<ModeTab>) {
 /** What the camera has to say, over the picture; a screen reader announces it. */
 @Composable
 private fun MessagePill(status: String?, savingVideo: Boolean) {
-    val swap = VaultMotion.swap()
+    val ember = emberUi()
+    val swap = if (ember) VaultTransition(EmberMotion.popIn(emberReduced()), EmberMotion.vanish()) else VaultMotion.swap()
     AnimatedContent(
         status,
         transitionSpec = { (swap.enter togetherWith swap.exit).using(null) },
@@ -624,10 +729,10 @@ private fun MessagePill(status: String?, savingVideo: Boolean) {
             Text(
                 text,
                 color = Color.White,
-                style = MaterialTheme.typography.bodySmall,
+                style = if (ember) Ember.type.meta else MaterialTheme.typography.bodySmall,
                 textAlign = TextAlign.Center,
                 modifier = Modifier
-                    .background(MessageGlass, RoundedCornerShape(18.dp))
+                    .then(if (ember) Modifier.emberCameraPill() else Modifier.background(MessageGlass, RoundedCornerShape(18.dp)))
                     .padding(horizontal = 14.dp, vertical = 8.dp)
                     .semantics {
                         liveRegion = LiveRegionMode.Polite
@@ -642,15 +747,16 @@ private fun MessagePill(status: String?, savingVideo: Boolean) {
 /** P31.9: over the picture of the first camera after setup; read out as one. */
 @Composable
 private fun FirstCameraLabel() {
+    val ember = emberUi()
     Column(
         Modifier
-            .background(MessageGlass, RoundedCornerShape(18.dp))
+            .then(if (ember) Modifier.emberCameraPill(RoundedCornerShape(24.dp)) else Modifier.background(MessageGlass, RoundedCornerShape(18.dp)))
             .padding(horizontal = 16.dp, vertical = 10.dp)
             .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(FIRST_CAMERA_TITLE, color = Color.White, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
-        Text(FIRST_CAMERA_LINE, color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+        Text(FIRST_CAMERA_TITLE, color = Color.White, style = if (ember) Ember.type.label else MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
+        Text(FIRST_CAMERA_LINE, color = Color.White.copy(alpha = 0.75f), style = if (ember) Ember.type.help else MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
     }
 }
 
@@ -687,9 +793,10 @@ private fun ShutterRow(
     onPhoneCamera: ((CaptureMode) -> Unit)?,
     /** P24.5: a short line over the corner (the first shot's "Tap to open Photos"). */
     cornerHint: String? = null,
+    ears: Boolean = false,
     onShutter: () -> Unit,
 ) {
-    val swap = VaultMotion.swap()
+    val swap = if (emberUi()) VaultTransition(EmberMotion.popIn(emberReduced()), EmberMotion.vanish()) else VaultMotion.swap()
     // Room for the words is kept while the button is away, so the row's height, and the preview, stay put.
     val phoneWords = locked == null && onPhoneCamera != null
     Row(Modifier.fillMaxWidth().padding(horizontal = RowEdge), verticalAlignment = Alignment.Top) {
@@ -710,8 +817,9 @@ private fun ShutterRow(
             ) { shown ->
                 when {
                     // P21.34: the pages so far, stacked; a tap opens them.
+                    // P36.16: centred in the same column as the side buttons.
                     shown == LeftSide.SCAN_PAGES && scan != null ->
-                        ScanStack(scan, Modifier.padding(start = 32.dp - RowEdge, top = 10.dp))
+                        ScanStack(scan, Modifier.padding(start = if (emberUi()) (SideColumn - 56.dp) / 2 else 32.dp - RowEdge, top = 10.dp))
                     shown == LeftSide.PHONE_CAMERA && onPhoneCamera != null -> PhoneCameraButton(model.mode) { onPhoneCamera(model.mode) }
                     else -> Column(
                         Modifier.width(SideColumn).padding(top = (ShutterRowHeight - SideSize) / 2),
@@ -734,9 +842,11 @@ private fun ShutterRow(
         }
         val video = model.mode == CaptureMode.VIDEO
         Box(Modifier.height(ShutterRowHeight), contentAlignment = Alignment.Center) {
+            // Before the shutter, so they are behind it.
+            if (ears) CameraEars(model.shots, Modifier.matchParentSize())
             Shutter(
                 shutterLook(model.mode, counting = model.countdown != null, recording = model.recording),
-                enabled = if (video) model.canRecord || model.recording else model.canShoot || model.countdown != null,
+                enabled = model.takesEarlyTap || if (video) model.canRecord || model.recording else model.canShoot || model.countdown != null,
                 onClick = onShutter,
                 // Auto scan's ring fills round the shutter while the page is held still (spec S1).
                 progress = if (model.scanning && scan != null && scan.autoCapture && !scan.isFull) scan.track?.progress ?: 0f else 0f,
@@ -762,11 +872,17 @@ private fun ShutterRow(
                         RoundControl(VaultIcons.PhotoCamera, "Take a photo while recording", enabled = model.canSnapshot, onClick = model::snapshot)
                     }
                     // P18.6: Done opens the pages.
-                    shown == RightSide.SCAN_DONE && scan != null -> Box(Modifier.padding(end = 8.dp)) {
+                    // P36.16: on the same centre line as the last shot; wider than the column, it spreads both ways.
+                    shown == RightSide.SCAN_DONE && scan != null -> Box(
+                        if (emberUi()) column else Modifier.padding(end = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         // Capped: it shares a row of fixed shape with the shutter, and says itself in full.
                         val arrow = !largeText()
-                        CappedText(TAB_FONT_SCALE) {
-                            ScanDoneButton(scan.pageCount, enabled = scan.session.pages.isNotEmpty(), arrow = arrow, onClick = scan::review)
+                        Box(if (emberUi()) Modifier.wrapContentWidth(unbounded = true) else Modifier) {
+                            CappedText(TAB_FONT_SCALE) {
+                                ScanDoneButton(scan.pageCount, enabled = scan.session.pages.isNotEmpty(), arrow = arrow, onClick = scan::review)
+                            }
                         }
                     }
                     shown == RightSide.LAST_SHOT -> Box(column, contentAlignment = Alignment.Center) {
@@ -785,35 +901,69 @@ private fun ShutterRow(
     }
 }
 
+/** From the screen's edge to the middle of a side button. */
+private val SideCentre = RowEdge + SideColumn / 2
+
+/** The top bar's buttons stand this far in. */
+private val TopBarEdge = 12.dp
+
+/** P36.16: the zoom while a pinch changes it in Doc scan, which has no zoom buttons; gone shortly after. */
+@Composable
+private fun ZoomNumber(zoom: Float, modifier: Modifier) {
+    var shown by remember { mutableStateOf(false) }
+    val last = remember { floatArrayOf(zoom) }
+    LaunchedEffect(zoom) {
+        if (zoom != last[0]) {
+            last[0] = zoom
+            shown = true
+        }
+        if (shown) {
+            delay(1_200)
+            shown = false
+        }
+    }
+    if (shown) {
+        Text(
+            zoomLabel(zoom),
+            color = Color.White,
+            style = Ember.type.label.tabular(),
+            modifier = modifier.emberCameraPill().padding(horizontal = 12.dp, vertical = 6.dp),
+        )
+    }
+}
+
 /** P21.6: the words under the phone camera button, as Owner and the Camera board have them. */
 internal const val PHONE_CAMERA_BUTTON = "Phone camera"
 
 /**
  * P8.17: the phone's own camera app, for one photo or one video as the mode
  * is. P21.6: a round side button left of the shutter, where the selfie flip
- * was, labelled **Phone Camera** under it so it can't be read as the flip.
+ * was. P36.16: its name is always under it in the new look; the old look shows
+ * it for two seconds on a long press. A long press never opens the camera.
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun PhoneCameraButton(mode: CaptureMode, onClick: () -> Unit) {
-    // P26.5 (H6): an icon like the other side buttons; its words show for two seconds on a long press.
     var words by remember { mutableStateOf(false) }
     LaunchedEffect(words) { if (words) { delay(2_000); words = false } }
+    // Ember (Android only): the camera's floating glass circle, with Ember's press.
+    val ember = emberUi()
     Column(Modifier.width(SideColumn).padding(top = (ShutterRowHeight - SideSize) / 2), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier
                 .size(SideSize)
+                .then(if (ember) Modifier.emberPress().emberCameraPill(CircleShape) else Modifier)
                 .clip(CircleShape)
-                .background(SideGlass)
+                .background(if (ember) Color.Transparent else SideGlass)
                 .combinedClickable(role = Role.Button, onClick = onClick, onLongClick = { words = true })
                 .semantics {
                     contentDescription = phoneCameraLabel(mode)
-                    // The long press says what the button is, for a screen reader too (PHONE_CAMERA_BUTTON).
-                    onLongClick(label = PHONE_CAMERA_BUTTON) { words = true; true }
+                    // The old look's long press says what the button is, for a screen reader too.
+                    if (!ember) onLongClick(label = PHONE_CAMERA_BUTTON) { words = true; true }
                 },
             contentAlignment = Alignment.Center,
         ) { Icon(VaultIcons.MobileCamera, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp)) }
-        PhoneCameraWords(shown = words)
+        PhoneCameraWords(shown = ember || words)
     }
 }
 
@@ -825,6 +975,7 @@ private fun PhoneCameraWords(shown: Boolean) {
         color = Color.White.copy(alpha = 0.85f),
         style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.5.sp, letterSpacing = 0.sp),
         textAlign = TextAlign.Center,
+        maxLines = 2,
         modifier = Modifier
             .padding(top = 4.dp)
             .graphicsLayer { alpha = if (shown) 1f else 0f }
@@ -860,15 +1011,112 @@ internal fun message(model: CameraModel, locked: Boolean = false): Pair<String, 
 /** P24.5: over the corner's last shot, ending at its right edge so it stays on the screen. Read with the pill's line. */
 @Composable
 private fun CornerHint(text: String, modifier: Modifier) {
+    val ember = emberUi()
     Text(
         text,
         color = Color.White,
-        style = MaterialTheme.typography.labelSmall,
+        style = if (ember) Ember.type.caption else MaterialTheme.typography.labelSmall,
         maxLines = 1,
         modifier = modifier
             .offset(y = (-34).dp)
             .wrapContentWidth(align = Alignment.End, unbounded = true)
-            .background(MessageGlass, RoundedCornerShape(12.dp))
+            .then(if (ember) Modifier.emberCameraPill() else Modifier.background(MessageGlass, RoundedCornerShape(12.dp)))
             .padding(horizontal = 10.dp, vertical = 5.dp),
     )
+}
+
+// ---- Ember (Android only) --------------------------------------------------------------------------------------
+
+/** Ember's camera pill: translucent black with a hairline, over any preview (adapting.md "Camera"). */
+@Composable
+private fun Modifier.emberCameraPill(shape: androidx.compose.ui.graphics.Shape = CircleShape): Modifier =
+    background(EmberCameraGlass, shape).border(1.dp, Ember.colors.hairline, shape)
+
+/** The quick settings drop from the top bar's pill: a fade and a grow from 0.92 on the menu spring (motion.md 6). */
+private fun emberDrop(reduced: Boolean): VaultTransition {
+    if (reduced) return VaultTransition(EmberMotion.appear(true), EmberMotion.vanish())
+    val top = TransformOrigin(0.5f, 0f)
+    return VaultTransition(
+        fadeIn(EmberMotion.quick()) + scaleIn(EmberMotion.springMenu(), initialScale = EmberMotion.ContentFromScale, transformOrigin = top),
+        fadeOut(EmberMotion.quick()) + scaleOut(EmberMotion.quick(), targetScale = EmberMotion.ContentFromScale, transformOrigin = top),
+    )
+}
+
+/**
+ * One mode on Ember's track: sentence case, white when chosen, white at 60% otherwise, with a white dot under the chosen
+ * one. The colours cross on Standard while the track slides on its spring.
+ */
+@Composable
+private fun EmberModeLabel(tab: ModeTab, enabled: Boolean, others: List<ModeTab>) {
+    val ink by animateColorAsState(if (tab.selected) Color.White else Color.White.copy(alpha = 0.6f), EmberMotion.quick(), label = "modeInk")
+    val dot by animateColorAsState(if (tab.selected) Color.White else Color.Transparent, EmberMotion.quick(), label = "modeDot")
+    Column(
+        Modifier
+            .emberPress(enabled)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = enabled, role = Role.Tab, onClick = tab.choose)
+            .semantics {
+                selected = tab.selected
+                customActions = others.map { other ->
+                    CustomAccessibilityAction(other.label) {
+                        other.choose()
+                        true
+                    }
+                }
+            }
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(tab.label, color = ink, style = Ember.type.label, maxLines = 1)
+        Spacer(Modifier.height(4.dp))
+        Box(Modifier.size(5.dp).clip(CircleShape).background(dot))
+    }
+}
+
+/**
+ * Why there is no picture, in Ember (adapting.md "Empty states"): a coral camera circle, the words, and the actions as
+ * pills: Open settings is the one inverse primary when offered, Try again the outlined second; alone, Try again leads.
+ */
+@Composable
+private fun EmberCameraNotice(model: CameraModel, text: String, actions: Boolean, locked: Boolean, modifier: Modifier) {
+    val c = Ember.colors
+    // P36.12: at large text the page is tighter, so that "Open settings" and its warning are not cut on a small phone:
+    // the camera circle steps aside and Open settings comes first.
+    val tight = largeText()
+    Column(
+        modifier.verticalScroll(rememberScrollState()).padding(horizontal = if (tight) 20.dp else 32.dp, vertical = if (tight) 4.dp else 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (!tight) {
+            EmberTintCircle(VaultIcons.PhotoCamera, c.tints.coral, size = 64.dp)
+            Spacer(Modifier.height(16.dp))
+        }
+        Text(text, color = c.textPrimary, textAlign = TextAlign.Center, style = Ember.type.body)
+        if (actions) {
+            Spacer(Modifier.height(if (tight) 12.dp else 24.dp))
+            // One under the other when they do not fit side by side.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (model.status == CameraStatus.DENIED && tight) {
+                    EmberPrimaryPill("Open settings", model::openSettings)
+                    EmberSecondaryPill("Try again", model::retry)
+                } else if (model.status == CameraStatus.DENIED) {
+                    EmberSecondaryPill("Try again", model::retry)
+                    EmberPrimaryPill("Open settings", model::openSettings)
+                } else {
+                    EmberPrimaryPill("Try again", model::retry)
+                }
+            }
+            if (model.status == CameraStatus.DENIED && !locked) {
+                Spacer(Modifier.height(if (tight) 8.dp else 12.dp))
+                Text(
+                    "Opening settings leaves the app, which locks the vault.",
+                    color = c.textSecondary,
+                    textAlign = TextAlign.Center,
+                    style = Ember.type.help,
+                )
+            }
+        }
+    }
 }

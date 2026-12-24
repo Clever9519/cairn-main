@@ -102,7 +102,7 @@ class GallerySizeTest {
             "Lifecycle", "FirstActionEffects", "getStarted", "alsoIn", "HomeBackEffects", "TimerHooks", "OverlayEffects",
             "NotesTab", "FilesTab", "AudioTab", "PhotosTab", "NoteEditorLayer", "FileReaderLayer", "FileDialogs",
             "RecorderLayer", "PhoneCameraLayer", "CameraLayer", "ViewerLayer", "ViewerScanLayer", "ShareLayer",
-            "IncomingShareDialog", "UndoBars",
+            "IncomingShareDialog", "UndoBars", "WideSides",
         )
     }
 }

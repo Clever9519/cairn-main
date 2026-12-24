@@ -1,5 +1,7 @@
 package com.cairnlabs.core.ui
 
+import com.cairnlabs.core.ui.ember.emberUi
+import com.cairnlabs.core.ui.ember.Ember
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -203,7 +205,7 @@ internal fun MarkupStep(model: ScanModel, onBack: () -> Unit) {
         ) {
             val shown = model.preview
             if (shown == null) {
-                BusyRing(color = scheme.primary)
+                BusyRing(color = scanBusy())
             } else {
                 MarkCanvas(
                     image = shown,
@@ -283,7 +285,7 @@ internal const val UNDO_MOST = 30
 
 /** The page under its marks, and the gestures that make, move and resize them. */
 @Composable
-private fun MarkCanvas(
+internal fun MarkCanvas(
     image: ScanImage,
     marks: List<PageMark>,
     picked: Int,
@@ -291,7 +293,11 @@ private fun MarkCanvas(
     onPick: (Int) -> Unit,
     onChange: (List<PageMark>) -> Unit,
     modifier: Modifier = Modifier,
+    /** P36.9: true when a finger starts moving a mark, false when it is up or the gesture is cancelled. */
+    onDrag: (Boolean) -> Unit = {},
 ) {
+    // Ember (Android): the picked mark's frame in coral; else the brand orange.
+    val handleLine = if (emberUi()) Ember.colors.coral else Brand.Ember
     val bitmap = remember(image) { image.toImageBitmap() }
     val ratio = image.width.toFloat() / image.height.coerceAtLeast(1)
     // What the finger is doing: shown over [marks] until it lifts, then given to [onChange].
@@ -300,6 +306,9 @@ private fun MarkCanvas(
     val marksNow = rememberUpdatedState(marks)
     val pickedNow = rememberUpdatedState(picked)
     val blackOutNow = rememberUpdatedState(blackOut)
+    val pickNow = rememberUpdatedState(onPick)
+    val changeNow = rememberUpdatedState(onChange)
+    val dragNow = rememberUpdatedState(onDrag)
     val density = LocalDensity.current
     val grab = with(density) { 28.dp.toPx() }
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
@@ -344,11 +353,16 @@ private fun MarkCanvas(
                             val box0 = if (index >= 0) all[index].box else MarkBox(sx, sy, sx, sy)
                             var moved = false
                             var next: List<PageMark>? = null
+                            // However the gesture ends, cancelled with its page too, the drag it started is ended.
+                            try {
                             do {
                                 val event = awaitPointerEvent(PointerEventPass.Main)
                                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                 if (change.positionChanged()) {
-                                    if ((change.position - start).getDistance() > viewConfiguration.touchSlop) moved = true
+                                    if (!moved && (change.position - start).getDistance() > viewConfiguration.touchSlop) {
+                                        moved = true
+                                        dragNow.value(true)
+                                    }
                                     if (moved) {
                                         change.consume()
                                         val px = change.position.x / w
@@ -371,22 +385,26 @@ private fun MarkCanvas(
                             live = null
                             if (!moved) {
                                 // A tap: the mark under it is picked, or none.
-                                onPick(if (mode == GestureMode.MOVE || mode == GestureMode.RESIZE) index else all.indexOfLast { it.box.contains(sx, sy) })
+                                pickNow.value(if (mode == GestureMode.MOVE || mode == GestureMode.RESIZE) index else all.indexOfLast { it.box.contains(sx, sy) })
                             } else {
                                 val made = next
                                 if (made != null) {
                                     val big = mode != GestureMode.CREATE || made.last().box.let { it.width >= MARK_MIN && it.height >= MARK_MIN }
                                     if (big) {
-                                        onChange(made)
-                                        onPick(if (mode == GestureMode.CREATE) made.lastIndex else index)
+                                        changeNow.value(made)
+                                        pickNow.value(if (mode == GestureMode.CREATE) made.lastIndex else index)
                                     }
                                 }
+                            }
+                            } finally {
+                                live = null
+                                if (moved) dragNow.value(false)
                             }
                         }
                     },
             ) {
                 shown.forEach { mark -> drawMark(mark) }
-                shown.getOrNull(picked)?.let { drawHandles(it.box) }
+                shown.getOrNull(picked)?.let { drawHandles(it.box, handleLine) }
             }
         }
     }
@@ -426,17 +444,17 @@ private fun DrawScope.drawMark(mark: PageMark) {
     }
 }
 
-/** The picked mark's frame: an Ember line and a dot on each corner, white ringed. */
-private fun DrawScope.drawHandles(box: MarkBox) {
+/** The picked mark's frame: an Ember line and a dot on each corner, white ringed; [line] is Ember's coral on Android. */
+private fun DrawScope.drawHandles(box: MarkBox, line: Color = Brand.Ember) {
     val b = box.normalised()
     val left = b.l * size.width
     val top = b.t * size.height
     val width = b.width * size.width
     val height = b.height * size.height
-    drawRect(Brand.Ember, Offset(left, top), Size(width, height), style = Stroke(2.dp.toPx()))
+    drawRect(line, Offset(left, top), Size(width, height), style = Stroke(2.dp.toPx()))
     for (c in listOf(Offset(left, top), Offset(left + width, top), Offset(left + width, top + height), Offset(left, top + height))) {
         drawCircle(Color.White, radius = 8.dp.toPx(), center = c)
-        drawCircle(Brand.Ember, radius = 6.dp.toPx(), center = c)
+        drawCircle(line, radius = 6.dp.toPx(), center = c)
     }
 }
 

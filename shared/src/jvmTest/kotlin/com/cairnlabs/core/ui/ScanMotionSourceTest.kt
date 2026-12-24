@@ -15,7 +15,9 @@ class ScanMotionSourceTest {
     @Test
     fun theStepsSlideAndNothingAnimatesAway() {
         assertTrue("StepSlide(from)" in screens)
-        assertTrue("scanSlide(trail.last, model.step)" in screens)
+        assertTrue("scanSlide(trail.last, step)" in screens)
+        // P36.9: the one window's Mark up is the same step as its editor, so it does not slide.
+        assertTrue("val step = if (one) ScanStep.EDIT else model.step" in screens)
         val motion = ui.resolve("ScanMotion.kt").readText()
         for (term in listOf("AnimatedVisibility", "AnimatedContent", "Crossfade", "fadeOut", "ExitTransition", "exit =", "animateItem")) {
             assertFalse(term in motion, term)

@@ -36,15 +36,16 @@ data class GuideDone(
     }
 }
 
-/** The tasks shown ticked: read or opened, or already done in the open area. */
-fun guideTicks(state: GuideState, done: GuideDone): Set<GuideTask> =
-    GuideTask.entries.filterTo(LinkedHashSet()) { it in state.ticked || done.has(it) }
+/** The tasks shown ticked, of [tasks]: read or opened, or already done in the open area. */
+fun guideTicks(state: GuideState, done: GuideDone, tasks: List<GuideTask> = GuideTask.entries): Set<GuideTask> =
+    tasks.filterTo(LinkedHashSet()) { it in state.ticked || done.has(it) }
 
 /**
  * The `guide` file in memory, one per process. Main thread; the writes go to [io], in order. A write that fails keeps
- * what is in memory.
+ * what is in memory. [tasks] are the ones this phone has: all five on Android, four on iPhone until its camera shortcut
+ * exists (P33.15). The file is the same: a task's bit is its place in [GuideTask], whatever is shown.
  */
-class GuideModel(private val store: GuideStore, private val io: (() -> Unit) -> Unit) {
+class GuideModel(private val store: GuideStore, private val io: (() -> Unit) -> Unit, val tasks: List<GuideTask> = GuideTask.entries) {
     var state by mutableStateOf(store.read())
         private set
 
@@ -61,8 +62,17 @@ class GuideModel(private val store: GuideStore, private val io: (() -> Unit) -> 
     /** The note editor's keyboard hint was closed (P26.7, M9): it never shows again on this install. */
     fun keyboardHintClosed() = change(state.copy(keyboardHintSeen = true))
 
+    /** Get started opened by itself (P36.11): not again until a new vault is made. */
+    fun openedOnce() = change(state.copy(openedOnce = true))
+
     /** Setup made a new vault: Get started starts afresh; what was said once to this install stays said. */
     fun reset() = change(GuideState(valueCardSeen = state.valueCardSeen, keyboardHintSeen = state.keyboardHintSeen))
+
+    /** The full erase deleted the file (iPhone): nothing is remembered of the vault that is gone, and no file is left. */
+    fun forget() {
+        state = GuideState()
+        io { runCatching { store.delete() } }
+    }
 
     private fun change(next: GuideState) {
         if (next == state) return

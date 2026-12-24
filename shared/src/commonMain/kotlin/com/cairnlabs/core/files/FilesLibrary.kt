@@ -7,9 +7,51 @@ import com.cairnlabs.core.audio.AudioDays
 import com.cairnlabs.core.engine.v2.UnlockedVaultV2
 import com.cairnlabs.core.find.ItemSearch
 import com.cairnlabs.core.format.v2.ItemV2
+import com.cairnlabs.core.gallery.ItemChoice
 import kotlin.math.roundToInt
 
 enum class FilesChip { ALL, SCANS, PDFS, OTHER }
+
+/** The Files tab's order (P36.7). [label] is the menu's line, [short] the word on the button. */
+enum class FilesSort(val label: String, val short: String) {
+    NEWEST("Newest first", "Newest"),
+    OLDEST("Oldest first", "Oldest"),
+    LARGEST("Largest first", "Largest"),
+    NAME("Name, A to Z", "Name"),
+}
+
+/** What the filter menu of the Files tab offers (P36.7), one at a time, as on Photos. */
+enum class FilesShow(val label: String) {
+    ALL("All files"),
+    SCANS("Doc scans"),
+    PDFS("PDFs"),
+    OTHER("Other"),
+    FAVOURITES("Favourites"),
+    WITH_NOTE("With a note"),
+}
+
+/**
+ * The Files tab's order and filters while the vault is open (P36.7). **Memory only**: never in the index, a setting or
+ * a file. The app keeps it in `GalleryView`, which is made again at every lock, so each unlock starts fresh.
+ */
+class FilesView {
+    var sort by mutableStateOf(FilesSort.NEWEST)
+    var chip by mutableStateOf(FilesChip.ALL)
+    var favouritesOnly by mutableStateOf(false)
+    var withNoteOnly by mutableStateOf(false)
+
+    /** Every filter off; the order stays. */
+    fun showEverything() {
+        chip = FilesChip.ALL
+        favouritesOnly = false
+        withNoteOnly = false
+    }
+
+    fun reset() {
+        sort = FilesSort.NEWEST
+        showEverything()
+    }
+}
 
 /** One folder of the Files tab (P20.4): the folder and how many files are in it. */
 data class FolderRow(val folder: com.cairnlabs.core.format.Album, val count: Int)
@@ -18,7 +60,7 @@ data class FolderRow(val folder: com.cairnlabs.core.format.Album, val count: Int
 data class FileRow(val item: ItemV2, val kind: FileKind, val name: String, val line: String)
 
 /**
- * The Files tab's list (P16.5): every file in the vault, newest added first,
+ * The Files tab's list (P16.5): every file in the vault, newest added first unless another order is chosen (P36.7),
  * from the index alone. Main thread.
  */
 class FilesLibrary(
@@ -26,17 +68,38 @@ class FilesLibrary(
     private val now: () -> Long,
     /** How far the phone's clock is ahead of UTC at a moment, in ms. */
     private val zoneOffsetMs: (Long) -> Int = { 0 },
+    /** The order and the filters (P36.7); the app keeps one per open vault. */
+    private val view: FilesView = FilesView(),
 ) {
-    var chip by mutableStateOf(FilesChip.ALL)
-        private set
+    val chip: FilesChip get() = view.chip
+
+    /** The order (P36.7). It holds in a folder and in a search too. */
+    val sort: FilesSort get() = view.sort
+
+    /** What is chosen (P16.5, P36.7), always among [rows]. */
+    val choice = ItemChoice()
 
     var rows by mutableStateOf<List<FileRow>>(emptyList())
         private set
 
-    private var favouritesOnlyState by mutableStateOf(false)
-
     /** Only favourites are shown (P16.3). Combines with the kind chip; not saved. */
-    val favouritesOnly: Boolean get() = favouritesOnlyState
+    val favouritesOnly: Boolean get() = view.favouritesOnly
+
+    /** Only files with a note are shown (P36.7). As Favourites, it looks in every folder. */
+    val withNoteOnly: Boolean get() = view.withNoteOnly
+
+    /** The filter menu's choice (P36.7); Favourites, then With a note, win over the kind. */
+    val show: FilesShow
+        get() = when {
+            view.favouritesOnly -> FilesShow.FAVOURITES
+            view.withNoteOnly -> FilesShow.WITH_NOTE
+            else -> when (view.chip) {
+                FilesChip.ALL -> FilesShow.ALL
+                FilesChip.SCANS -> FilesShow.SCANS
+                FilesChip.PDFS -> FilesShow.PDFS
+                FilesChip.OTHER -> FilesShow.OTHER
+            }
+        }
 
     private var terms: List<String> = emptyList()
 
@@ -56,12 +119,12 @@ class FilesLibrary(
     val openFolder: com.cairnlabs.core.format.Album? get() = folders.firstOrNull { it.folder.id == openFolderId }?.folder
 
     /**
-     * As the photo grid with its albums (P16.1): at the top of the tab, with no search and no favourites filter, a file
-     * in a folder is shown in its folder only (P20.4).
+     * As the photo grid with its albums (P16.1): at the top of the tab, with no search and neither the favourites nor
+     * the note filter, a file in a folder is shown in its folder only (P20.4).
      */
-    val looseOnly: Boolean get() = openFolderId == null && terms.isEmpty() && !favouritesOnlyState
+    val looseOnly: Boolean get() = openFolderId == null && terms.isEmpty() && !view.favouritesOnly && !view.withNoteOnly
 
-    /** The folder rows are shown: at the top of the tab, with no search and no favourites filter. */
+    /** The folder rows are shown: at the top of the tab, with no search and neither the favourites nor the note filter. */
     val showFolders: Boolean get() = looseOnly && folders.isNotEmpty()
 
     /** Every file at the top of the tab is in a folder (the list is empty but the folders are not). */
@@ -75,8 +138,7 @@ class FilesLibrary(
 
     /** P21.34: every file of [id] (the top of the tab for null), whatever kind chip or favourites filter was on. */
     fun showAll(id: com.cairnlabs.core.format.ObjectId?) {
-        chip = FilesChip.ALL
-        favouritesOnlyState = false
+        view.showEverything()
         openFolderId = id
         refresh()
     }
@@ -92,14 +154,40 @@ class FilesLibrary(
     }
 
     fun select(chip: FilesChip) {
-        this.chip = chip
+        view.chip = chip
         refresh()
     }
 
     fun setFavouritesOnly(on: Boolean) {
-        if (favouritesOnlyState == on) return
-        favouritesOnlyState = on
+        if (view.favouritesOnly == on) return
+        view.favouritesOnly = on
         refresh()
+    }
+
+    /** The filter menu (P36.7): exactly [show], every other filter off, in one refresh. */
+    fun setShow(show: FilesShow) {
+        view.showEverything()
+        when (show) {
+            FilesShow.ALL -> {}
+            FilesShow.SCANS -> view.chip = FilesChip.SCANS
+            FilesShow.PDFS -> view.chip = FilesChip.PDFS
+            FilesShow.OTHER -> view.chip = FilesChip.OTHER
+            FilesShow.FAVOURITES -> view.favouritesOnly = true
+            FilesShow.WITH_NOTE -> view.withNoteOnly = true
+        }
+        refresh()
+    }
+
+    fun setSort(sort: FilesSort) {
+        if (view.sort == sort) return
+        view.sort = sort
+        refresh()
+    }
+
+    /** The vault locked (P36.7): the choice, the order and the filters go at once. */
+    fun locked() {
+        choice.clear()
+        view.reset()
     }
 
     /** Searches names and notes by [terms] (from [ItemSearch.terms]); empty ends the search (P16.3). */
@@ -132,13 +220,25 @@ class FilesLibrary(
         }
         everythingInFolders = loose && scoped.isEmpty() && files.isNotEmpty()
         rows = scoped
-            .sortedWith(compareByDescending<ItemV2> { it.addedAt }.thenByDescending { it.id.toHex() })
+            .sortedWith(order(view.sort))
             .map { it to fileKindOf(it) }
             .filter { (item, kind) ->
-                admits(chip, kind) && (!favouritesOnlyState || item.favourite) &&
+                admits(chip, kind) && (!view.favouritesOnly || item.favourite) && (!view.withNoteOnly || item.caption.isNotBlank()) &&
                     ItemSearch.matches(item, terms, displayName(item.originalName))
             }
             .map { (item, kind) -> FileRow(item, kind, displayName(item.originalName), rowLine(item, kind, nowMs, zoneOffsetMs)) }
+        choice.keepOnly(rows.mapTo(HashSet()) { it.item.id })
+    }
+
+    /** Equal sizes and names stay newest first. */
+    private fun order(sort: FilesSort): Comparator<ItemV2> {
+        val newest = compareByDescending<ItemV2> { it.addedAt }.thenByDescending { it.id.toHex() }
+        return when (sort) {
+            FilesSort.NEWEST -> newest
+            FilesSort.OLDEST -> newest.reversed()
+            FilesSort.LARGEST -> compareByDescending<ItemV2> { it.plaintextSize }.then(newest)
+            FilesSort.NAME -> compareBy<ItemV2> { displayName(it.originalName).lowercase() }.then(newest)
+        }
     }
 
     /** [fileDetails] for [item], in the phone's time zone. */

@@ -437,6 +437,26 @@ class SetupFlowTest {
         assertFalse(VaultStoreV2(fs).exists())
     }
 
+    /**
+     * P36.1 F4: what an activity being recreated does to setup (the composition goes and a new flow is made): the place
+     * and every secret are gone. On purpose (rule 2), so the activity must not be recreated by a fold or a resize.
+     */
+    @Test
+    fun aRecreatedActivityWouldStartSetupAgain() {
+        val before = flow()
+        toPhrase(before)
+        before.dispose()
+        assertTrue(handedOut.all { it.isClosed })
+        assertTrue(phraseMade!!.isClosed)
+
+        val after = flow()
+        assertEquals(SetupStep.WELCOME, after.step)
+        assertEquals(0, after.welcomePage)
+        assertNull(after.words)
+        assertFalse(after.phraseDiscarded)
+        after.dispose()
+    }
+
     @Test
     fun leavingBeforeAnySecretChangesNothing() {
         platform.screenLock = false

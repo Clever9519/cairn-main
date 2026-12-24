@@ -12,8 +12,13 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.cairnlabs.core.Page
+import com.cairnlabs.core.ui.ember.EmberMove
+import com.cairnlabs.core.ui.ember.EmberPlace
+import com.cairnlabs.core.ui.ember.EmberStage
 import com.cairnlabs.core.ui.theme.animationsOn
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -64,7 +69,8 @@ const val PAGE_SLIDE_DP = 24
  */
 @Composable
 fun PageSlide(from: SlideFrom, content: @Composable () -> Unit) {
-    if (from == SlideFrom.NONE) {
+    // Ember: [EmberPageStage] around it moves the page.
+    if (from == SlideFrom.NONE || com.cairnlabs.core.ui.ember.emberUi()) {
         content()
         return
     }
@@ -101,6 +107,11 @@ fun PageSlide(from: SlideFrom, content: @Composable () -> Unit) {
  */
 @Composable
 fun UnlockArrival(content: @Composable () -> Unit) {
+    // Ember: Photos opens out of the cat's circle (P36.4).
+    if (com.cairnlabs.core.ui.ember.emberUi()) {
+        com.cairnlabs.core.ui.ember.EmberUnlock(content)
+        return
+    }
     val moving = animationsOn()
     val progress = remember { Animatable(if (moving) 0f else 1f) }
     val fade = remember { Animatable(if (moving) 0f else 1f) }
@@ -152,6 +163,10 @@ fun StepSlide(from: SlideFrom, content: @Composable () -> Unit) {
         content()
         return
     }
+    if (com.cairnlabs.core.ui.ember.emberUi()) {
+        EmberPush(from, fill = false, content = content)
+        return
+    }
     val moving = animationsOn()
     val progress = remember { Animatable(if (moving) 0f else 1f) }
     val fade = remember { Animatable(if (moving) 0f else 1f) }
@@ -195,4 +210,75 @@ fun Modifier.fadeArrive(): Modifier {
     val spec = VaultMotion.fadeIn<Float>()
     LaunchedEffect(Unit) { if (fade.value < 1f) fade.animateTo(1f, spec) }
     return graphicsLayer { alpha = fade.value.coerceIn(0f, 1f) }
+}
+
+/**
+ * Ember's step motion. A setup step that moves comes in from its side, 100 % of the width to 0 in 300 ms, as a page
+ * does (P36.4); the step before is gone in the same frame, since setup never keeps a picture. Reduce motion: a 150 ms
+ * fade (motion.md 12).
+ */
+@Composable
+private fun EmberPush(from: SlideFrom, fill: Boolean, content: @Composable () -> Unit) {
+    val moving = animationsOn()
+    val reduced = com.cairnlabs.core.ui.ember.emberReduced()
+    val progress = remember { Animatable(if (moving && from != SlideFrom.NONE) 0f else 1f) }
+    val spec = com.cairnlabs.core.ui.ember.EmberMotion.page<Float>(com.cairnlabs.core.ui.ember.EmberMotion.PushMs, calm = reduced)
+    val way = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -from.sign else from.sign
+    LaunchedEffect(Unit) {
+        if (progress.value < 1f) progress.animateTo(1f, spec)
+    }
+    val layer = Modifier.graphicsLayer {
+        val p = progress.value
+        if (reduced) alpha = p else translationX = way * (1f - p) * size.width
+    }
+    if (fill) {
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            Box(Modifier.fillMaxSize().then(layer)) {
+                CompositionLocalProvider(LocalInSlidingPage provides true) { content() }
+            }
+        }
+    } else {
+        Box(layer) { CompositionLocalProvider(LocalInSlidingPage provides true) { content() } }
+    }
+}
+
+/** How an Ember page change moves (P36.4): deeper comes from the right, back goes out to the right. */
+internal enum class EmberPageMove { NONE, PUSH, POP }
+
+/**
+ * Opening a page pushes the one it came from out to the left; leaving it pushes it back out to the right. A page with a
+ * secret on it (the pads, the words) shows and goes in one frame, and nothing of it is kept to move (DESIGN principles
+ * 3 and 4). The first page after an unlock has its own arrival.
+ */
+internal fun emberPageMove(from: Page?, to: Page): EmberPageMove = when {
+    from == null || from == to -> EmberPageMove.NONE
+    to != Page.HOME && to in STILL_PAGES -> EmberPageMove.NONE
+    from != Page.HOME && from in STILL_PAGES -> EmberPageMove.NONE
+    depth(to) >= depth(from) -> EmberPageMove.PUSH
+    else -> EmberPageMove.POP
+}
+
+/** Whether a page may be drawn into the picture that moves when it is left: never one with a secret on it. */
+internal fun emberPagePictured(page: Page): Boolean = page == Page.HOME || page !in STILL_PAGES
+
+/**
+ * Ember's push and pop (P36.4): both pages move together, 300 ms. The page that was shown is gone from the app in the
+ * same frame as ever (its effects, its Back, its state); only its picture moves ([EmberStage]). Off Android: [content].
+ */
+@Composable
+internal fun EmberPageStage(page: Page, content: @Composable () -> Unit) {
+    EmberStage(
+        EmberPlace.PAGE,
+        key = page,
+        move = { from, to ->
+            when (emberPageMove(from, to)) {
+                EmberPageMove.NONE -> EmberMove.NONE
+                EmberPageMove.PUSH -> EmberMove.PUSH
+                EmberPageMove.POP -> EmberMove.BACK
+            }
+        },
+        pictured = ::emberPagePictured,
+    ) {
+        CompositionLocalProvider(LocalInSlidingPage provides (com.cairnlabs.core.ui.ember.emberUi() || LocalInSlidingPage.current)) { content() }
+    }
 }

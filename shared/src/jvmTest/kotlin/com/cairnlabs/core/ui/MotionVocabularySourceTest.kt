@@ -13,7 +13,7 @@ class MotionVocabularySourceTest {
     private val root: File = File(System.getProperty("vault.testvectors") ?: error("vault.testvectors not set")).parentFile
     private val ui = root.resolve("shared/src/commonMain/kotlin/com/cairnlabs/core/ui")
 
-    private val allowed = setOf("VaultMotion.kt", "Motion.kt", "OnboardingScenes.kt")
+    private val allowed = setOf("VaultMotion.kt", "Motion.kt", "OnboardingScenes.kt", "EmberMotion.kt")
 
     /** Code without comments; the lines of the camera's blink and focus ring are dropped. */
     private fun code(file: File): String {

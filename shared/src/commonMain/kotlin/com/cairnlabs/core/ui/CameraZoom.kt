@@ -33,6 +33,12 @@ import com.cairnlabs.core.ui.theme.CappedText
 import com.cairnlabs.core.ui.theme.VaultIcons
 import com.cairnlabs.core.ui.theme.pressScale
 import com.cairnlabs.core.ui.theme.tabular
+import androidx.compose.foundation.border
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberMotion
+import com.cairnlabs.core.ui.ember.emberPress
+import com.cairnlabs.core.ui.ember.emberReduced
+import com.cairnlabs.core.ui.ember.emberUi
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -46,6 +52,10 @@ private val ZoomPlace = 48.dp
  */
 @Composable
 internal fun ZoomRow(model: CameraModel) {
+    if (emberUi()) {
+        EmberZoomRow(model)
+        return
+    }
     val presets = model.zoomPresets
     val chosen = presets.indexOfLast { it <= model.zoom + 0.01f }.coerceAtLeast(0)
     val slide = animateDpAsState(ZoomPlace * chosen, VaultMotion.snappy(), label = "zoom")
@@ -102,6 +112,10 @@ internal fun zoomLabel(ratio: Float): String {
  */
 @Composable
 internal fun LensSwitch(model: CameraModel, enabled: Boolean) {
+    if (emberUi()) {
+        EmberLensSwitch(model, enabled)
+        return
+    }
     val turn by animateFloatAsState(if (model.lens == Lens.BACK) 0f else 180f, VaultMotion.move(), label = "lens")
     VaultIconButton(
         onClick = model::switchLens,
@@ -119,5 +133,76 @@ internal fun LensSwitch(model: CameraModel, enabled: Boolean) {
             contentDescription = if (model.lens == Lens.BACK) "Switch to front camera" else "Switch to back camera",
             modifier = Modifier.size(24.dp).graphicsLayer { rotationY = turn },
         )
+    }
+}
+
+// ---- Ember (Android only) --------------------------------------------------------------------------------------
+
+/**
+ * Ember's zoom chips: places in a floating glass pill, the chosen one under an inverse pill (white, black figures) that
+ * slides between them on the indicator spring (motion.md "Sliding indicator").
+ */
+@Composable
+private fun EmberZoomRow(model: CameraModel) {
+    val c = Ember.colors
+    val presets = model.zoomPresets
+    val chosen = presets.indexOfLast { it <= model.zoom + 0.01f }.coerceAtLeast(0)
+    val slide = animateDpAsState(ZoomPlace * chosen, EmberMotion.springIndicator(), label = "zoom")
+    CappedText(BAR_FONT_SCALE) {
+        Box(Modifier.height(ZoomPlace)) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .padding(vertical = 1.dp)
+                    .background(EmberCameraGlass, CircleShape)
+                    .border(1.dp, c.hairline, CircleShape),
+            )
+            Box(Modifier.padding(horizontal = 4.dp)) {
+                Box(
+                    Modifier
+                        .graphicsLayer { translationX = slide.value.toPx() }
+                        .padding(horizontal = 1.dp, vertical = 5.dp)
+                        .size(width = 46.dp, height = 38.dp)
+                        .background(c.inverse, CircleShape),
+                )
+                Row {
+                    presets.forEachIndexed { index, preset ->
+                        val on = index == chosen
+                        Box(
+                            Modifier
+                                .size(ZoomPlace)
+                                .emberPress()
+                                .clip(CircleShape)
+                                .clickable { model.zoomTo(preset) }
+                                .semantics {
+                                    contentDescription = "Zoom ${zoomLabel(preset)}"
+                                    selected = on
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                zoomLabel(if (on) model.zoom else preset),
+                                color = if (on) c.onInverse else Color.White.copy(alpha = 0.9f),
+                                style = Ember.type.caption.copy(fontSize = if (on) 13.sp else 12.sp, letterSpacing = 0.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium).tabular(),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Front or back, as an Ember camera circle; the icon turns half a circle on each flip, on the Nav curve. */
+@Composable
+private fun EmberLensSwitch(model: CameraModel, enabled: Boolean) {
+    val turn by animateFloatAsState(if (model.lens == Lens.BACK) 0f else 180f, EmberMotion.nav(EmberMotion.ContainerOpenMs, reduced = emberReduced()), label = "lens")
+    EmberCameraButton(
+        if (model.lens == Lens.BACK) "Switch to front camera" else "Switch to back camera",
+        model::switchLens,
+        enabled = enabled,
+    ) { tint ->
+        Icon(VaultIcons.Cameraswitch, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp).graphicsLayer { rotationY = turn })
     }
 }

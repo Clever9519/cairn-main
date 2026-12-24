@@ -15,7 +15,7 @@ class CalmRowsSourceTest {
 
     @Test
     fun theVaultTabsStateIsUnderTheTitle() {
-        val row = text("SettingsScreens.kt").substringAfter("for (g in groups) {").substringBefore("\n        }\n")
+        val row = text("SettingsScreens.kt").substringAfter("for (g in rows) {").substringBefore("\n        }\n")
         assertTrue("detail = state," in row && "detailTone = tone," in row)
         assertTrue("value =" !in row, "nothing sits at the row's end beside the chevron")
     }

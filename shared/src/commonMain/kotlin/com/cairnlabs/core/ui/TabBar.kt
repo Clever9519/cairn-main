@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectable
@@ -56,7 +58,11 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.cairnlabs.core.ui.ember.emberFloating
+import com.cairnlabs.core.ui.theme.BAR_FONT_SCALE
 import com.cairnlabs.core.ui.theme.CappedText
 import com.cairnlabs.core.ui.theme.TAB_FONT_SCALE
 import com.cairnlabs.core.ui.theme.VaultIcons
@@ -74,6 +80,10 @@ private val BAR_CORNER = 22.dp
 
 /** The height [VaultTabs] takes above the navigation bar inset: the pill and the gap under it. */
 internal val TABS_HEIGHT = BAR_HEIGHT + BAR_MARGIN
+
+/** [TABS_HEIGHT], or nothing where the tabs are in the rail at the side (P36.13). */
+@Composable
+internal fun tabsHeight(): Dp = if (com.cairnlabs.core.ui.ember.emberPanes().rail) 0.dp else TABS_HEIGHT
 
 /** Where a picked tab's icon pops from (P21.3), as a share of its size. */
 internal const val TAB_POP_FROM = 0.72f
@@ -112,6 +122,8 @@ internal fun GlassScope(content: @Composable () -> Unit) {
 /** On a tab's content, beside (never around) its tab bar: what the bar blurs. */
 @Composable
 internal fun Modifier.glassSource(): Modifier {
+    // Ember's bar is solid and blurs nothing, so no drawing of the tab is kept for it.
+    if (com.cairnlabs.core.ui.ember.emberUi()) return this
     val glass = LocalGlass.current ?: return this
     val layer = glass.content ?: return this
     return onGloballyPositioned { glass.origin = it.positionInRoot() }.drawWithContent {
@@ -135,6 +147,10 @@ class TabsState(start: VaultTab) {
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun VaultTabs(selected: VaultTab, onSelect: (VaultTab) -> Unit, state: TabsState, modifier: Modifier = Modifier) {
+    if (com.cairnlabs.core.ui.ember.emberUi()) {
+        EmberTabs(selected, onSelect, state, modifier)
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     val slide = VaultMotion.hero<Float>()
     val spring = VaultMotion.bounce<Float>()
@@ -216,6 +232,126 @@ fun VaultTabs(selected: VaultTab, onSelect: (VaultTab) -> Unit, state: TabsState
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Ember's bottom navigation (components.md "Pill navigation"): Photos, Audio, Files and Notes in one floating
+ * pill track with a sliding indicator on the indicator spring, and the Vault as a detached circle beside it,
+ * the way Ember sets apart the one place that is not like the others. A soft marker sits behind the picked tab and
+ * glides to the new one (Owner, 2026-12-23). Labels always show. The track is
+ * 64 dp tall, so [TABS_HEIGHT] and every tab's bottom padding stay as they are.
+ */
+@Composable
+private fun EmberTabs(selected: VaultTab, onSelect: (VaultTab) -> Unit, state: TabsState, modifier: Modifier) {
+    val c = com.cairnlabs.core.ui.ember.Ember.colors
+    val inTrack = VaultTab.entries.filter { it != VaultTab.VAULT }
+    EmberGlide(selected, state)
+    val direction = LocalLayoutDirection.current
+    Box(
+        modifier
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            .navigationBarsPadding()
+            .padding(start = BAR_MARGIN, end = BAR_MARGIN, bottom = BAR_MARGIN)
+            // Ember: the nav stops growing at 520 dp on wide windows and stays centred (components.md 2).
+            .widthIn(max = com.cairnlabs.core.ui.ember.EmberAdaptive.NavMax)
+            .fillMaxWidth()
+            .height(BAR_HEIGHT),
+    ) {
+        // Three layers, so the marker can cross from the track to the Vault's circle: the chrome, the marker, the tabs.
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(EMBER_GAP)) {
+            Box(Modifier.weight(1f).fillMaxHeight().emberChrome(androidx.compose.foundation.shape.CircleShape, c.chrome))
+            Box(Modifier.fillMaxHeight().aspectRatio(1f).emberChrome(androidx.compose.foundation.shape.CircleShape, c.chrome))
+        }
+        Box(
+            Modifier.fillMaxSize().drawBehind {
+                // Read here, so the glide only redraws.
+                val (left, width) = tabMarker(state.place.value, size.width, size.height, EMBER_GAP.toPx(), EMBER_TRACK_PAD.toPx(), EMBER_MARK_INSET.toPx())
+                val inset = EMBER_MARK_INSET.toPx()
+                val height = size.height - 2 * inset
+                drawRoundRect(
+                    c.indicator,
+                    topLeft = Offset(if (direction == LayoutDirection.Rtl) size.width - left - width else left, inset),
+                    size = androidx.compose.ui.geometry.Size(width, height),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(height / 2f),
+                )
+            },
+        )
+        Row(Modifier.fillMaxSize().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(EMBER_GAP)) {
+            Row(Modifier.weight(1f).fillMaxHeight().padding(horizontal = EMBER_TRACK_PAD)) {
+                for (tab in inTrack) EmberTabItem(tab, tab == selected, onSelect, Modifier.weight(1f).fillMaxHeight())
+            }
+            EmberTabItem(VaultTab.VAULT, selected == VaultTab.VAULT, onSelect, Modifier.fillMaxHeight().aspectRatio(1f))
+        }
+    }
+}
+
+/** The marker glides to the picked tab: the same in the bar and in the rail, which share [state]. */
+@Composable
+internal fun EmberGlide(selected: VaultTab, state: TabsState) {
+    val glide = com.cairnlabs.core.ui.ember.EmberMotion.springIndicator<Float>()
+    val calm = com.cairnlabs.core.ui.ember.emberReduced()
+    LaunchedEffect(selected) {
+        state.last = selected
+        if (calm) state.place.snapTo(selected.ordinal.toFloat()) else state.place.animateTo(selected.ordinal.toFloat(), glide)
+    }
+}
+
+internal val EMBER_GAP = 8.dp
+internal val EMBER_TRACK_PAD = 6.dp
+internal val EMBER_MARK_INSET = 4.dp
+
+/**
+ * The marker's left edge and width, in the bar's pixels, for [place] (a tab's ordinal, or between two while it
+ * glides). The tabs share the track, which is the bar less [gap] and the Vault's circle (as wide as the bar is
+ * [height]); the Vault is last, and its marker sits [inset] inside the circle.
+ */
+internal fun tabMarker(place: Float, width: Float, height: Float, gap: Float, trackPad: Float, inset: Float): Pair<Float, Float> {
+    val inTrack = VaultTab.entries.size - 1
+    val slot = (width - height - gap - 2 * trackPad) / inTrack
+    val lastInTrack = (inTrack - 1).toFloat()
+    if (place <= lastInTrack) return (trackPad + place * slot) to slot
+    // A spring may pass its end a little: the line carries on past the circle.
+    val t = place - lastInTrack
+    val from = trackPad + lastInTrack * slot
+    return (from + (width - height + inset - from) * t) to (slot + (height - 2 * inset - slot) * t)
+}
+
+/** Ember's floating chrome (a hairline, and a soft shadow in light), clipped so a press ripples inside it. */
+@Composable
+internal fun Modifier.emberChrome(shape: androidx.compose.ui.graphics.Shape, fill: androidx.compose.ui.graphics.Color): Modifier =
+    emberFloating(shape, fill).clip(shape)
+
+@Composable
+internal fun EmberTabItem(tab: VaultTab, on: Boolean, onSelect: (VaultTab) -> Unit, modifier: Modifier) {
+    val c = com.cairnlabs.core.ui.ember.Ember.colors
+    val ink by androidx.compose.animation.animateColorAsState(
+        if (on) c.coralText else c.textTertiary,
+        com.cairnlabs.core.ui.ember.EmberMotion.quick(),
+        label = "tab ink",
+    )
+    Column(
+        modifier
+            .pressScale()
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .selectable(on, remember { MutableInteractionSource() }, indication = null, role = Role.Tab) { onSelect(tab) },
+        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(if (on && tab == VaultTab.VAULT) VaultIcons.ShieldFilled else tabIcon(tab), contentDescription = null, tint = ink, modifier = Modifier.size(22.dp))
+        CappedText(BAR_FONT_SCALE) {
+            // 11 sp and capped at BAR_FONT_SCALE, so "Photos" stays inside its round marker on a 320 dp phone.
+            Text(
+                tab.label,
+                color = ink,
+                style = com.cairnlabs.core.ui.ember.Ember.type.caption.copy(
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    fontWeight = if (on) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Medium,
+                ),
+                maxLines = 1,
+            )
         }
     }
 }

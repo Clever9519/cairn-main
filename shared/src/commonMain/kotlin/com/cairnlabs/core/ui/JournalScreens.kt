@@ -51,6 +51,18 @@ import com.cairnlabs.core.notes.YearMonth
 import com.cairnlabs.core.ui.theme.CappedText
 import com.cairnlabs.core.ui.theme.TAB_FONT_SCALE
 import com.cairnlabs.core.ui.theme.VaultIcons
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.ui.graphics.Color
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberEmptyState
+import com.cairnlabs.core.ui.ember.EmberMotion
+import com.cairnlabs.core.ui.ember.emberPress
+import com.cairnlabs.core.ui.ember.emberReduced
+import com.cairnlabs.core.ui.ember.emberUi
 
 /**
  * A month in plain Compose (P18.4, F2): Monday first, a dot under each day
@@ -69,6 +81,8 @@ fun MonthCalendar(
     modifier: Modifier = Modifier,
 ) {
     var drag by remember { mutableStateOf(0f) }
+    // Ember (Android): the month in listTitle, weekdays in caption, and Ember day cells.
+    val ember = emberUi()
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             VaultIconButton(onClick = { onMonth(month.plus(-1)) }) {
@@ -76,8 +90,8 @@ fun MonthCalendar(
             }
             Text(
                 month.label,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                style = if (ember) Ember.type.listTitle else MaterialTheme.typography.titleMedium,
+                fontWeight = if (ember) FontWeight.Medium else FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.weight(1f),
             )
@@ -91,8 +105,8 @@ fun MonthCalendar(
                 for (name in JournalDays.WEEKDAYS) {
                     Text(
                         name,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = if (ember) Ember.type.caption else MaterialTheme.typography.labelSmall,
+                        color = if (ember) Ember.colors.textTertiary else MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.weight(1f),
                     )
@@ -115,7 +129,13 @@ fun MonthCalendar(
                     Row(Modifier.fillMaxWidth()) {
                         for (day in week) {
                             Box(Modifier.weight(1f).aspectRatio(1f), contentAlignment = Alignment.Center) {
-                                if (day != null) DayCell(day, day == selected, day == today, hasEntries(day), onSelect)
+                                if (day != null) {
+                                    if (ember) {
+                                        EmberDayCell(day, day == selected, day == today, hasEntries(day), onSelect)
+                                    } else {
+                                        DayCell(day, day == selected, day == today, hasEntries(day), onSelect)
+                                    }
+                                }
                             }
                         }
                     }
@@ -163,6 +183,48 @@ private fun DayCell(day: Int, selected: Boolean, isToday: Boolean, dot: Boolean,
     }
 }
 
+/**
+ * Ember's day (adapting.md "Calendar (journal)"): the number in `meta`; the chosen day an `inverse` disc, today a
+ * coral ring, a day with entries a 4 dp coral dot. The fill comes and goes in 150 ms.
+ */
+@Composable
+private fun EmberDayCell(day: Int, selected: Boolean, isToday: Boolean, dot: Boolean, onSelect: (Int) -> Unit) {
+    val c = Ember.colors
+    val number = JournalDays.civil(day).third
+    val words = JournalDays.longLabel(day) + (if (isToday) ", today" else "") + if (dot) ", has entries" else ""
+    val fill by animateColorAsState(if (selected) c.inverse else Color.Transparent, EmberMotion.quick(), label = "dayFill")
+    val ink by animateColorAsState(if (selected) c.onInverse else c.textPrimary, EmberMotion.quick(), label = "dayInk")
+    // The whole cell takes the tap; the circle drawn in it is 40 dp.
+    Box(
+        Modifier.fillMaxSize()
+            .emberPress()
+            .clip(CircleShape)
+            .clickable { onSelect(day) }
+            .semantics { contentDescription = words },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(40.dp)
+                .background(fill, CircleShape)
+                .then(if (isToday && !selected) Modifier.border(BorderStroke(1.5.dp, c.coral), CircleShape) else Modifier),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                number.toString(),
+                style = Ember.type.meta,
+                color = ink,
+                fontWeight = if (isToday) FontWeight.Medium else FontWeight.Normal,
+            )
+            if (dot) {
+                Box(
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp).size(4.dp)
+                        .background(if (selected) c.onInverse else c.unread, CircleShape),
+                )
+            }
+        }
+    }
+}
+
 /** "Move to another day": the calendar in a dialog; a tap on a day moves the entry there. */
 @Composable
 fun MoveToDayDialog(
@@ -198,23 +260,32 @@ internal fun JournalView(
     bottomPadding: Dp,
     modifier: Modifier = Modifier,
     list: LazyListState = rememberLazyListState(),
+    /** P36.7 (Ember): the tab's title and switch, at the head of the list. */
+    header: (@Composable () -> Unit)? = null,
+    /** P36.13: the rows' side padding, more in a wide window. */
+    edge: Dp = 16.dp,
 ) {
     val today = library.today()
     val days = library.days
     var calendarOpen by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    // Ember (Android): the calendar is a surface1 card that opens and folds in place, the day headings Ember labels.
+    val ember = emberUi()
+    val reduced = emberReduced()
+    val turn by animateFloatAsState(if (calendarOpen) 180f else 0f, EmberMotion.quick(), label = "calendarChevron")
     LazyColumn(
         state = list,
         modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPadding),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(start = edge, end = edge, top = 8.dp, bottom = bottomPadding),
+        verticalArrangement = Arrangement.spacedBy(if (ember) 8.dp else 10.dp),
     ) {
+        if (header != null) item(key = "header") { header() }
         item(key = "calendar") {
             val scheme = MaterialTheme.colorScheme
             Surface(
-                color = scheme.surfaceContainer,
+                color = if (ember) Ember.colors.surface1 else scheme.surfaceContainer,
                 shape = MaterialTheme.shapes.medium,
-                border = BorderStroke(1.dp, scheme.outlineVariant),
+                border = if (ember) null else BorderStroke(1.dp, scheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column {
@@ -225,16 +296,17 @@ internal fun JournalView(
                     ) {
                         Text(
                             JournalDays.MONTH_NAMES[library.month.month - 1] + " " + library.month.year,
-                            style = MaterialTheme.typography.titleSmall,
+                            style = if (ember) Ember.type.listTitle else MaterialTheme.typography.titleSmall,
                             modifier = Modifier.weight(1f),
                         )
                         Icon(
                             VaultIcons.ExpandMore,
                             contentDescription = null,
-                            modifier = Modifier.rotate(if (calendarOpen) 180f else 0f),
+                            tint = if (ember) Ember.colors.textSecondary else androidx.compose.material3.LocalContentColor.current,
+                            modifier = Modifier.rotate(if (ember) turn else if (calendarOpen) 180f else 0f),
                         )
                     }
-                    if (calendarOpen) {
+                    val calendar: @Composable () -> Unit = {
                         MonthCalendar(
                             month = library.month,
                             selected = library.selected,
@@ -243,7 +315,7 @@ internal fun JournalView(
                             onSelect = { day ->
                                 library.select(day)
                                 // The list's own index of that day's heading: one item for the calendar, then a heading and its entries per day.
-                                var index = 1
+                                var index = if (header != null) 2 else 1
                                 for ((d, entries) in days) {
                                     if (d == day) {
                                         scope.launch { list.animateScrollToItem(index) }
@@ -256,6 +328,16 @@ internal fun JournalView(
                             modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
                         )
                     }
+                    if (ember) {
+                        // Dates and dots only, nothing secret: it may fold away as well as open (360 / 300 ms, Ease).
+                        AnimatedVisibility(
+                            visible = calendarOpen,
+                            enter = expandVertically(EmberMotion.ease(EmberMotion.SheetMs, reduced = reduced)) + EmberMotion.appear(reduced),
+                            exit = shrinkVertically(EmberMotion.ease(EmberMotion.SheetCloseMs, reduced = reduced)) + EmberMotion.vanish(),
+                        ) { calendar() }
+                    } else if (calendarOpen) {
+                        calendar()
+                    }
                 }
             }
         }
@@ -263,7 +345,14 @@ internal fun JournalView(
             item(key = "none") {
                 Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.TopCenter) {
                     // P26.10 (B8): entries exist but the search hides them all: say so, as Notes does.
-                    if (library.entryCount > 0) {
+                    if (ember) {
+                        // Ember's empty state: a tinted circle, the words, no action (the Today button is below).
+                        if (library.entryCount > 0) {
+                            EmberEmptyState(VaultIcons.Search, JOURNAL_NO_MATCH_TITLE, body = JOURNAL_NO_MATCH_BODY, pose = CatPose.Mood(CatMood.NOTHING_FOUND), tint = Ember.colors.tints.amber)
+                        } else {
+                            EmberEmptyState(VaultIcons.NoteAdd, NO_ENTRIES_TITLE, body = NO_ENTRIES_BODY, tint = Ember.colors.tints.amber)
+                        }
+                    } else if (library.entryCount > 0) {
                         EmptyState(CatPose.Sitting(Glance.RIGHT), JOURNAL_NO_MATCH_TITLE, body = JOURNAL_NO_MATCH_BODY, bubble = VaultIcons.NoteAdd, rises = false)
                     } else {
                         EmptyState(CatPose.Sitting(), NO_ENTRIES_TITLE, body = NO_ENTRIES_BODY, bubble = VaultIcons.NoteAdd, rises = false)
@@ -275,10 +364,17 @@ internal fun JournalView(
             item(key = "day-$day") {
                 Text(
                     journalDayHeading(day, today),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = if (day == library.selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = if (day == library.selected) FontWeight.Bold else FontWeight.Normal,
-                    modifier = Modifier.padding(start = 4.dp, top = 4.dp).clickable { library.select(day) }.heightIn(min = 48.dp).wrapContentHeight(),
+                    style = if (ember) Ember.type.sectionLabel else MaterialTheme.typography.titleSmall,
+                    color = when {
+                        // Ember: the chosen day in primary text and 500, the others quiet labels (no coral on text that is not news).
+                        ember -> if (day == library.selected) Ember.colors.textPrimary else Ember.colors.textLabel
+                        day == library.selected -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    fontWeight = if (day == library.selected) (if (ember) FontWeight.Medium else FontWeight.Bold) else FontWeight.Normal,
+                    // Ember: on the 32 dp text keyline, 24 dp above the day (with the list's 8 dp gap).
+                    modifier = Modifier.padding(start = if (ember) 16.dp else 4.dp, top = if (ember) 16.dp else 4.dp)
+                        .clickable { library.select(day) }.heightIn(min = 48.dp).wrapContentHeight(),
                 )
             }
             items(entries.size, key = { entries[it].id.toHex() }) { index ->

@@ -14,6 +14,10 @@ import com.cairnlabs.core.pro.ProDowngrade
  * Memory only. [set] runs at an unlock; ✕ hides a card until the vault locks ([clear]). Nothing is stored for them: the
  * once-only bits are the ones [com.cairnlabs.core.pro.ProState] already holds (`lastDayNoticeSeen`, `turnedOffSeen`), set
  * when the unlock reads them, so a card never comes back at the next unlock.
+ *
+ * P36.11, the new look: the last day is a page ([TrialPage]) and what ended is one card ([FreePlanCard]) for the trial's
+ * end and the features that turned off, in place of the end sheet and the "N Pro features" card. The end is marked as
+ * seen (`trialEndSeen`) when it is answered, so until then it comes back at the next unlock, as the sheet did.
  */
 class ProCards {
     var lastDay by mutableStateOf(false)
@@ -25,10 +29,20 @@ class ProCards {
         private set
     private var offHidden by mutableStateOf(false)
 
+    /** The trial is over and nobody has answered that yet. */
+    var ended by mutableStateOf(false)
+        private set
+    private var freeHidden by mutableStateOf(false)
+
     val showLastDay: Boolean get() = lastDay && !lastDayHidden
     val showOff: Boolean get() = off.isNotEmpty() && !offHidden
 
-    fun set(lastDay: Boolean, off: List<String>) {
+    /** The new look's one card: the trial ended, or Pro did and turned something off. */
+    val showFreePlan: Boolean get() = (ended || off.isNotEmpty()) && !freeHidden
+
+    fun set(lastDay: Boolean, off: List<String>, ended: Boolean = false) {
+        this.ended = ended
+        freeHidden = false
         this.lastDay = lastDay
         this.off = off
         lastDayHidden = false
@@ -41,6 +55,10 @@ class ProCards {
 
     fun hideOff() {
         offHidden = true
+    }
+
+    fun hideFreePlan() {
+        freeHidden = true
     }
 
     fun clear() = set(lastDay = false, off = emptyList())

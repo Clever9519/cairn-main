@@ -1,5 +1,12 @@
 package com.cairnlabs.core.ui
 
+import com.cairnlabs.core.ui.ember.EmberBarButtons
+import com.cairnlabs.core.ui.ember.emberTabButtons
+import com.cairnlabs.core.ui.ember.emberTabPage
+import com.cairnlabs.core.ui.ember.EmberMove
+import com.cairnlabs.core.ui.ember.EmberPlace
+import com.cairnlabs.core.ui.ember.EmberStage
+import com.cairnlabs.core.ui.ember.emberChildMove
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.material3.LocalTextStyle
@@ -21,6 +28,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,6 +51,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyGridItemScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -89,13 +98,27 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cairnlabs.core.format.v2.ItemV2
 import com.cairnlabs.core.gallery.GalleryModel
+import com.cairnlabs.core.ui.theme.BAR_FONT_SCALE
 import com.cairnlabs.core.ui.theme.Brand
+import com.cairnlabs.core.ui.theme.CappedText
 import com.cairnlabs.core.ui.theme.TILE_PRESSED_SCALE
 import com.cairnlabs.core.ui.theme.TILE_PRESS_DELAY_MS
 import com.cairnlabs.core.ui.theme.VaultIcons
 import com.cairnlabs.core.ui.theme.largeText
 import com.cairnlabs.core.ui.theme.pressScale
 import com.cairnlabs.core.ui.theme.tabular
+import androidx.compose.runtime.key
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberCircleButton
+import com.cairnlabs.core.ui.ember.EmberDarkColors
+import com.cairnlabs.core.ui.ember.EmberKeys
+import com.cairnlabs.core.ui.ember.EmberLightColors
+import com.cairnlabs.core.ui.ember.EmberMotion
+import com.cairnlabs.core.ui.ember.emberClickable
+import com.cairnlabs.core.ui.ember.emberFloating
+import com.cairnlabs.core.ui.ember.emberOrigin
+import com.cairnlabs.core.ui.ember.emberReduced
+import com.cairnlabs.core.ui.ember.emberUi
 
 /**
  * The Photos tab (P6.1; redesigned P8.3 and P21.5): a collapsing large title
@@ -161,7 +184,7 @@ fun GalleryScreen(
     // One read: the items and their months together (see GalleryModel.arranged).
     val arranged = model.arranged
     val items = arranged.items
-    val selecting = model.selecting
+    val selecting = model.choosing
     var getPro by remember { mutableStateOf(false) }
     if (getPro) ProSheet(ProReason.None) { getPro = false }
     // P27.7 (S4): the lines of "N Pro features are now off", in a sheet.
@@ -174,6 +197,20 @@ fun GalleryScreen(
             Spacer(Modifier.height(8.dp))
         }
     }
+    // P36.11, the new look: "You are on the free plan now", in the place of the two Pro cards below; none with Pro.
+    val planCards = LocalProCards.current.takeIf { emberUi() && LocalPro.current != null }
+    val planEnds = LocalPro.current
+    val showFreePlanCard = planCards?.showFreePlan == true && !proView().status.hasPro
+    val planAnswered = {
+        planCards?.hideFreePlan()
+        planEnds?.trialEndSeen()
+        Unit
+    }
+    var planPage by remember { mutableStateOf(false) }
+    if (planPage) TrialPage(ended = true) {
+        planPage = false
+        planAnswered()
+    }
     val onGetPro = proUpsell { getPro = true }
     val counter = proCounter(allowance, PHOTO_COUNTERS, arranged)
     // P26.3 (#8): its ✕ hides the card until the vault locks; nothing is stored.
@@ -185,7 +222,7 @@ fun GalleryScreen(
     val placement = remember(model) { TilePlacement() }
     val glide = placement.glides(arranged, GridChoice(model.openAlbumId, model.filter, model.searchTerms, model.sort))
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val tabsRoom = if (tabs != null) TABS_HEIGHT else 0.dp
+    val tabsRoom = if (tabs != null) tabsHeight() else 0.dp
     // A vault with nothing in it and nothing to say: the cat, with its own two buttons.
     val emptyVault = showsEmptyPage(
         album == null && model.inScope == 0 && !model.everythingInAlbums && model.albums.isEmpty() &&
@@ -194,34 +231,176 @@ fun GalleryScreen(
     )
     val camera = floatingButtonsShown(selecting, emptyVault = emptyVault)
     // P22.6: one vocabulary (VaultMotion), read here because a transition spec is not composable.
-    val pop = VaultMotion.pop()
-    val swap = VaultMotion.swap()
-    val bar = VaultMotion.bar()
-    val titleFade = VaultMotion.fade().together
+    // Ember (Android): the same moments in Ember's motion (motion.md 5, 10; adapting.md "Grid gallery and multi-select").
+    val ember = emberUi()
+    val reduced = emberReduced()
+    val pop = if (ember) VaultTransition(EmberMotion.popIn(reduced), EmberMotion.popOut()) else VaultMotion.pop()
+    val swap = if (ember) VaultTransition(EmberMotion.appear(reduced), EmberMotion.vanish()) else VaultMotion.swap()
+    val bar = if (ember) VaultTransition(EmberMotion.riseUp(reduced), EmberMotion.dropDown()) else VaultMotion.bar()
+    val titleFade = if (ember) EmberMotion.appear(reduced) togetherWith EmberMotion.vanish() else VaultMotion.fade().together
+
+    // P36.1: while searching only the field, its filters and the results show. Selecting keeps its own bar.
+    val searching = search?.open == true && !selecting
+    // The results have a place of their own, so the grid's is still there when the search closes.
+    val results = remember(search?.open == true) { LazyGridState() }
+    val shownGrid = if (search?.open == true) results else grid
+    // P36.6: Camera and "+" slide away while scrolling down, and come back on the way up.
+    val buttons = rememberFloatingHide(shownGrid, album?.id)
+    // P36.6: the Ember title and its count, at the head of the page and scrolling with it.
+    val heading: @Composable () -> Unit = {
+        EmberGalleryTitle(
+            title = galleryTitle(0, album?.name),
+            line = if (album != null || model.inScope > 0 || model.inAlbumsCount > 0) {
+                gallerySubtitle(
+                    shown = items.size,
+                    inScope = model.inScope,
+                    inAlbums = model.inAlbumsCount,
+                    filterActive = model.filter.active || model.searchTerms.isNotEmpty(),
+                    looseOnly = model.looseOnly,
+                    selecting = false,
+                )
+            } else {
+                null
+            },
+            pill = { if (album == null) ProPill({ 0f }, onClick = { getPro = true }) },
+        )
+    }
 
     Box(
         modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-            .nestedScroll(appBar.nestedScrollConnection),
+            // No collapsing bar to drive while searching: it would swallow the first of each scroll.
+            .then(if (searching || ember) Modifier else Modifier.nestedScroll(appBar.nestedScrollConnection)),
     ) {
-        Column(Modifier.fillMaxSize().glassSource()) {
-            LargeFlexibleTopAppBar(
+        val page: @Composable () -> Unit = { Column(Modifier.fillMaxSize().emberTabPage().aboveKeyboard(searching).glassSource()) {
+            val barNavigation: @Composable () -> Unit = {
+            EmberBarButtons {
+                AnimatedContent(
+                    when {
+                        selecting -> 1
+                        album != null -> 2
+                        else -> 0
+                    },
+                    transitionSpec = { swap.together },
+                    label = "navigation",
+                ) { mode ->
+                    when (mode) {
+                        1 -> if (ember) {
+                            EmberCircleButton(VaultIcons.Close, "Cancel selection", model::clearSelection, Modifier.padding(start = 4.dp))
+                        } else {
+                            VaultIconButton(onClick = model::clearSelection) {
+                                Icon(VaultIcons.Close, contentDescription = "Cancel selection")
+                            }
+                        }
+                        // Inside an album (P16.1): back to the whole vault.
+                        2 -> if (ember) {
+                            EmberCircleButton(VaultIcons.ArrowBack, "All items", model::closeAlbum, Modifier.padding(start = 4.dp))
+                        } else {
+                            VaultIconButton(onClick = model::closeAlbum) {
+                                Icon(VaultIcons.ArrowBack, contentDescription = "All items")
+                            }
+                        }
+                        else -> {}
+                    }
+                }
+            }
+            }
+            val barActions: @Composable () -> Unit = {
+            EmberBarButtons {
+                AnimatedContent(selecting, transitionSpec = { swap.together }, label = "actions") { sel ->
+                    if (sel) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            // P16.4: everything the grid shows (the filter applies). "None" leaves selecting.
+                            // Ember: "Select all" is a pill under the bar, always in view.
+                            if (!ember) {
+                                val all = selectAllLabel(model.selection.size, items.size) == SELECT_NONE
+                                VaultTextButton(
+                                    onClick = { if (all) model.clearSelection() else model.selectAll() },
+                                    enabled = !model.deleting,
+                                    modifier = Modifier.semantics { contentDescription = if (all) "Select none" else "Select all" },
+                                ) { Text(selectAllLabel(model.selection.size, items.size)) }
+                            }
+                            // Share, Favourite, Album and Delete are in the bar at the bottom; the rest is here.
+                            val selected = model.selection.toList()
+                            val timerLines = timerEntries(items.filter { it.id in model.selection })
+                            val rest: List<Pair<String, (() -> Unit)?>> = listOf(
+                                "Remove from album" to album?.let { a -> { model.removeFromAlbum(a.id, selected) } },
+                                "Use as album cover" to album?.takeIf { selected.size == 1 }?.let { a -> { model.setAlbumCover(a.id, selected.single()) } },
+                            ) + if (ember) timerLines.filterNot { it.first == com.cairnlabs.core.gallery.TimerActions.DELETE_AFTER } else timerLines
+                            if (rest.any { it.second != null }) {
+                                MoreMenu(enabled = !model.albumBusy && !model.deleting, entries = rest, circle = true)
+                            }
+                        }
+                    } else {
+                        Row(
+                            // P36.6: the circles stand apart, as on Audio and Files.
+                            horizontalArrangement = Arrangement.spacedBy(if (ember) 8.dp else 0.dp),
+                            verticalAlignment = if (ember) Alignment.CenterVertically else Alignment.Top,
+                        ) {
+                            if (search != null && !search.open) {
+                                if (ember) {
+                                    EmberCircleButton(VaultIcons.Search, "Search", search::openSearch, Modifier.emberOrigin(EmberKeys.search("photos"), corner = 24.dp))
+                                } else {
+                                    VaultIconButton(onClick = search::openSearch) {
+                                        Icon(VaultIcons.Search, contentDescription = "Search")
+                                    }
+                                }
+                            }
+                            LockButton(onLock = onLock, onLockdown = onLockdown)
+                            // P21.3 (plan D3): Settings left ⋮ for the Vault tab. Storage and Recently deleted stay, left
+                            // out while importing (P8.8): they replace this screen, which would end the import.
+                            val selectAll: (() -> Unit)? = if (items.isNotEmpty()) model::selectAll else null
+                            val deletedEntry = (if (model.deletedCount > 0) "Recently deleted (${model.deletedCount})" else "Recently deleted") to
+                                onRecentlyDeleted?.takeIf { import?.running != true }
+                            MoreMenu(
+                                enabled = album == null || !model.albumBusy,
+                                entries = photosMenu(
+                                    ember = ember,
+                                    inAlbum = album != null,
+                                    select = if (items.isNotEmpty()) model::startChoosing else null,
+                                    selectAll = selectAll,
+                                    newAlbum = if (model.albumBusy) null else ({ albumActions.newWith = emptyList() }),
+                                    renameAlbum = { renameAlbum = true },
+                                    deleteAlbum = { confirmDeleteAlbum = true },
+                                    recentlyDeleted = deletedEntry,
+                                    storage = onStorage?.takeIf { import?.running != true },
+                                    // P26.4 (H9): Settings last, on every tab's ⋮.
+                                    settings = settingsEntry(),
+                                ),
+                                circle = true,
+                            )
+                        }
+                    }
+                }
+            }
+            }
+            if (ember && !searching) {
+                EmberPhotosTopRow(selected = if (selecting) model.selection.size else null, navigation = barNavigation, actions = barActions)
+                if (selecting) {
+                    val chosen = items.filter { it.id in model.selection }
+                    val deleteAfter = timerEntries(chosen).firstOrNull { it.first == com.cairnlabs.core.gallery.TimerActions.DELETE_AFTER }?.second
+                    EmberChoosingPills(
+                        all = selectAllLabel(model.selection.size, items.size) == SELECT_NONE,
+                        busy = model.deleting || model.albumBusy,
+                        onAll = model::selectAll,
+                        onNone = model::clearSelection,
+                        deleteAfter = deleteAfter,
+                        hasTimers = LocalTimerActions.current != null,
+                    )
+                }
+            } else if (searching && search != null) SearchTopBar(search, onLock, onLockdown, originKey = EmberKeys.search("photos")) else LargeFlexibleTopAppBar(
                 title = {
                     AnimatedContent(selecting, transitionSpec = { titleFade }, label = "title") { sel ->
-                        if (!sel && search?.open == true) {
-                            SearchField(search.query, { search.query = it }, search::close)
-                        } else {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    galleryTitle(if (sel) model.selection.size else 0, album?.name),
-                                    maxLines = 1,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                                // P31.10: beside the plain "Photos" title only.
-                                if (!sel && album == null) ProPill({ appBar.state.collapsedFraction }, onClick = { getPro = true })
-                            }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                galleryTitle(if (sel) model.selection.size else 0, album?.name),
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            // P31.10: beside the plain "Photos" title only.
+                            if (!sel && album == null) ProPill({ appBar.state.collapsedFraction }, onClick = { getPro = true })
                         }
                     }
                 },
@@ -244,101 +423,37 @@ fun GalleryScreen(
                 } else {
                     null
                 },
-                navigationIcon = {
-                    AnimatedContent(
-                        when {
-                            selecting -> 1
-                            album != null -> 2
-                            else -> 0
-                        },
-                        transitionSpec = { swap.together },
-                        label = "navigation",
-                    ) { mode ->
-                        when (mode) {
-                            1 -> VaultIconButton(onClick = model::clearSelection) {
-                                Icon(VaultIcons.Close, contentDescription = "Cancel selection")
-                            }
-                            // Inside an album (P16.1): back to the whole vault.
-                            2 -> VaultIconButton(onClick = model::closeAlbum) {
-                                Icon(VaultIcons.ArrowBack, contentDescription = "All items")
-                            }
-                            else -> {}
-                        }
-                    }
-                },
-                actions = {
-                    AnimatedContent(selecting, transitionSpec = { swap.together }, label = "actions") { sel ->
-                        if (sel) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                // P16.4: everything the grid shows (the filter applies). "None" leaves selecting.
-                                val all = selectAllLabel(model.selection.size, items.size) == SELECT_NONE
-                                VaultTextButton(
-                                    onClick = { if (all) model.clearSelection() else model.selectAll() },
-                                    enabled = !model.deleting,
-                                    modifier = Modifier.semantics { contentDescription = if (all) "Select none" else "Select all" },
-                                ) { Text(selectAllLabel(model.selection.size, items.size)) }
-                                // Share, Favourite, Album and Delete are in the bar at the bottom; the rest is here.
-                                val selected = model.selection.toList()
-                                val rest: List<Pair<String, (() -> Unit)?>> = listOf(
-                                    "Remove from album" to album?.let { a -> { model.removeFromAlbum(a.id, selected) } },
-                                    "Use as album cover" to album?.takeIf { selected.size == 1 }?.let { a -> { model.setAlbumCover(a.id, selected.single()) } },
-                                ) + timerEntries(items.filter { it.id in model.selection })
-                                if (rest.any { it.second != null }) {
-                                    MoreMenu(enabled = !model.albumBusy && !model.deleting, entries = rest)
-                                }
-                            }
-                        } else {
-                            Row {
-                                if (search != null && !search.open) {
-                                    VaultIconButton(onClick = search::openSearch) {
-                                        Icon(VaultIcons.Search, contentDescription = "Search")
-                                    }
-                                }
-                                LockButton(onLock = onLock, onLockdown = onLockdown)
-                                // P21.3 (plan D3): Settings left ⋮ for the Vault tab. Storage and Recently deleted stay, left
-                                // out while importing (P8.8): they replace this screen, which would end the import.
-                                val selectAll: (() -> Unit)? = if (items.isNotEmpty()) model::selectAll else null
-                                val deletedEntry = (if (model.deletedCount > 0) "Recently deleted (${model.deletedCount})" else "Recently deleted") to
-                                    onRecentlyDeleted?.takeIf { import?.running != true }
-                                MoreMenu(
-                                    enabled = album == null || !model.albumBusy,
-                                    entries = if (album != null) {
-                                        listOf(
-                                            "Select all" to selectAll,
-                                            "Rename album" to { renameAlbum = true },
-                                            "Delete album" to { confirmDeleteAlbum = true },
-                                            deletedEntry,
-                                            settingsEntry(),
-                                        )
-                                    } else {
-                                        // P26.4 (H9): Settings last, on every tab's ⋮.
-                                        listOf("Select all" to selectAll, deletedEntry, "Storage" to onStorage?.takeIf { import?.running != true }, settingsEntry())
-                                    },
-                                )
-                            }
-                        }
-                    }
-                },
+                navigationIcon = { barNavigation() },
+                actions = { barActions() },
                 scrollBehavior = appBar,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
+                // Ember: no bar fill, scrolled or not; the title and the circles float on the canvas.
+                colors = if (ember) {
+                    TopAppBarDefaults.topAppBarColors(containerColor = Ember.colors.bg, scrolledContainerColor = Ember.colors.bg)
+                } else {
+                    TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    )
+                },
             )
 
             if (search?.active == true) Box(Modifier.fadeArrive()) { searchExtras() }
             // An import into an empty album shows its card in the grid below, so the empty page waits for it.
-            if (album != null && model.inScope == 0 && model.albumError == null && import?.running != true && import?.finished != true) {
+            if (!searching && album != null && model.inScope == 0 && model.albumError == null && import?.running != true && import?.finished != true) {
+                // 3 dp, as the grid pads its rows.
+                if (ember && !selecting) Box(Modifier.padding(horizontal = 3.dp)) { heading() }
                 EmptyAlbum()
-            } else if (emptyVault) {
+            } else if (!searching && emptyVault) {
                 // P21 phone check F8, P23.6: a new vault is exactly where Get started is needed.
                 EmptyVault(
+                    heading = if (ember) heading else null,
                     onCamera = onCamera,
                     onAdd = onAdd,
                     // P27.6 (S18): a notice no longer takes the empty page away; it shows above it. P27.7: so do the Pro cards.
-                    notice = if (notice == null && LocalProCards.current?.let { it.showLastDay || it.showOff } != true) null else {
+                    notice = if (notice == null && !showFreePlanCard && (ember || LocalProCards.current?.let { it.showLastDay || it.showOff } != true)) null else {
                         {
-                            val cards = LocalProCards.current
+                            if (showFreePlanCard) FreePlanCard({ planPage = true }, planAnswered, Modifier.padding(vertical = 6.dp))
+                            val cards = LocalProCards.current.takeIf { !ember }
                             if (cards?.showLastDay == true && LocalPro.current != null) {
                                 NoticeCard(
                                     LAST_DAY_CARD_TEXT,
@@ -369,46 +484,51 @@ fun GalleryScreen(
                         }
                     },
                     getStarted = getStarted?.let { state ->
-                        {
+                        // P36.11: in the new look it opens once by itself here too, and folds again.
+                        if (ember) ({ GetStartedCard(state) }) else ({
                             // P26.2 (L13): on an empty tab it starts as the 56 dp pill, since the empty state has the same actions.
                             var expanded by remember { mutableStateOf(false) }
                             GetStartedCard(state.withOpen(expanded) { expanded = !expanded })
-                        }
+                        })
                     },
                 )
             } else Box(Modifier.fillMaxSize()) {
                 // The full-width rows above the first month. Each flag both shows its row below and is
                 // counted for the fast-scroll thumb, so the two cannot drift apart (the backup card did).
-                val showNotice = notice != null
-                val showCounter = counter != null && album == null && !selecting && !counterHidden
-                val showBackupReminder = model.backupDue && !selecting && album == null && onBackUpNow != null
+                val showTitle = ember && !searching && !selecting
+                val showNotice = notice != null && !searching
+                val showCounter = counter != null && album == null && !selecting && !searching && !counterHidden
+                val showBackupReminder = model.backupDue && !selecting && !searching && album == null && onBackUpNow != null
                 val trouble = model.trouble
-                val showTrouble = trouble != null && !selecting && album == null && onOpenAutoBackup != null
-                val showGetStarted = getStarted != null && !selecting && album == null
+                val showTrouble = trouble != null && !selecting && !searching && album == null && onOpenAutoBackup != null
+                val showGetStarted = getStarted != null && !selecting && !searching && album == null
                 // P27.7 (S4): the trial's last day and what Pro's end turned off, in the slot of the value card.
-                val proCards = LocalProCards.current
-                val showLastDay = proCards?.showLastDay == true && !selecting && album == null && LocalPro.current != null
-                val showProOff = proCards?.showOff == true && !selecting && album == null
-                val showValueCard = valueCard != null && !selecting && album == null && proView().status is ProStatus.Trial
-                val showImport = import != null && (import.running || import.finished)
-                val showSavingVideo = savingVideo != null
+                val proCards = LocalProCards.current.takeIf { !ember }
+                val showFreePlan = showFreePlanCard && !selecting && !searching && album == null
+                val guideMoving = ember && rememberGuideFold(getStarted.takeIf { showGetStarted })
+                val showLastDay = proCards?.showLastDay == true && !selecting && !searching && album == null && LocalPro.current != null
+                val showProOff = proCards?.showOff == true && !selecting && !searching && album == null
+                val showValueCard = valueCard != null && !selecting && !searching && album == null && proView().status is ProStatus.Trial
+                val importCard = import != null && (import.running || import.finished)
+                val showImport = importCard && !searching
+                val showSavingVideo = savingVideo != null && !searching
                 val showAlbumError = model.albumError != null
                 // P26.6 (H4): with no albums the row, its help line and its button are gone: "Albums +" is a chip in the find bar.
-                val showAlbumRow = album == null && !selecting && model.albums.isNotEmpty()
-                val showAllInAlbums = album == null && model.everythingInAlbums
-                val showNoItems = album == null && model.inScope == 0 && !model.everythingInAlbums && model.albums.isNotEmpty()
+                val showAlbumRow = album == null && !selecting && !searching && model.albums.isNotEmpty()
+                val showAllInAlbums = album == null && !searching && model.everythingInAlbums
+                val showNoItems = album == null && !searching && model.inScope == 0 && !model.everythingInAlbums && model.albums.isNotEmpty()
                 val showFind = !selecting && model.inScope > 0
-                val showNothingMatches = items.isEmpty() && model.inScope > 0
+                val showNothingMatches = items.isEmpty() && (model.inScope > 0 || (searching && model.searchTerms.isNotEmpty()))
                 val showDeleteFailures = model.deleteFailures > 0
                 val leading = listOf(
-                    showNotice, showLastDay, showProOff, showCounter, showGetStarted, showValueCard, showTrouble, showBackupReminder, showImport, showSavingVideo, showAlbumError, showAlbumRow,
+                    showTitle, showNotice, showFreePlan, showLastDay, showProOff, showCounter, showGetStarted, showValueCard, showTrouble, showBackupReminder, showImport, showSavingVideo, showAlbumError, showAlbumRow,
                     showAllInAlbums, showNoItems, showFind, showNothingMatches, showDeleteFailures,
                 ).count { it }
                 // P22.4: the flight reads where a tile is from the grid's own layout, while the grid is shown.
                 if (tiles != null) {
-                    DisposableEffect(tiles, grid) {
-                        tiles.attach(grid)
-                        onDispose { tiles.detach(grid) }
+                    DisposableEffect(tiles, shownGrid) {
+                        tiles.attach(shownGrid)
+                        onDispose { tiles.detach(shownGrid) }
                     }
                     val months = arranged.months
                     SideEffect {
@@ -416,23 +536,27 @@ fun GalleryScreen(
                     }
                 }
                 val bottomCover = with(LocalDensity.current) { (navBottom + tabsRoom).toPx() }
-                BringImportCardIntoView(import, showImport) { grid.scrollToItem(0) }
-                ShowTopRowsAfterSelecting(selecting, { grid.firstVisibleItemIndex }) { grid.requestScrollToItem(0) }
+                BringImportCardIntoView(import, importCard) { grid.scrollToItem(0) }
+                ShowTopRowsAfterSelecting(selecting, { shownGrid.firstVisibleItemIndex }) { shownGrid.requestScrollToItem(0) }
                 // P26.11 (B3): the lazy grid keeps its first visible row when a card is put above it, so the one-time
                 // value card would land above the screen until the next unlock. Near the top, the grid goes back to show it.
                 LaunchedEffect(showValueCard) {
                     if (showValueCard && Snapshot.withoutReadObservation { grid.firstVisibleItemIndex } <= leading) grid.scrollToItem(0)
                 }
+                // Ember: the grid's tiles sit 2 dp apart (adapting.md "Grid gallery"); its edges keep the 16 dp keyline.
+                val gap = if (ember) 2.dp else 3.dp
                 LazyVerticalGrid(
-                    state = grid,
-                    columns = GridCells.Adaptive(minSize = 108.dp),
-                    contentPadding = PaddingValues(start = 3.dp, end = 3.dp, bottom = navBottom + tabsRoom + 104.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                    modifier = Modifier.fillMaxSize().then(
+                    state = shownGrid,
+                    // Ember (Android): an even column count, 4 on a phone, so the grid splits cleanly at a fold (devices.md 3).
+                    columns = if (emberUi()) PhotoCells else GridCells.Adaptive(minSize = 108.dp),
+                    contentPadding = PaddingValues(start = 3.dp, end = 3.dp, bottom = listBottom(searching, navBottom + tabsRoom + 104.dp)),
+                    horizontalArrangement = Arrangement.spacedBy(gap),
+                    verticalArrangement = Arrangement.spacedBy(gap),
+                    modifier = Modifier.fillMaxSize().nestedScroll(buttons.connection).then(
                         if (tiles != null) Modifier.onGloballyPositioned { tiles.placed(it, bottomCover) } else Modifier,
                     ),
                 ) {
+                    if (showTitle) item(key = "title", span = { GridItemSpan(maxLineSpan) }) { heading() }
                     // Notices and import progress scroll with the grid, above the first row.
                     if (showNotice && notice != null) {
                         item(key = "notice", span = { GridItemSpan(maxLineSpan) }) {
@@ -443,6 +567,11 @@ fun GalleryScreen(
                                 icon = if (isNewSecretNotice(notice)) VaultIcons.CheckCircle else noticeIcon(Tone.INFO),
                                 modifier = Modifier.padding(horizontal = GRID_INSET, vertical = 6.dp).animateItem(),
                             )
+                        }
+                    }
+                    if (showFreePlan) {
+                        item(key = "free-plan", span = { GridItemSpan(maxLineSpan) }) {
+                            FreePlanCard({ planPage = true }, planAnswered, Modifier.padding(horizontal = GRID_INSET, vertical = 6.dp).animateItem())
                         }
                     }
                     if (showLastDay && proCards != null) {
@@ -478,14 +607,19 @@ fun GalleryScreen(
                     // P26.3 (D9, upsell B): once, in the trial, at the 25th item.
                     if (showValueCard && valueCard != null) {
                         item(key = "value-card", span = { GridItemSpan(maxLineSpan) }) {
-                            NoticeCard(
+                            if (ember) EmberValueCard(
+                                onSeePro = { getPro = true; valueCard() },
+                                onDismiss = valueCard,
+                                modifier = Modifier.padding(horizontal = GRID_INSET, vertical = 6.dp).then(moves(!guideMoving)),
+                            ) else NoticeCard(
                                 VALUE_CARD_TEXT,
                                 tone = Tone.NEUTRAL,
                                 icon = VaultIcons.StarFilled,
                                 onDismiss = valueCard,
                                 modifier = Modifier.padding(horizontal = GRID_INSET, vertical = 6.dp).animateItem(),
                                 action = {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    // It wraps, so neither button is ever squeezed (P36.7).
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         VaultTextButton(onClick = { getPro = true; valueCard() }) { Text(SEE_PRO) }
                                         VaultTextButton(onClick = valueCard) { Text(PRO_NOT_NOW) }
                                     }
@@ -509,7 +643,7 @@ fun GalleryScreen(
                                 icon = VaultIcons.Shield,
                                 onDismiss = model::closeTrouble,
                                 action = { VaultTextButton(onClick = onOpenAutoBackup) { Text("Open") } },
-                                modifier = Modifier.padding(horizontal = GRID_INSET, vertical = 6.dp).animateItem(),
+                                modifier = Modifier.padding(horizontal = GRID_INSET, vertical = 6.dp).then(moves(!guideMoving)),
                             )
                         }
                     }
@@ -523,18 +657,18 @@ fun GalleryScreen(
                                 icon = VaultIcons.Shield,
                                 onDismiss = model::closeBackupReminder,
                                 action = { VaultTextButton(onClick = onBackUpNow) { Text("Back up now") } },
-                                modifier = Modifier.padding(horizontal = GRID_INSET, vertical = 6.dp).animateItem(),
+                                modifier = Modifier.padding(horizontal = GRID_INSET, vertical = 6.dp).then(moves(!guideMoving)),
                             )
                         }
                     }
                     if (showImport && import != null) {
                         item(key = "import", span = { GridItemSpan(maxLineSpan) }) {
-                            ImportStatus(import, Modifier.padding(horizontal = GRID_INSET, vertical = 6.dp).animateItem(), onGetPro)
+                            ImportStatus(import, Modifier.padding(horizontal = GRID_INSET, vertical = 6.dp).then(moves(!guideMoving)), onGetPro)
                         }
                     }
                     if (showSavingVideo && savingVideo != null) {
                         item(key = "saving-video", span = { GridItemSpan(maxLineSpan) }) {
-                            SavingVideo(savingVideo, Modifier.padding(horizontal = GRID_INSET, vertical = 6.dp).animateItem())
+                            SavingVideo(savingVideo, Modifier.padding(horizontal = GRID_INSET, vertical = 6.dp).then(moves(!guideMoving)))
                         }
                     }
                     model.albumError?.takeIf { showAlbumError }?.let { error ->
@@ -543,21 +677,21 @@ fun GalleryScreen(
                                 error,
                                 tone = Tone.ERROR,
                                 onDismiss = model::dismissAlbumError,
-                                modifier = Modifier.padding(horizontal = GRID_INSET, vertical = 6.dp).animateItem(),
+                                modifier = Modifier.padding(horizontal = GRID_INSET, vertical = 6.dp).then(moves(!guideMoving)),
                             )
                         }
                     }
                     // P16.1: the album row, on the whole vault's grid only, and not while selecting.
                     if (showAlbumRow) {
                         item(key = "albums", span = { GridItemSpan(maxLineSpan) }) {
-                            AlbumRow(model, onNew = { albumActions.newWith = emptyList() }, modifier = Modifier.animateItem())
+                            AlbumRow(model, onNew = { albumActions.newWith = emptyList() }, modifier = moves(!guideMoving))
                         }
                     }
                     // Albums rework: every photo is in an album, or there are albums and nothing else yet.
                     if (showAllInAlbums) {
                         item(key = "all-in-albums", span = { GridItemSpan(maxLineSpan) }) {
                             Column(
-                                Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp).animateItem(),
+                                Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp).then(moves(!guideMoving)),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 Text("Everything is in albums", style = MaterialTheme.typography.titleMedium)
@@ -574,9 +708,9 @@ fun GalleryScreen(
                     if (showNoItems) {
                         item(key = "no-items", span = { GridItemSpan(maxLineSpan) }) {
                             Box(
-                                Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp).animateItem(),
+                                Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp).then(moves(!guideMoving)),
                                 contentAlignment = Alignment.TopCenter,
-                            ) { EmptyState(CatPose.Sitting(), "No photos or videos yet.", rises = false) }
+                            ) { EmptyState(catPose(CatPose.Sitting(), CatMood.SAY_CHEESE), "No photos or videos yet.", rises = false) }
                         }
                     }
                     // P16.4: the chips, and "nothing matches" when the filter hides everything.
@@ -584,8 +718,8 @@ fun GalleryScreen(
                         item(key = "find", span = { GridItemSpan(maxLineSpan) }) {
                             FindBar(
                                 model,
-                                Modifier.animateItem(),
-                                onNewAlbum = if (album == null && model.albums.isEmpty()) ({ albumActions.newWith = emptyList() }) else null,
+                                moves(!guideMoving),
+                                onNewAlbum = if (!searching && album == null && model.albums.isEmpty()) ({ albumActions.newWith = emptyList() }) else null,
                             )
                         }
                     }
@@ -595,7 +729,7 @@ fun GalleryScreen(
                             val filter = model.filter
                             NothingMatches(
                                 onClear = { model.clearFilter(); search?.close() },
-                                modifier = Modifier.animateItem(),
+                                modifier = moves(!guideMoving),
                                 why = noMatch(searching, filter.favouritesOnly, filter.copy(favouritesOnly = false).active),
                                 searchWords = model.searchTerms.joinToString(" "),
                                 onClearSearch = { search?.close() },
@@ -607,7 +741,7 @@ fun GalleryScreen(
                             NoticeCard(
                                 "${model.deleteFailures} could not be deleted. Try again.",
                                 tone = Tone.ERROR,
-                                modifier = Modifier.padding(horizontal = GRID_INSET, vertical = 6.dp).animateItem(),
+                                modifier = Modifier.padding(horizontal = GRID_INSET, vertical = 6.dp).then(moves(!guideMoving)),
                             )
                         }
                     }
@@ -615,7 +749,7 @@ fun GalleryScreen(
                     // a thumbnail made later gives the tile a fresh load.
                     for (group in arranged.months) {
                         item(key = "month-${group.month.ordinal}", span = { GridItemSpan(maxLineSpan) }, contentType = "month") {
-                            MonthHeader(group, model, Modifier.animateItem())
+                            MonthHeader(group, model, moves(!guideMoving))
                         }
                         val start = group.start
                         itemsIndexed(
@@ -628,7 +762,7 @@ fun GalleryScreen(
                                 model,
                                 selected = item.id in model.selection,
                                 onOpen = { onOpen(start + offset) },
-                                modifier = if (glide) Modifier.animateItem() else Modifier.animateItem(placementSpec = null),
+                                modifier = moves(glide && !guideMoving),
                                 tiles = tiles,
                             )
                         }
@@ -636,25 +770,34 @@ fun GalleryScreen(
                 }
                 // P16.4: the fast-scroll thumb, placed past the [leading] rows counted above.
                 // Its track ends above the camera button, which stays while the grid scrolls (P21.35).
-                val foot = if (camera) FLOATING_GAP + BUTTON_HEIGHT else 16.dp
-                FastScroller(grid, model, leading, Modifier.align(Alignment.TopEnd).padding(bottom = navBottom + tabsRoom + foot + 8.dp))
+                val foot = if (camera && !searching) FLOATING_GAP + BUTTON_HEIGHT else 16.dp
+                FastScroller(shownGrid, model, leading, Modifier.align(Alignment.TopEnd).padding(bottom = listBottom(searching, navBottom + tabsRoom + foot + 8.dp)))
             }
-        }
+        } }
+        // Ember: an album grows out of its card. On Back a picture of its last frame goes back into the card; the
+        // page itself is gone at once.
+        EmberStage(
+            EmberPlace.ALBUM,
+            key = album?.id?.toHex() ?: "",
+            move = { from, to -> emberChildMove(from, to, open = EmberMove.GROW, close = EmberMove.SHRINK) },
+            spot = { EmberKeys.album(it) },
+        ) { page() }
+        EmberSearchBack(search?.open == true, EmberKeys.search("photos"))
 
         // P8.17, P21.5: the gradient camera button, with a small Import button beside it (DESIGN.md).
         // Both stay while the grid scrolls (P21.35). Inside an album they save into it (P23.6). Hidden on the empty
         // vault, which has its own two buttons. Import hides while one runs.
         AnimatedVisibility(
-            visible = camera,
-            enter = pop.enter,
-            exit = pop.exit,
-            modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = FLOATING_GAP + tabsRoom),
+            visible = camera && !searching && buttons.shown,
+            enter = if (ember) EmberMotion.riseUp(reduced) else pop.enter,
+            exit = if (ember) EmberMotion.dropDown() else pop.exit,
+            modifier = Modifier.align(Alignment.BottomEnd).emberTabButtons().navigationBarsPadding().padding(end = 16.dp, bottom = FLOATING_GAP + tabsRoom),
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(if (ember) 8.dp else 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 AnimatedVisibility(import?.running != true, enter = pop.enter, exit = pop.exit) {
-                    ImportButton(onAdd)
+                    if (ember) EmberAddButton("Import from gallery", onAdd, VaultIcons.AddPhotoAlternate) else ImportButton(onAdd)
                 }
-                CameraButton(onCamera)
+                if (ember) EmberCameraButton(onCamera) else CameraButton(onCamera)
             }
         }
         AnimatedVisibility(
@@ -663,18 +806,25 @@ fun GalleryScreen(
             exit = bar.exit,
             modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
         ) {
-            SelectionBar(
-                model,
-                onShare = onShare?.let { share -> { share(items.filter { it.id in model.selection }) } },
-                onAlbum = { albumActions.addTo = model.selection.toList() },
-                // P26.7 (M1): fewer than five go to Recently deleted at once; the Undo bar is the way back.
-                // P26.8 review: inside an album it always asks, since the dialog says how to only take them out of the album.
-                onDelete = { if (album != null || needsDeleteConfirm(model.selection.size)) confirmDelete = true else model.deleteSelected() },
-            )
+            val onShareSelection: (() -> Unit)? = onShare?.let { share -> { share(items.filter { it.id in model.selection }) } }
+            val onAlbumSelection: () -> Unit = { albumActions.addTo = model.selection.toList() }
+            // P26.7 (M1): fewer than five go to Recently deleted at once; the Undo bar is the way back.
+            // P26.8 review: inside an album it always asks, since the dialog says how to only take them out of the album.
+            val onDeleteSelection: () -> Unit = { if (album != null || needsDeleteConfirm(model.selection.size)) confirmDelete = true else model.deleteSelected() }
+            if (ember) {
+                EmberSelectionBar(model, onShare = onShareSelection, onAlbum = onAlbumSelection, onDelete = onDeleteSelection)
+            } else {
+                SelectionBar(
+                    model,
+                    onShare = onShareSelection,
+                    onAlbum = onAlbumSelection,
+                    onDelete = onDeleteSelection,
+                )
+            }
         }
         if (tabs != null) {
             AnimatedVisibility(
-                visible = !selecting,
+                visible = !selecting && !searching,
                 enter = bar.enter,
                 exit = bar.exit,
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -744,12 +894,23 @@ internal fun floatingButtonsShown(selecting: Boolean, emptyVault: Boolean): Bool
 /** The gap between the tab bar and a tab's floating buttons (Camera, Record, Scan, New note), [BUTTON_HEIGHT] tall. */
 internal val FLOATING_GAP = 16.dp
 
-/** How far above the navigation bar the Undo bar sits (P16.2): over the viewer, over a file or a note, or on a tab. */
-internal fun undoBarBottom(overViewer: Boolean, overPage: Boolean): androidx.compose.ui.unit.Dp = when {
-    overViewer -> VIEWER_BAR_HEIGHT + 12.dp
-    overPage -> 24.dp
-    // Clear above the tab's floating buttons, whether or not they are showing, so the bar never jumps.
-    else -> TABS_HEIGHT + FLOATING_GAP + BUTTON_HEIGHT + 12.dp
+/** Where the Undo bar sits: [gap] from the top of the screen or from the bottom, inside the safe area. */
+internal data class UndoSpot(val top: Boolean, val gap: androidx.compose.ui.unit.Dp)
+
+/** Under a top bar's buttons (Close, Back, Done). */
+internal val UNDO_TOP_GAP = 72.dp
+
+/**
+ * **The Undo bar never covers a button** (P16.2, P36.3). In the camera and the scan flow, whose buttons are at the
+ * bottom, it is at the top; in an open photo above the row of actions; on a tab above the floating main button,
+ * whether or not it is showing, so the bar never jumps. A file or a note open over a tab takes the tab's height,
+ * which clears what is at its own foot.
+ */
+internal fun undoSpot(cameraOrScan: Boolean, overViewer: Boolean, overVideo: Boolean = false, tabsRoom: androidx.compose.ui.unit.Dp = TABS_HEIGHT): UndoSpot = when {
+    // P36.6: a video's seek bar is just above the actions, so there the bar goes under the top buttons.
+    cameraOrScan || overVideo -> UndoSpot(top = true, gap = UNDO_TOP_GAP)
+    overViewer -> UndoSpot(top = false, gap = VIEWER_BAR_HEIGHT + 12.dp)
+    else -> UndoSpot(top = false, gap = tabsRoom + FLOATING_GAP + BUTTON_HEIGHT + 12.dp)
 }
 
 /**
@@ -849,22 +1010,38 @@ internal fun DeleteItemsDialog(count: Int, onConfirm: () -> Unit, onDismiss: () 
 
 /** The first screen of a new vault: Get started (P23.6), the cat, and the two ways to fill it. */
 @Composable
-private fun EmptyVault(onCamera: () -> Unit, onAdd: () -> Unit, getStarted: (@Composable () -> Unit)? = null, notice: (@Composable () -> Unit)? = null) {
+private fun EmptyVault(
+    onCamera: () -> Unit,
+    onAdd: () -> Unit,
+    getStarted: (@Composable () -> Unit)? = null,
+    notice: (@Composable () -> Unit)? = null,
+    heading: (@Composable () -> Unit)? = null,
+) {
     StepColumn {
-        notice?.invoke()
-        getStarted?.invoke()
+        // P36.6: under Ember the title and the cards keep the grid's 16 dp edges, not the page's 24 dp.
+        val wide = if (emberUi()) Modifier.bleed(8.dp) else Modifier
+        // The title has its own 13 dp inside, as on the grid.
+        // P36.14: on the shortest phones everything is closer, so that both buttons show above the tab bar at first view.
+        val short = emberUi() && LocalShortPage.current
+        if (heading != null) Box(Modifier.bleed(21.dp).then(if (short) Modifier.pulledUp(16.dp) else Modifier)) { heading() }
+        Column(wide) {
+            notice?.invoke()
+            getStarted?.invoke()
+        }
         // With Get started (P27.8: or a notice or Pro card above it) the page is tighter and the cat smaller, so that
         // both buttons stay in view (F25).
         val tight = getStarted != null || notice != null
-        Spacer(Modifier.height(if (tight) 12.dp else 24.dp))
+        Spacer(Modifier.height(if (short) 4.dp else if (tight) 12.dp else 24.dp))
         EmptyState(
-            CatPose.Sitting(),
+            catPose(CatPose.Sitting(), CatMood.SAY_CHEESE),
             "Nothing here yet",
             small = tight,
+            snug = short,
+            shortCat = if (short && tight) 56.dp else null,
             body = "Take private photos, or bring them in from your gallery. Originals stay in your gallery until you delete them.",
             bubble = VaultIcons.PhotoCamera,
         ) {
-            PrimaryAction("Take a photo", onCamera, icon = VaultIcons.PhotoCamera)
+            CreateAction("Take a photo", onCamera, Modifier.emberOrigin(EmberKeys.CAMERA, corner = 28.dp), icon = VaultIcons.PhotoCamera)
             TonalAction("Import from gallery", onAdd, icon = VaultIcons.AddPhotoAlternate)
         }
         // Room to scroll the last button clear of the floating buttons and the tab bar.
@@ -874,17 +1051,27 @@ private fun EmptyVault(onCamera: () -> Unit, onAdd: () -> Unit, getStarted: (@Co
 
 @Composable
 private fun Tile(item: ItemV2, model: GalleryModel<ImageBitmap>, selected: Boolean, onOpen: () -> Unit, modifier: Modifier, tiles: TilePlaces? = null) {
-    val pop = VaultMotion.pop()
+    // Ember (adapting.md "Grid gallery and multi-select"): a selected tile draws in to 0.92 and its check pops, top right.
+    val ember = emberUi()
+    val pop = if (ember) VaultTransition(EmberMotion.popIn(emberReduced()), EmberMotion.popOut()) else VaultMotion.pop()
     val currentOnOpen by rememberUpdatedState(onOpen)
     // v2 (P14.7): every item has a thumbnail; one that decrypts to nothing is a placeholder, shown as an icon.
     val thumbnail = rememberTileThumbnail(item.id, item.thumbId, model)
     val haptic = LocalHapticFeedback.current
     val video = item.mediaType == ItemV2.MEDIA_VIDEO
-    val selecting = model.selecting
+    val selecting = model.choosing
     val spatial = VaultMotion.move<Float>()
     // Selected tiles draw in and round their corners, like a photo lifted off the page.
-    val scale by animateFloatAsState(if (selected) 0.86f else 1f, spatial, label = "tile scale")
-    val corner by animateDpAsState(if (selected) 18.dp else 4.dp, VaultMotion.move(), label = "tile corner")
+    val scale by animateFloatAsState(
+        if (selected) (if (ember) EMBER_SELECTED_SCALE else 0.86f) else 1f,
+        if (ember) EmberMotion.springIndicator() else spatial,
+        label = "tile scale",
+    )
+    val corner by animateDpAsState(
+        if (selected) (if (ember) 12.dp else 18.dp) else 4.dp,
+        if (ember) EmberMotion.springIndicator() else VaultMotion.move(),
+        label = "tile corner",
+    )
     val image = thumbnail.image
     // Fades in only when it had to be loaded: one already in memory is there from the first frame, so this starts at 1.
     val shown by animateFloatAsState(if (image != null) 1f else 0f, VaultMotion.fadeIn(), label = "thumbnail")
@@ -906,7 +1093,7 @@ private fun Tile(item: ItemV2, model: GalleryModel<ImageBitmap>, selected: Boole
                     // gesture is keyed by the item, and the item's position changes as others
                     // are added or deleted (found in P7.4: a tile opened its old position).
                     onTap = {
-                        if (model.selecting) {
+                        if (model.choosing) {
                             haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
                             model.toggle(item.id)
                         } else {
@@ -929,7 +1116,7 @@ private fun Tile(item: ItemV2, model: GalleryModel<ImageBitmap>, selected: Boole
                     alpha = if (tiles != null && tiles.hiddenId == item.id) 0f else 1f
                 }
                 .clip(RoundedCornerShape(corner))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                .background(if (ember) Ember.colors.placeholder else MaterialTheme.colorScheme.surfaceContainerHigh),
         ) {
             if (image != null) {
                 Image(
@@ -962,9 +1149,10 @@ private fun Tile(item: ItemV2, model: GalleryModel<ImageBitmap>, selected: Boole
             }
             if (item.favourite) {
                 // P16.3: a small star on a favourite, top right, on a soft dark disc so it reads on any picture.
+                // Ember: top left, since the selection's check takes the top right.
                 Box(
                     Modifier
-                        .align(Alignment.TopEnd)
+                        .align(if (ember) Alignment.TopStart else Alignment.TopEnd)
                         .padding(6.dp)
                         .size(22.dp)
                         .background(Color.Black.copy(alpha = 0.35f), CircleShape),
@@ -980,9 +1168,9 @@ private fun Tile(item: ItemV2, model: GalleryModel<ImageBitmap>, selected: Boole
             visible = selecting,
             enter = pop.enter,
             exit = pop.exit,
-            modifier = Modifier.align(Alignment.TopStart).padding(7.dp),
+            modifier = Modifier.align(if (ember) Alignment.TopEnd else Alignment.TopStart).padding(7.dp),
         ) {
-            SelectionBadge(selected)
+            if (ember) EmberSelectionCheck(selected) else SelectionBadge(selected)
         }
     }
 }
@@ -999,6 +1187,75 @@ private fun SelectionBadge(selected: Boolean) {
             Box(Modifier.size(24.dp).background(Color.Black.copy(alpha = 0.25f), CircleShape).border(2.dp, Color.White, CircleShape))
         }
     }
+}
+
+/** How far a selected tile draws in under Ember (adapting.md "Grid gallery and multi-select"). */
+internal const val EMBER_SELECTED_SCALE = 0.92f
+
+/**
+ * Ember's selection check: a 24 dp circle in the inverse of the canvas with its tick when chosen; a white ring on
+ * a soft dark disc when not, so it reads on any picture. The tick pops in on the menu spring.
+ */
+@Composable
+private fun EmberSelectionCheck(selected: Boolean) {
+    val c = Ember.colors
+    val reduced = emberReduced()
+    AnimatedContent(selected, transitionSpec = { EmberMotion.popIn(reduced) togetherWith EmberMotion.vanish() }, label = "badge") { on ->
+        if (on) {
+            Box(Modifier.size(24.dp).background(c.inverse, CircleShape).border(1.dp, c.onInverse.copy(alpha = 0.6f), CircleShape), contentAlignment = Alignment.Center) {
+                Icon(VaultIcons.Check, contentDescription = null, tint = c.onInverse, modifier = Modifier.size(16.dp))
+            }
+        } else {
+            Box(Modifier.size(24.dp).background(Color.Black.copy(alpha = 0.25f), CircleShape).border(1.5.dp, Color.White, CircleShape))
+        }
+    }
+}
+
+/**
+ * Ember's create button on Photos: the gradient pill (the one "create" accent of the tab). The camera grows out of it
+ * (container transform, [EmberKeys.CAMERA]).
+ */
+@Composable
+private fun EmberCameraButton(onClick: () -> Unit) {
+    val c = Ember.colors
+    Row(
+        Modifier
+            .emberOrigin(EmberKeys.CAMERA, corner = BUTTON_HEIGHT / 2)
+            .shadow(10.dp, CircleShape, ambientColor = c.coral.copy(alpha = 0.25f), spotColor = c.coral.copy(alpha = 0.25f))
+            .background(Brand.Gradient, CircleShape)
+            .emberClickable(CircleShape, onClick = onClick)
+            .heightIn(min = BUTTON_HEIGHT)
+            .padding(start = 20.dp, end = 24.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(VaultIcons.PhotoCameraFilled, contentDescription = null, tint = Brand.OnEmber)
+        Text("Camera", style = Ember.type.label.copy(fontSize = Ember.type.body.fontSize, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = Brand.OnEmber)
+    }
+}
+
+/**
+ * Ember's selection bar: the bottom nav gives way to [EmberChosenBar] with Share, Favourite, Album and Delete.
+ */
+@Composable
+private fun EmberSelectionBar(model: GalleryModel<ImageBitmap>, onShare: (() -> Unit)?, onAlbum: () -> Unit, onDelete: () -> Unit) {
+    val some = model.selection.isNotEmpty()
+    val idle = some && !model.albumBusy && !model.deleting
+    val allFavourite = model.selectionAllFavourite
+    EmberChosenBar(
+        listOfNotNull(
+            onShare?.let { ChosenAction(VaultIcons.Share, "Share", it, idle) },
+            ChosenAction(
+                if (allFavourite) VaultIcons.StarFilled else VaultIcons.Star,
+                "Favourite",
+                { model.setFavourite(model.selection.toList(), !allFavourite) },
+                idle,
+                description = if (allFavourite) "Remove from favourites" else "Add to favourites",
+            ),
+            ChosenAction(VaultIcons.PhotoLibrary, "Album", onAlbum, idle, description = moveLabel(inAlbum = !model.looseOnly, count = 1)),
+            ChosenAction(VaultIcons.Delete, "Delete", onDelete, some && !model.deleting, danger = true),
+        ),
+    )
 }
 
 /** "0:42", "12:05", "1:02:03". Unknown (0) shows nothing more than "Video". */
@@ -1185,7 +1442,13 @@ private fun ProPill(collapsed: () -> Float, onClick: () -> Unit) {
             .widthIn(min = 48.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Surface(color = Brand.Ember, contentColor = Brand.OnEmber, shape = CircleShape) {
+        // Ember: the coral chip (tokens.md "coralChip"), the one coral mark beside the title.
+        val ember = emberUi()
+        Surface(
+            color = if (ember) Ember.colors.coralChip else Brand.Ember,
+            contentColor = if (ember) Ember.colors.coralText else Brand.OnEmber,
+            shape = CircleShape,
+        ) {
             Text(
                 text,
                 style = MaterialTheme.typography.labelMedium,
@@ -1195,3 +1458,9 @@ private fun ProPill(collapsed: () -> Float, onClick: () -> Unit) {
         }
     }
 }
+
+/** A row's way to its new place: it glides, or, while a card above it changes height frame by frame, just follows. */
+private fun LazyGridItemScope.moves(glide: Boolean): Modifier = if (glide) Modifier.animateItem() else Modifier.animateItem(placementSpec = null)
+
+/** Ember's photo grid: tiles at least 88 dp, in an even count of up to 8 columns (adapting.md "Gallery"). */
+internal val EMBER_PHOTO_MIN = 88.dp

@@ -114,7 +114,9 @@ private struct StorageList: View {
                     Button(V.STOP) { model.stopChecking() }.buttonStyle(.borderless)
                 }
             } else {
-                if model.checked && groups.isEmpty { Text(V.NO_DUPLICATES) }
+                if model.checked && groups.isEmpty {
+                    EmptyMessage(title: V.NO_DUPLICATES, line: V.NO_DUPLICATES_LINE, mood: CatMood.asleep)
+                }
                 Button(model.checked ? V.CHECK_AGAIN : V.FIND_DUPLICATES) { model.findDuplicates() }.disabled(model.busy)
             }
         } header: {
@@ -218,7 +220,10 @@ private struct HistoryList: View {
                 }
             }
             if model.ready && model.count == 0 && model.on {
-                Section { Text(V.HISTORY_EMPTY).foregroundStyle(Palette.muted) }
+                Section {
+                    EmptyMessage(title: V.HISTORY_EMPTY, line: V.HISTORY_EMPTY_LINE, mood: CatMood.asleep)
+                }
+                .listRowBackground(Color.clear)
             }
             if model.count > 0 && !model.on {
                 Section { Text(V.HISTORY_OFF_KEPT).foregroundStyle(Palette.muted) }

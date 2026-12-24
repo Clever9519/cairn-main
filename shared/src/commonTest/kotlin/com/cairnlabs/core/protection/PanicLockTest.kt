@@ -183,7 +183,7 @@ class PanicLockTest {
         }
         assertEquals(first, decoy)
         assertEquals(first, parent)
-        assertEquals("Lock by turning over", ProtectionModel.PANIC_LOCK_TITLE)
+        assertEquals("Shake to lock", ProtectionModel.PANIC_LOCK_TITLE)
         val noSection = settingsOutline(fingerprintShown = true, storage = true, backup = true, autoBackup = true, reminder = true, coercion = null)
         assertFalse(ProtectionModel.PANIC_LOCK_TITLE in noSection)
     }

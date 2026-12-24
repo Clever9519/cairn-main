@@ -1,15 +1,19 @@
 import Shared
 import SwiftUI
+import UIKit
 
 /*
- * P33.14a: Backup and Recovery, on `IosBackup`, as the approved board without Google Drive and iCloud: the card with Back
- * Up Now, Automatic Backup (a folder, how often), By Hand (save one file, check one), the reminder, the recovery words.
+ * P33.14a: Backup and Recovery, on `IosBackup`, as the approved board without Google Drive and iCloud. P33.22: the ring
+ * with the cat at the top (the shared `IosBackup.top`) with its one main button, Automatic
+ * Backup (a folder, how often), By Hand (save one file, check one), the reminder, the recovery words.
  * Copying and checking run in Kotlin; this page only shows how far they are. Nothing here deletes a backup.
  */
 
 struct BackupPage: View {
     let gallery: IosGallery
     let box: SessionBox<IosVaultTab>
+    /// Opens the recovery words page, in the Vault tab's own stack.
+    let onWords: () -> Void
     @State private var askOff = false
 
     private var tab: IosVaultTab { box.session }
@@ -17,13 +21,17 @@ struct BackupPage: View {
 
     var body: some View {
         let _ = box.watch.tick
+        let top: IphoneBackupTop = backup.top
         List {
             Section {
-                card
+                header(top)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets())
             } footer: {
                 Text(V.BACKUP_NOTE)
             }
-            automatic
+            automatic(grey: top.switchesGrey)
             byHand
             Section {
                 Picker(V.REMIND, selection: Binding(get: { Int(backup.reminderDays) }, set: { backup.changeReminder(days: Int32($0)) })) {
@@ -58,44 +66,43 @@ struct BackupPage: View {
         .modifier(SaidOnce(text: backup.checkResult) { backup.dismissCheckResult() })
     }
 
-    private var card: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(backup.lastBackup).font(.headline)
-                if !backup.wordsSaved {
-                    Text(V.WORDS_FIRST).font(.subheadline).foregroundStyle(Palette.muted)
-                } else if let line = backup.folderLine {
-                    Text(line).font(.subheadline).foregroundStyle(backup.folderFails ? Palette.rose : Palette.muted)
-                } else {
-                    Text(V.NO_FOLDER_YET).font(.subheadline).foregroundStyle(Palette.muted)
+    /// The ring, what it says and what can be done about it.
+    private func header(_ top: IphoneBackupTop) -> some View {
+        let wordsStep: Bool = top.mainStep == IphoneBackupStep.words
+        let held: Bool = !top.mainReady || (wordsStep && backup.saving)
+        return VStack(spacing: 12) {
+            BackupStanding(top: top)
+            if let title = top.mainButton {
+                MainButton(title: title) {
+                    if wordsStep { onWords() } else { backup.runMain() }
                 }
+                .disabled(held)
             }
-            .accessibilityElement(children: .combine)
-            if backup.copied >= 0 { ProgressView(value: Double(min(backup.copied, 1))).tint(Palette.ember) }
-            if backup.wordsSaved && backup.folderOn {
-                if backup.folderGone {
-                    MainButton(title: V.CHOOSE_FOLDER_AGAIN) { backup.chooseFolder() }.disabled(!backup.ready)
-                } else {
-                    MainButton(title: V.BACK_UP_NOW) { backup.backUpNow() }.disabled(!backup.ready || backup.backingUp)
-                }
+            if let second = top.secondButton {
+                Button(second, action: onWords)
+                    .buttonStyle(.borderless)
+                    .tint(Palette.ember)
+                    .frame(minHeight: 44)
+                    .disabled(backup.saving)
             }
         }
-        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 4)
     }
 
-    private var automatic: some View {
+    private func automatic(grey: Bool) -> some View {
         Section {
             Toggle(isOn: Binding(get: { backup.folderOn }, set: { setFolder($0) })) {
                 TwoLines(title: V.FOLDER, line: backup.folderOn ? backup.folderName : V.OFF)
             }
-            .disabled(!backup.ready || !(backup.wordsSaved || backup.folderOn))
+            .disabled(grey)
             if backup.folderOn {
                 Picker(V.HOW_OFTEN, selection: Binding(get: { Int(backup.interval) }, set: { backup.changeInterval(value: Int32($0)) })) {
                     ForEach(backup.intervals, id: \.value) { choice in
                         Text(choice.title).tag(Int(choice.value))
                     }
                 }
-                .disabled(!backup.ready)
+                .disabled(grey)
             }
         } header: {
             Text(V.AUTOMATIC)
@@ -148,6 +155,66 @@ struct BackupFollower: ViewModifier {
     }
 }
 
+/// The ring with the cat in it, the title and the line: one element for VoiceOver. The percentage only while running.
+private struct BackupStanding: View {
+    let top: IphoneBackupTop
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        let title: String = top.title
+        let line: String = top.line
+        let part: CGFloat = CGFloat(max(0, min(top.part, 1)))
+        let said: String = line.isEmpty ? title : "\(title). \(line)"
+        let percent: String = top.running ? "\(Int(part * 100))%" : ""
+        return VStack(spacing: 8) {
+            ring(part: part, cat: top.cat)
+            Text(title)
+                .font(.title3.bold())
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            if !line.isEmpty {
+                Text(line)
+                    .font(.subheadline)
+                    .foregroundStyle(top.problem ? Palette.rose : Palette.muted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(said)
+        .accessibilityValue(percent)
+    }
+
+    /// From 12 o'clock, clockwise. Smaller on a short phone and at accessibility text sizes, so the words keep the room.
+    private func ring(part: CGFloat, cat: CatMood) -> some View {
+        let small: Bool = textSize.isAccessibilitySize
+        let side: CGFloat = small ? 120 : (shortScreen ? 150 : 190)
+        let width: CGFloat = 10
+        return ZStack {
+            Circle().stroke(Color(.systemFill), lineWidth: width)
+            Circle()
+                .trim(from: 0, to: part)
+                .stroke(Palette.ember, style: StrokeStyle(lineWidth: width, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .opacity(part > 0 ? 1 : 0)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: part)
+            // The orange circle is part of the cat's own drawing.
+            MoodCat(mood: cat).frame(width: side * 0.8, height: side * 0.8)
+        }
+        .padding(width / 2)
+        .frame(width: side, height: side)
+    }
+
+    private var shortScreen: Bool {
+        let scenes = UIApplication.shared.connectedScenes
+        let height = scenes.compactMap { ($0 as? UIWindowScene)?.screen.bounds.height }.first
+        return (height ?? 800) < 700
+    }
+}
+
 /// How far a file is, and Stop.
 private struct RunningRow: View {
     let title: String
@@ -168,7 +235,7 @@ private struct RunningRow: View {
 }
 
 /// An alert with one line and OK.
-private struct SaidOnce: ViewModifier {
+struct SaidOnce: ViewModifier {
     let text: String?
     let onSeen: () -> Void
 

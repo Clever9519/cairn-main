@@ -17,20 +17,64 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import com.cairnlabs.core.audio.AudioDays
 import com.cairnlabs.core.format.v2.ItemV2
 import com.cairnlabs.core.gallery.ItemNames
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.emberUi
 
 /** A name or note field on a card's colour (P21.7): the recorder's, and the rename dialogs'. */
 @Composable
-internal fun cardFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
+internal fun cardFieldColors(): TextFieldColors {
+    if (emberUi()) return emberNameFieldColors(Ember.colors.surface1)
+    return oldCardFieldColors()
+}
+
+@Composable
+private fun oldCardFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
     focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
     unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
     unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
 )
+
+/**
+ * Ember's text field (components.md 28), as the album dialogs' (AlbumScreens.kt): a 1 dp outline that becomes a 2 dp
+ * focus ring in the focus blue, the label in the focus blue while typing, hints and help in tertiary grey. [container] is the field's fill: a card's surface,
+ * or transparent inside a dialog. Only reached under `emberUi()`.
+ */
+@Composable
+private fun emberNameFieldColors(container: Color = Color.Transparent): TextFieldColors {
+    val c = Ember.colors
+    return OutlinedTextFieldDefaults.colors(
+        focusedTextColor = c.textPrimary,
+        unfocusedTextColor = c.textPrimary,
+        focusedContainerColor = container,
+        unfocusedContainerColor = container,
+        cursorColor = c.textPrimary,
+        focusedBorderColor = c.focus,
+        unfocusedBorderColor = c.outline,
+        focusedLabelColor = c.focus,
+        unfocusedLabelColor = c.textSecondary,
+        focusedPlaceholderColor = c.textTertiary,
+        unfocusedPlaceholderColor = c.textTertiary,
+        focusedSupportingTextColor = c.textTertiary,
+        unfocusedSupportingTextColor = c.textTertiary,
+        focusedSuffixColor = c.textSecondary,
+        unfocusedSuffixColor = c.textSecondary,
+        errorBorderColor = c.danger,
+        errorLabelColor = c.danger,
+        errorSupportingTextColor = c.danger,
+        errorCursorColor = c.danger,
+    )
+}
+
+/** The rename dialogs' field colours: Ember's inside the Ember dialog, Material's own otherwise (as before). */
+@Composable
+internal fun libraryDialogFieldColors(): TextFieldColors = if (emberUi()) emberNameFieldColors() else OutlinedTextFieldDefaults.colors()
 
 /**
  * A recording's name, typed (FEEDBACK 2026-11-17): while recording, and when renaming. Empty means
@@ -101,6 +145,7 @@ internal fun RenameRecordingDialog(item: ItemV2, automaticName: String, onRename
                 placeholder = { Text(automaticName) },
                 supportingText = { Text("Only in the vault. Leave it empty for the automatic name.") },
                 shape = MaterialTheme.shapes.small,
+                colors = libraryDialogFieldColors(),
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { onRename(field.text) }),
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
@@ -136,6 +181,7 @@ internal fun RenameMediaDialog(item: ItemV2, onRename: (String) -> Unit, onDismi
                 suffix = extension,
                 supportingText = { Text("Only in the vault. Leave it empty for no name.") },
                 shape = MaterialTheme.shapes.small,
+                colors = libraryDialogFieldColors(),
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { submit() }),
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),

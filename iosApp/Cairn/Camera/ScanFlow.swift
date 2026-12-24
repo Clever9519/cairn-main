@@ -3,9 +3,10 @@ import SwiftUI
 import UIKit
 
 /*
- * P33.11: the scanner's pages, over the camera: the pages taken, one page's edges and look, its marks (ScanMarkup.swift),
- * the save, and "saved". `ScanModel` (shared) holds the pages and decides the steps; everything is in memory and wiped
- * by the shared code when the scan, the camera or the vault ends. Follows the phone's light or dark look.
+ * P33.11: the scanner's pages, over the camera: the one-window editor (P33.22), its marks (ScanMarkup.swift), the save,
+ * and "saved". `ScanModel` (shared) holds the pages and decides the steps; everything is in memory and wiped by the
+ * shared code when the scan, the camera or the vault ends. The editor is always dark, like the camera (CameraHome); the
+ * other pages follow the phone's light or dark look.
  */
 struct ScanFlow: View {
     let box: CameraBox
@@ -17,8 +18,7 @@ struct ScanFlow: View {
         NavigationStack {
             Group {
                 switch scan.step {
-                case 1: PagesPage(box: box)
-                case 2: EditPage(box: box, toast: $toast)
+                case 2: EditorPage(box: box, toast: $toast)
                 case 3: MarkupPage(box: box)
                 case 4: SavePage(box: box)
                 case 5: SealingPage(scan: scan)
@@ -28,15 +28,17 @@ struct ScanFlow: View {
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if scan.step >= 1 && scan.step <= 4 {
+                if scan.step >= 2 && scan.step <= 4 {
                     ToolbarItem(placement: .topBarLeading) {
                         Button { scan.back() } label: { Label("Back", systemImage: "chevron.backward") }
+                            .tint(scan.step == 2 ? Color.white : Palette.ember)
                     }
                 }
             }
         }
         .tint(Palette.ember)
-        .overlay(alignment: .bottom) { ToastLine(words: $toast).padding(.bottom, 150).allowsHitTesting(false) }
+        // In the editor the words stand over the page, above the strip and the tools.
+        .overlay(alignment: .bottom) { ToastLine(words: $toast).padding(.bottom, scan.step == 2 ? 250 : 150).allowsHitTesting(false) }
         .alert(scan.errorTitle, isPresented: Binding(get: { scan.error != nil }, set: { if !$0 { scan.dismissError() } })) {
             Button(W.OK) { scan.dismissError() }
         } message: {
@@ -51,192 +53,417 @@ struct ScanFlow: View {
     }
 }
 
-// MARK: - The pages
+// MARK: - The one window
 
-private struct PagesPage: View {
-    let box: CameraBox
-
-    var body: some View {
-        let _ = box.scanWatch.tick
-        let scan = box.camera.scan
-        let pages = scan.pages
-        ScrollView {
-            VStack(spacing: 16) {
-                Text(scan.pagesLine).font(.subheadline).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 14)], spacing: 14) {
-                    ForEach(pages, id: \.id) { page in card(scan, page, pages.count) }
-                    if scan.canAdd {
-                        Button { scan.addPage() } label: {
-                            VStack(spacing: 8) {
-                                Image(systemName: "plus").font(.title2.weight(.medium))
-                                Text("Add Page").font(.subheadline.weight(.semibold))
-                            }
-                            .frame(maxWidth: .infinity).aspectRatio(0.72, contentMode: .fit)
-                            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Palette.muted.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])) }
-                            .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(Palette.ember)
-                    }
-                }
-                if let note = scan.pagesNote {
-                    Text(note).font(.footnote).foregroundStyle(Palette.amberText).multilineTextAlignment(.center)
-                        .accessibilityAddTraits(.updatesFrequently)
-                }
-            }
-            .padding(16)
-        }
-        .navigationTitle(iphoneCase(scan.pagesTitle))
-        .safeAreaInset(edge: .bottom) {
-            MainButton(title: scan.nextLabel) { scan.toSave() }
-                .disabled(!scan.canGoOn)
-                .padding(.horizontal, 16).padding(.vertical, 8)
-        }
-        .onAppear { scan.requestCovers() }
-        .onChange(of: scan.coversState) { _, _ in scan.requestCovers() }
-    }
-
-    private func card(_ scan: IosScan, _ page: IosScanPage, _ count: Int) -> some View {
-        let place = Int(page.number) - 1
-        return Button { scan.edit(id: page.id) } label: {
-            Color(.secondarySystemFill)
-                .aspectRatio(0.72, contentMode: .fit)
-                .overlay { if let picture = page.picture { Image(uiImage: picture).resizable().scaledToFit().padding(6) } }
-                .clipShape(.rect(cornerRadius: 16))
-                .overlay(alignment: .bottomLeading) {
-                    Text("\(page.number)").font(.footnote.weight(.bold).monospacedDigit()).foregroundStyle(.white)
-                        .frame(minWidth: 28, minHeight: 28).background(.black.opacity(0.65), in: .capsule).padding(8)
-                }
-                .overlay(alignment: .topTrailing) {
-                    if page.marked {
-                        Image(systemName: "pencil.tip").font(.footnote.weight(.bold)).foregroundStyle(.white)
-                            .frame(width: 28, height: 28).background(.black.opacity(0.65), in: .circle).padding(8)
-                    }
-                }
-                .contentShape(.rect(cornerRadius: 16))
-                .privacySensitive()
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Page \(page.number)")
-        .accessibilityHint("Opens the page to fix it")
-        // Held and dragged onto another page, it takes that page's place. Only its place in the scan travels.
-        .draggable("page-\(place)")
-        .dropDestination(for: String.self) { dropped, _ in
-            guard let first = dropped.first, first.hasPrefix("page-"), let from = Int32(first.dropFirst(5)) else { return false }
-            scan.move(from: from, to: Int32(place))
-            return true
-        }
-        .contextMenu {
-            if place > 0 { Button("Move Earlier", systemImage: "arrow.backward") { scan.move(from: Int32(place), to: Int32(place - 1)) } }
-            if place < count - 1 { Button("Move Later", systemImage: "arrow.forward") { scan.move(from: Int32(place), to: Int32(place + 1)) } }
-            Button("Delete Page", systemImage: "trash", role: .destructive) { scan.remove(id: page.id) }
-        }
-    }
-}
-
-// MARK: - One page: its edges and its look
-
-private struct EditPage: View {
+/// Every page in one window (P33.22): the open page, what the chosen tool offers, the strip of pages and the six tools.
+/// Held sideways, the page stands on the left and the rest beside it.
+private struct EditorPage: View {
     let box: CameraBox
     @Binding var toast: String?
-    @State private var askDelete = false
+    @Environment(\.verticalSizeClass) private var height
 
     var body: some View {
         let _ = box.scanWatch.tick
         let scan = box.camera.scan
-        VStack(spacing: 10) {
-            if !scan.flat {
-                Picker("View", selection: Binding(get: { scan.onLook }, set: { scan.showLook(look: $0) })) {
-                    Text(scan.edgesLabel).tag(false)
-                    Text(scan.lookLabel).tag(true)
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
+        let wide: Bool = height == .compact
+        // One layout or the other, the same views: a turned phone does not make them anew.
+        let layout: AnyLayout = wide ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 8))
+        layout {
+            PageArea(box: box)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.white.opacity(0.08), in: .rect(cornerRadius: 16))
+                .padding(.horizontal, 12)
+            VStack(spacing: 8) {
+                EditorLines(box: box).dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                EditorOptions(box: box, toast: $toast).dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                PageStrip(box: box)
+                ToolRow(box: box, toast: $toast).dynamicTypeSize(...DynamicTypeSize.xxLarge)
             }
-            Group {
-                if scan.pageFailed {
-                    Text("This photo could not be opened for scanning.").foregroundStyle(Palette.muted).multilineTextAlignment(.center)
-                } else if scan.onLook {
-                    LookPicture(scan: scan)
-                } else if let shot = scan.shot {
-                    GeometryReader { space in EdgesArea(box: box, shot: shot, space: space.size) }
-                } else {
-                    ProgressView().controlSize(.large)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.horizontal, 12)
-            if scan.flat {
-                note(scan.cardSheetLine)
-            } else if !scan.onLook {
-                note(scan.edgesHint)
-            }
-            if scan.onLook { LookStrip(box: box) }
-            tools(scan)
-            pager(scan)
+            .frame(width: wide ? 360 : nil)
         }
-        .padding(.bottom, 8)
-        .navigationTitle(iphoneCase(scan.editTitle))
+        .padding(.bottom, 4)
+        .background(Color.black.ignoresSafeArea())
+        .navigationTitle(scan.windowTitle)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Delete Page", systemImage: "trash") { askDelete = true }.disabled(scan.pageId == 0)
+                Watched(box.scanWatch) { undo(scan) }
             }
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
             ToolbarItem(placement: .topBarTrailing) {
-                Button(W.DONE) { scan.donePage() }.fontWeight(.semibold)
+                Watched(box.scanWatch) { next(scan) }
             }
         }
-        .confirmationDialog("Delete this page?", isPresented: $askDelete, titleVisibility: .visible) {
-            Button("Delete Page", role: .destructive) { scan.remove(id: scan.pageId) }
-            Button(W.CANCEL, role: .cancel) {}
+        .onAppear {
+            scan.requestCovers()
+            if scan.onLook { scan.requestResult() }
         }
-        .onAppear { if scan.onLook { scan.requestResult() } }
+        .onChange(of: scan.coversState) { _, _ in scan.requestCovers() }
         .onChange(of: scan.onLook) { _, look in if look { scan.requestResult() } }
         .onChange(of: scan.lookState) { _, _ in if scan.onLook { scan.requestResult() } }
     }
 
-    private func note(_ words: String) -> some View {
-        Text(words).font(.footnote).foregroundStyle(Palette.muted).multilineTextAlignment(.center).padding(.horizontal, 20)
+    private func undo(_ scan: IosScan) -> some View {
+        Button {
+            if let words = scan.undoChange() { AccessibilityNotification.Announcement(words).post() }
+        } label: {
+            Label("Undo", systemImage: "arrow.uturn.backward")
+        }
+        .tint(.white)
+        .disabled(!scan.canUndoChange)
     }
 
-    private func tools(_ scan: IosScan) -> some View {
-        HStack(alignment: .top, spacing: 4) {
-            ScanTool(name: "Turn", symbol: "rotate.right", on: false) { scan.rotate() }
-            if !scan.onLook {
-                ScanTool(name: "Auto", symbol: "viewfinder", on: scan.onAuto) {
-                    if let words = scan.autoCorners() { toast = words }
-                }
-                .opacity(scan.autoFound ? 1 : 0.5)
-                ScanTool(name: "Whole", symbol: "rectangle.dashed", on: scan.onWhole) { scan.wholePhoto() }
-            } else if scan.allPagesOffered {
-                ScanTool(name: iphoneCase(scan.allPagesLabel), symbol: "square.on.square", on: false) {
-                    scan.useLookForAll()
-                    toast = "Every page has this look"
-                }
-            }
-            ScanTool(name: "Mark Up", symbol: "pencil.tip.crop.circle", on: false) { scan.openMarkup() }
+    private func next(_ scan: IosScan) -> some View {
+        let on: Bool = scan.canGoOn
+        return Button { scan.toSave() } label: {
+            Text(scan.windowNext).font(.headline).foregroundStyle(on ? Palette.onEmber : Color.secondary)
         }
-        .disabled(scan.pageId == 0)
-        .padding(.horizontal, 12)
-    }
-
-    private func pager(_ scan: IosScan) -> some View {
-        HStack {
-            if scan.canRetake {
-                Button("Retake", systemImage: "camera") { scan.retake() }.buttonStyle(.bordered).buttonBorderShape(.capsule).lineLimit(1)
-            }
-            Spacer()
-            Button { scan.selectNeighbour(by: -1) } label: { Label("Previous Page", systemImage: "chevron.left").labelStyle(.iconOnly).frame(width: 44, height: 44) }
-                .disabled(!scan.hasPrevious)
-            Text(scan.pagerText).font(.subheadline.monospacedDigit()).lineLimit(1)
-            Button { scan.selectNeighbour(by: 1) } label: { Label("Next Page", systemImage: "chevron.right").labelStyle(.iconOnly).frame(width: 44, height: 44) }
-                .disabled(!scan.hasNext)
-        }
-        .padding(.horizontal, 16)
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .buttonStyle(.glassProminent)
+        .tint(Palette.emberFill)
+        .disabled(!on)
     }
 }
 
-/// A tool under the page: a symbol with its name below.
+/// The open page: as it will be saved, or its photo with the corners to drag. Nothing here changes its place when All
+/// is left, so a drag that leaves All goes on.
+private struct PageArea: View {
+    let box: CameraBox
+
+    var body: some View {
+        let _ = box.scanWatch.tick
+        let scan = box.camera.scan
+        Group {
+            if scan.pageFailed {
+                Text("This photo could not be opened for scanning.").foregroundStyle(Palette.muted)
+                    .multilineTextAlignment(.center).padding(20)
+            } else if scan.pageId == 0 {
+                ProgressView().controlSize(.large)
+            } else if scan.onLook {
+                LookPicture(
+                    picture: scan.result ?? scan.standIn,
+                    turns: Int(scan.result != nil ? scan.resultTurns : scan.standInTurns),
+                    waits: scan.resultWaits
+                )
+                .padding(10)
+                .contentShape(.rect)
+                .gesture(swipe(scan))
+            } else {
+                GeometryReader { space in
+                    Watched(box.scanWatch) {
+                        if let shot = scan.shot {
+                            EdgesArea(box: box, shot: shot, space: space.size)
+                        } else {
+                            ProgressView().controlSize(.large).frame(width: space.size.width, height: space.size.height)
+                        }
+                    }
+                }
+            }
+        }
+        .modifier(TurnSpin(page: Int(scan.pageId), turns: Int(scan.turns)))
+    }
+
+    /// Left or right on the page as it will be saved goes to the page beside it.
+    private func swipe(_ scan: IosScan) -> some Gesture {
+        DragGesture(minimumDistance: 30)
+            .onEnded { value in
+                let across: CGFloat = value.translation.width
+                guard abs(across) > 50, abs(across) > abs(value.translation.height) * 1.5 else { return }
+                scan.selectNeighbour(by: across < 0 ? 1 : -1)
+            }
+    }
+}
+
+/// A turn of the open page is seen to turn, unless Reduce Motion: it starts a quarter back and comes round.
+private struct TurnSpin: ViewModifier {
+    let page: Int
+    let turns: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var angle: Double = 0
+
+    func body(content: Content) -> some View {
+        content
+            .rotationEffect(.degrees(angle))
+            .onChange(of: [page, turns]) { old, now in
+                // Another page is not a turn.
+                guard !reduceMotion, old[0] == now[0] else { return }
+                let by = (now[1] - old[1] + 4) % 4
+                guard by == 1 || by == 3 else { return }
+                angle = by == 1 ? -90 : 90
+                Task { withAnimation(.snappy(duration: 0.3)) { angle = 0 } }
+            }
+    }
+}
+
+/// A picture turned `turns` quarters clockwise, inside the room it has.
+private struct TurnedPicture: View {
+    let picture: UIImage
+    let turns: Int
+    var fill = false
+
+    var body: some View {
+        GeometryReader { space in
+            let sideways: Bool = turns % 2 != 0
+            let wide: CGFloat = sideways ? space.size.height : space.size.width
+            let high: CGFloat = sideways ? space.size.width : space.size.height
+            Image(uiImage: picture).resizable()
+                .aspectRatio(contentMode: fill ? .fill : .fit)
+                .frame(width: wide, height: high)
+                .rotationEffect(.degrees(Double(turns) * 90))
+                .frame(width: space.size.width, height: space.size.height)
+        }
+    }
+}
+
+/// The lines under the page, in a room of one height, so that nothing jumps when a line comes or goes.
+private struct EditorLines: View {
+    let box: CameraBox
+    @ScaledMetric(relativeTo: .footnote) private var room: CGFloat = 38
+
+    var body: some View {
+        let _ = box.scanWatch.tick
+        let scan = box.camera.scan
+        let warnings: [String] = scan.warningLines
+        let progress: String? = scan.progressLine
+        let done: String? = scan.doneLine
+        let hint: String? = scan.hintLine
+        let warns: Bool = scan.hintWarns
+        ScrollView {
+            VStack(spacing: 2) {
+                ForEach(warnings, id: \.self) { line($0, Palette.amber) }
+                if let progress { line(progress, Color.white.opacity(0.7)) }
+                if let done { line(done, Color.white.opacity(0.7)) }
+                if let hint { line(hint, warns ? Palette.amber : Color.white.opacity(0.7)) }
+            }
+            .frame(maxWidth: .infinity, minHeight: room)
+            .padding(.horizontal, 16)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: room)
+        .onChange(of: scan.doneNumber) { _, number in
+            if number > 0, let words = scan.doneLine { AccessibilityNotification.Announcement(words).post() }
+        }
+    }
+
+    private func line(_ words: String, _ color: Color) -> some View {
+        Text(words).font(.footnote).foregroundStyle(color).multilineTextAlignment(.center)
+    }
+}
+
+/// What the chosen tool offers: the five looks, or Auto and Whole for the edges.
+private struct EditorOptions: View {
+    let box: CameraBox
+    @Binding var toast: String?
+    @ScaledMetric(relativeTo: .caption) private var room: CGFloat = 106
+
+    var body: some View {
+        let _ = box.scanWatch.tick
+        let scan = box.camera.scan
+        Group {
+            if scan.pageId == 0 {
+                Color.clear
+            } else if scan.onLook {
+                LookStrip(box: box)
+            } else {
+                HStack(spacing: 28) {
+                    EdgeChoice(name: "Auto", symbol: "wand.and.stars", on: scan.onAuto, dim: !scan.autoFound) {
+                        if let words = scan.autoCorners() { toast = words }
+                    }
+                    EdgeChoice(name: "Whole", symbol: "rectangle.dashed", on: scan.onWhole, dim: false) { scan.wholePhoto() }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: room)
+    }
+}
+
+/// A round button with its name under it.
+private struct EdgeChoice: View {
+    let name: String
+    let symbol: String
+    let on: Bool
+    let dim: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: symbol).font(.body.weight(.medium))
+                    .foregroundStyle(on ? Palette.onEmber : Color.white)
+                    .frame(width: 48, height: 48)
+                    .background(on ? Palette.emberFill : Color.white.opacity(0.16), in: .circle)
+                Text(name).font(.caption).foregroundStyle(Color.white).lineLimit(1)
+            }
+            .frame(minWidth: 56)
+            .opacity(dim ? 0.5 : 1)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+// MARK: - The strip of pages
+
+/// All, every page, and "+". A tap opens a page; a page held and dragged onto another takes its place.
+private struct PageStrip: View {
+    let box: CameraBox
+
+    var body: some View {
+        let _ = box.scanWatch.tick
+        let scan = box.camera.scan
+        ScrollViewReader { reader in
+            Watched(box.scanWatch) {
+                let pages: [IosScanPage] = scan.pages
+                let open: Int32 = scan.pageId
+                let place: Int32 = scan.numberOf(id: open)
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        if scan.allOffered { allTile(scan, on: scan.allChosen, label: scan.allLabel) }
+                        ForEach(pages, id: \.id) { page in tile(scan, page) }
+                        if scan.canAdd { addTile(scan) }
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 3)
+                }
+                .scrollIndicators(.hidden)
+                // The open page is kept in view, after a tap, a swipe or a move.
+                .onAppear { reader.scrollTo(open) }
+                .onChange(of: [open, place]) { _, _ in withAnimation { reader.scrollTo(open) } }
+            }
+        }
+        .frame(height: 66)
+        .dynamicTypeSize(...DynamicTypeSize.large)
+    }
+
+    private func allTile(_ scan: IosScan, on: Bool, label: String) -> some View {
+        Button { scan.chooseAll() } label: {
+            Text("All").font(.subheadline.weight(.semibold)).foregroundStyle(Color.white)
+                .frame(width: 52, height: 60)
+                .overlay { ring(on) }
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func addTile(_ scan: IosScan) -> some View {
+        Button { scan.addPage() } label: {
+            Image(systemName: "plus").font(.title3.weight(.medium)).foregroundStyle(Color.white)
+                .frame(width: 52, height: 60)
+                .overlay { ring(false) }
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Add Page")
+    }
+
+    private func ring(_ on: Bool) -> some View {
+        RoundedRectangle(cornerRadius: 10).strokeBorder(on ? Palette.emberFill : Color.white.opacity(0.2), lineWidth: on ? 2.5 : 1)
+    }
+
+    private func tile(_ scan: IosScan, _ page: IosScanPage) -> some View {
+        let id: Int32 = page.id
+        let earlier: Bool = page.canMoveEarlier
+        let later: Bool = page.canMoveLater
+        return Button { scan.choosePage(id: id) } label: {
+            Color.white.opacity(0.1)
+                .overlay { if let picture = page.picture { TurnedPicture(picture: picture, turns: Int(page.pictureTurns), fill: true) } }
+                .frame(width: 52, height: 60)
+                .clipShape(.rect(cornerRadius: 10))
+                .overlay { ring(page.chosen) }
+                .overlay(alignment: .bottomLeading) {
+                    Text("\(page.number)").font(.caption2.weight(.bold).monospacedDigit()).foregroundStyle(.white)
+                        .frame(minWidth: 18, minHeight: 18).background(.black.opacity(0.75), in: .capsule).padding(3)
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if page.marked {
+                        Image(systemName: "pencil.tip").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                            .frame(width: 18, height: 18).background(.black.opacity(0.75), in: .circle).padding(3)
+                    }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if page.noEdges {
+                        Image(systemName: "exclamationmark").font(.system(size: 10, weight: .heavy)).foregroundStyle(.black)
+                            .frame(width: 18, height: 18).background(Palette.amber, in: .circle).padding(2)
+                    }
+                }
+                .contentShape(.rect(cornerRadius: 10))
+                .privacySensitive()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(page.label)
+        .accessibilityAddTraits(page.chosen ? .isSelected : [])
+        .accessibilityActions {
+            if earlier { Button(scan.moveEarlierLabel) { scan.moveEarlier(id: id) } }
+            if later { Button(scan.moveLaterLabel) { scan.moveLater(id: id) } }
+        }
+        // Only the page's id travels, and the places are read when it is dropped: one move, one Undo.
+        .draggable("page-\(id)")
+        .dropDestination(for: String.self) { dropped, _ in
+            guard let first = dropped.first, first.hasPrefix("page-"), let moved = Int32(first.dropFirst(5)) else { return false }
+            let from: Int32 = scan.numberOf(id: moved)
+            let to: Int32 = scan.numberOf(id: id)
+            guard from > 0, to > 0 else { return false }
+            scan.move(from: from - 1, to: to - 1)
+            return true
+        }
+    }
+}
+
+// MARK: - The tools
+
+/// The tools under the strip. A grey one is still tapped: it says why it cannot be used.
+private struct ToolRow: View {
+    let box: CameraBox
+    @Binding var toast: String?
+
+    var body: some View {
+        let _ = box.scanWatch.tick
+        let scan = box.camera.scan
+        let tools: [IosScanTool] = scan.tools
+        HStack(spacing: 2) {
+            ForEach(tools, id: \.kind) { tool in button(scan, tool) }
+        }
+        .padding(.horizontal, 8)
+    }
+
+    private func button(_ scan: IosScan, _ tool: IosScanTool) -> some View {
+        let color: Color = !tool.enabled ? Color.white.opacity(0.35) : (tool.chosen ? Palette.emberFill : Color.white)
+        let state: String = !tool.enabled ? "Not available" : (tool.marked ? "Has marks" : "")
+        return Button {
+            if let words = scan.tapTool(kind: tool.kind) { toast = words }
+        } label: {
+            VStack(spacing: 4) {
+                Image(systemName: symbol(Int(tool.kind))).font(.system(size: 20, weight: .medium)).frame(height: 24)
+                    .overlay(alignment: .topTrailing) {
+                        if tool.marked { Circle().fill(Palette.emberFill).frame(width: 7, height: 7).offset(x: 6, y: -2) }
+                    }
+                Text(tool.name).font(.caption2.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .foregroundStyle(color)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .background(tool.chosen ? Color.white.opacity(0.16) : Color.clear, in: .rect(cornerRadius: 14))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(tool.spoken)
+        .accessibilityValue(state)
+        .accessibilityAddTraits(tool.chosen ? .isSelected : [])
+    }
+
+    private func symbol(_ kind: Int) -> String {
+        switch kind {
+        case 0: return "crop"
+        case 1: return "slider.horizontal.3"
+        case 2: return "arrow.clockwise"
+        case 3: return "pencil.tip"
+        case 4: return "camera"
+        default: return "trash"
+        }
+    }
+}
+
+/// A tool under Mark Up's page: a symbol with its name below.
 struct ScanTool: View {
     let name: String, symbol: String, on: Bool
     let action: () -> Void
@@ -259,20 +486,23 @@ struct ScanTool: View {
     }
 }
 
-/// The page as it will be saved.
+/// The page as it will be saved. It takes plain values: a view that held the scanner itself would not be drawn again.
 private struct LookPicture: View {
-    let scan: IosScan
+    let picture: UIImage?
+    let turns: Int
+    let waits: Bool
 
     var body: some View {
         ZStack {
-            if let picture = scan.result {
-                Image(uiImage: picture).resizable().scaledToFit()
-                    .clipShape(.rect(cornerRadius: 6)).shadow(radius: 4)
+            if let picture {
+                TurnedPicture(picture: picture, turns: turns)
                     .privacySensitive()
+                    .accessibilityElement()
                     .accessibilityLabel("The page as it will be saved")
             }
-            if scan.resultBusy || scan.result == nil { ProgressView().controlSize(.large) }
+            if waits { ProgressView().controlSize(.large) }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -284,31 +514,33 @@ private struct LookStrip: View {
         let _ = box.scanWatch.tick
         let scan = box.camera.scan
         ScrollView(.horizontal) {
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .top, spacing: 6) {
                 ForEach(Array(scan.lookNames.enumerated()), id: \.offset) { i, name in
                     Watched(box.scanWatch) { look(scan, i, name) }
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 12)
         }
         .scrollIndicators(.hidden)
         .fixedSize(horizontal: false, vertical: true)
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .onAppear { scan.requestLooks() }
         .onChange(of: scan.looksState) { _, _ in scan.requestLooks() }
     }
 
     private func look(_ scan: IosScan, _ i: Int, _ name: String) -> some View {
         let chosen = Int(scan.lookIndex) == i
+        let picture = scan.lookPicture(index: Int32(i))
+        let turns = Int(scan.lookPictureTurns)
         return Button { scan.chooseLook(index: Int32(i)) } label: {
             VStack(spacing: 4) {
-                Color(.secondarySystemFill)
-                    .overlay { if let picture = scan.lookPicture(index: Int32(i)) { Image(uiImage: picture).resizable().scaledToFill() } }
+                Color.white.opacity(0.1)
+                    .overlay { if let picture { TurnedPicture(picture: picture, turns: turns, fill: true) } }
                     .frame(width: 56, height: 68).clipShape(.rect(cornerRadius: 10))
                     .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(chosen ? Palette.ember : .clear, lineWidth: 3) }
                     .privacySensitive()
-                Text(name).font(.caption.weight(chosen ? .semibold : .regular)).foregroundStyle(Color.primary).fixedSize()
-                if chosen && scan.lookPicked { Text(scan.pickedLabel).font(.caption2).foregroundStyle(Palette.muted) }
+                Text(name).font(.caption.weight(chosen ? .semibold : .regular)).foregroundStyle(chosen ? Color.white : Color.white.opacity(0.7)).fixedSize()
+                // Its room is kept, so the looks do not move when "Picked" comes or goes.
+                Text(chosen && scan.lookPicked ? scan.pickedLabel : " ").font(.caption2).foregroundStyle(Palette.muted)
             }
             .frame(minWidth: 64)
             .contentShape(.rect)
@@ -604,7 +836,7 @@ private struct SavePage: View {
         return ZStack {
             ForEach(Array(pages.enumerated().reversed()), id: \.element.id) { i, page in
                 Color(.secondarySystemFill)
-                    .overlay { if let picture = page.picture { Image(uiImage: picture).resizable().scaledToFill() } }
+                    .overlay { if let picture = page.picture { TurnedPicture(picture: picture, turns: Int(page.pictureTurns), fill: true) } }
                     .frame(width: 84, height: 112).clipShape(.rect(cornerRadius: 8)).shadow(radius: 3)
                     .rotationEffect(.degrees(Double(i) * 7), anchor: .bottomLeading)
             }

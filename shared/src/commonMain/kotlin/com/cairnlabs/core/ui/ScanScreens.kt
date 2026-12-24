@@ -1,5 +1,7 @@
 package com.cairnlabs.core.ui
 
+import com.cairnlabs.core.ui.ember.emberUi
+import com.cairnlabs.core.ui.ember.Ember
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntOffsetAsState
@@ -341,6 +343,18 @@ internal fun unturnedDelta(delta: Offset, turns: Int): Offset = when (turns and 
 }
 
 /** The board's dim outside the corners. */
+/** The page's outline, handles and loupe: Ember's coral (Android) or the old brand orange. */
+@Composable
+private fun scanAccent(): Color = if (emberUi()) Ember.colors.coral else Brand.Ember
+
+/** A chosen page, tool or look: Ember outlines it in the text colour; the old look in primary. */
+@Composable
+internal fun scanPick(): Color = if (emberUi()) Ember.colors.textPrimary else MaterialTheme.colorScheme.primary
+
+/** A busy ring: Ember draws progress in the text colour, never coral. */
+@Composable
+internal fun scanBusy(): Color = if (emberUi()) Ember.colors.textPrimary else MaterialTheme.colorScheme.primary
+
 private val OutsideDim = Color(0x99080605)
 
 /** The dark disc behind a page's number and the crop mark. */
@@ -371,7 +385,11 @@ fun ScanScreen(
         }
     }
     var newFolder by remember { mutableStateOf(false) }
+    // P36.16: in the new look the pages come in from the right over the camera (which stays where it is). The scanner
+    // is never pictured (A1), so on the way out nothing moves: it is gone in one frame.
+    val arrives = if (emberUi()) SlideFrom.RIGHT else SlideFrom.NONE
     DarkChrome {
+      StepSlide(arrives) {
         Box(
             Modifier
                 .fillMaxSize()
@@ -382,10 +400,18 @@ fun ScanScreen(
         ) {
             // Each step comes in 24 dp from the right, from the left going back; the one before is gone at once (P22 B10).
             val trail = remember { ScanStepTrail() }
-            val from = remember(model.step) { scanSlide(trail.last, model.step).also { trail.last = model.step } }
-            key(model.step) {
-                StepSlide(from) {
-                    when (model.step) {
+            // P36.9: in the one window Mark up is a tool of the editor, not a page of its own.
+            val one = model.oneWindow && (model.step == ScanStep.EDIT || model.step == ScanStep.MARKUP)
+            val step = if (one) ScanStep.EDIT else model.step
+            val from = remember(step) { scanSlide(trail.last, step).also { trail.last = step } }
+            key(step) {
+                // P36.16: the new look's page starts partly in its place, as the one before is gone at once.
+                val arrival = if (emberUi()) Modifier.fillMaxSize().then(pageArrival(from)) else null
+                val slide: @Composable (@Composable () -> Unit) -> Unit = { shown ->
+                    if (arrival != null) Box(arrival) { shown() } else StepSlide(from) { shown() }
+                }
+                slide {
+                    if (one) ScanEditorWindow(model, onBack = up) else when (model.step) {
                         ScanStep.CAMERA -> Unit
                         ScanStep.PAGES -> PagesStep(model, onBack = up)
                         ScanStep.EDIT -> EditStep(model, onBack = up)
@@ -397,6 +423,7 @@ fun ScanScreen(
                 }
             }
         }
+      }
     }
 
     // Dialogs follow the phone's theme, as those opened from the viewer's dark bars do (DESIGN.md).
@@ -455,7 +482,7 @@ internal fun ScanHeader(title: String, subtitle: String?, onBack: () -> Unit, tr
     ) {
         VaultIconButton(onClick = onBack) { Icon(VaultIcons.ArrowBack, contentDescription = "Back", tint = scheme.onSurface) }
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.headlineSmall, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, style = if (emberUi()) Ember.type.screenTitle else MaterialTheme.typography.headlineSmall, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) {
                 Text(subtitle, style = MaterialTheme.typography.bodySmall.tabular(), color = scheme.onSurfaceVariant)
             }
@@ -491,11 +518,11 @@ internal fun PagePicture(image: ScanImage?, modifier: Modifier = Modifier, shade
 }
 
 /** The small picture a page is shown by: as it will be saved once drawn, the shot until then. Never the full page. */
-private fun ScanPage.small(): ScanImage? = cover ?: thumbnail
+internal fun ScanPage.small(): ScanImage? = cover ?: thumbnail
 
 /** Draws the covers that are out of date, while a page that shows them is open. */
 @Composable
-private fun KeepCovers(model: ScanModel) {
+internal fun KeepCovers(model: ScanModel) {
     val wanted = model.session.pages.map { it.id to it.key }
     LaunchedEffect(model, wanted) { model.requestCovers() }
 }
@@ -716,7 +743,7 @@ private fun PageCard(
             }
             .clip(CardShape)
             .background(scheme.surfaceContainer)
-            .border(if (lifted) 2.dp else 1.dp, if (lifted) scheme.primary else scheme.outlineVariant, CardShape)
+            .border(if (lifted) 2.dp else 1.dp, if (lifted) scanPick() else scheme.outlineVariant, CardShape)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics {
                 contentDescription = pageCardDescription(number, page.marks.isNotEmpty())
@@ -736,7 +763,7 @@ private fun PageCard(
                 Text("$number", color = Color.White, style = MaterialTheme.typography.labelMedium.tabular())
                 // Spec S2: a page with black-out boxes or a signature shows a small pen beside its number.
                 if (page.marks.isNotEmpty()) {
-                    Icon(VaultIcons.PenBadge, contentDescription = null, tint = Brand.Ember, modifier = Modifier.padding(start = 4.dp).size(14.dp))
+                    Icon(VaultIcons.PenBadge, contentDescription = null, tint = scanAccent(), modifier = Modifier.padding(start = 4.dp).size(14.dp))
                 }
             }
         }
@@ -771,7 +798,7 @@ private fun AddPageCard(onClick: () -> Unit, modifier: Modifier) {
         verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
     ) {
         Box(Modifier.size(48.dp).background(scheme.surfaceContainerHighest, CircleShape), contentAlignment = Alignment.Center) {
-            Icon(VaultIcons.Add, contentDescription = null, tint = scheme.primary)
+            Icon(VaultIcons.Add, contentDescription = null, tint = scanPick())
         }
         Text("Add a page", style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
     }
@@ -826,7 +853,7 @@ private fun EditStep(model: ScanModel, onBack: () -> Unit) {
                             modifier = Modifier.padding(32.dp),
                         )
                     } else {
-                        BusyRing(color = scheme.primary)
+                        BusyRing(color = scanBusy())
                     }
                 }
                 return@Column
@@ -922,7 +949,7 @@ private fun EditTools(model: ScanModel, page: ScanPage, view: ScanView, onToast:
             Column(Modifier.widthIn(max = ALL_PAGES_WIDTH).heightIn(min = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 VaultTextButton(onClick = model::setCleanUpForAll, modifier = Modifier.heightIn(min = 48.dp)) {
                     CappedText(BAR_FONT_SCALE) {
-                        Text(USE_FOR_ALL_PAGES, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center, color = scheme.primary)
+                        Text(USE_FOR_ALL_PAGES, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center, color = scanPick())
                     }
                 }
             }
@@ -987,7 +1014,7 @@ internal fun ToolButton(
                 .pressScale(enabled)
                 .clip(CircleShape)
                 .background(scheme.surfaceContainer)
-                .border(if (selected) 2.dp else 1.dp, if (selected) scheme.primary else scheme.outlineVariant, CircleShape)
+                .border(if (selected) 2.dp else 1.dp, if (selected) scanPick() else scheme.outlineVariant, CircleShape)
                 .combinedClickable(enabled = enabled, role = Role.Button, onClick = onClick, onLongClick = onLongClick)
                 .semantics {
                     contentDescription = description
@@ -995,10 +1022,10 @@ internal fun ToolButton(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription = null, tint = if (selected) scheme.primary else scheme.onSurface, modifier = Modifier.size(22.dp))
+            Icon(icon, contentDescription = null, tint = if (selected) scanPick() else scheme.onSurface, modifier = Modifier.size(22.dp))
             if (marked) {
                 Icon(
-                    VaultIcons.PenBadge, contentDescription = null, tint = scheme.primary,
+                    VaultIcons.PenBadge, contentDescription = null, tint = scanAccent(),
                     modifier = Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp).size(14.dp),
                 )
             }
@@ -1043,32 +1070,42 @@ internal const val LOOK_PICKED = "Picked"
 
 /** The page in each of the five looks, as small pictures with their words; the one in use is ringed. */
 @Composable
-private fun LookRow(model: ScanModel, page: ScanPage) {
+internal fun LookRow(model: ScanModel, page: ScanPage) {
     val scheme = MaterialTheme.colorScheme
-    LaunchedEffect(page.id, page.quad) { model.requestLooks() }
+    LaunchedEffect(page.id, page.quad, page.marks) { model.requestLooks() }
+    // P36.16: in the new look the small pictures turn with the page until the new ones are drawn.
+    val spin = if (emberUi()) rememberTurnSpin(page.turns, page.id) else null
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
         val tile = lookTileSize(maxWidth.value + 32f).dp
         Row(horizontalArrangement = Arrangement.spacedBy(lookTileGap(maxWidth.value + 32f).dp)) {
             for (look in CleanUp.entries) {
-                val on = page.cleanUp == look
+                // P36.9: with "All" selected a look is the one in use only when every page has it.
+                val on = if (model.allPages) model.session.pages.all { it.cleanUp == look } else page.cleanUp == look
+                val picked = page.picked && !model.allPages
                 val shape = RoundedCornerShape(12.dp)
                 Column(
                     Modifier
                         .width(tile)
                         .pressScale()
                         .selectable(selected = on, role = Role.RadioButton) { model.setCleanUp(look) }
-                        .semantics { contentDescription = if (on && page.picked) "${look.label}, picked for you" else look.label },
+                        .semantics { contentDescription = if (on && picked) "${look.label}, picked for you" else look.label },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
+                    // P36.16: the new look never shows a small picture that is not the page as it now is.
+                    val small = model.looks[look]?.takeIf { spin == null || model.looksStillRight(page) }
                     PagePicture(
-                        model.looks[look],
+                        small,
                         Modifier
                             .size(tile)
                             .clip(shape)
                             .background(scheme.surfaceContainer)
-                            .border(2.dp, if (on) scheme.primary else Color.Transparent, shape)
-                            .padding(4.dp),
+                            .border(2.dp, if (on) scanPick() else Color.Transparent, shape)
+                            .padding(4.dp)
+                            .then(
+                                small?.takeIf { spin != null }
+                                    ?.let { Modifier.turnedPicture(spin!!, model.looksTurns, it.width, it.height) } ?: Modifier,
+                            ),
                     )
                     // Five to a row: with large text the words stop growing where they would no longer fit.
                     // P34.6: under 344 dp they do not grow at all, so "Original" is whole.
@@ -1086,7 +1123,7 @@ private fun LookRow(model: ScanModel, page: ScanPage) {
                             style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
                             color = scheme.primary,
                             maxLines = 1,
-                            modifier = Modifier.alpha(if (on && page.picked) 1f else 0f),
+                            modifier = Modifier.alpha(if (on && picked) 1f else 0f),
                         )
                     }
                 }
@@ -1099,8 +1136,12 @@ internal const val USE_FOR_ALL_PAGES = "Use for all pages"
 
 /** The page as it will be saved, with its look on. */
 @Composable
-private fun ResultView(model: ScanModel, page: ScanPage, modifier: Modifier) {
+internal fun ResultView(model: ScanModel, page: ScanPage, modifier: Modifier) {
     LaunchedEffect(page.id, page.quad, page.cleanUp, page.marks) { model.requestPreview() }
+    if (emberUi()) {
+        TurningResult(model, page, modifier)
+        return
+    }
     Box(modifier, contentAlignment = Alignment.Center) {
         val shown = model.preview
         if (shown != null) {
@@ -1112,8 +1153,40 @@ private fun ResultView(model: ScanModel, page: ScanPage, modifier: Modifier) {
                 modifier = Modifier.fillMaxSize(),
             )
         }
-        if (model.previewing || shown == null) BusyRing(color = MaterialTheme.colorScheme.primary)
+        if (model.previewing || shown == null) BusyRing(color = scanBusy())
     }
+}
+
+/**
+ * P36.16: the new look's [ResultView]. A turn turns the picture already there, and the new drawing takes its place
+ * unseen, with no ring. Under it lies the small picture of the page exactly as it now is (marks included), shown while
+ * the large one is not there; a ring only when there is neither, or the look itself is being drawn again.
+ */
+@Composable
+private fun TurningResult(model: ScanModel, page: ScanPage, modifier: Modifier) {
+    val spin = rememberTurnSpin(page.turns, page.id)
+    Box(modifier, contentAlignment = Alignment.Center) {
+        val shown = model.preview?.takeIf { model.previewHasMarksOf(page) }
+        val cover = page.cover?.takeIf { page.coverKey == page.key }
+        if (cover != null) {
+            TurnedImage(cover, spin, page.coverTurns, if (shown == null) "The page as it will be saved" else null)
+        }
+        if (shown != null) TurnedImage(shown, spin, model.previewTurns, "The page as it will be saved")
+        if ((shown == null && cover == null) || (shown != null && model.previewing && model.previewLook != page.cleanUp)) {
+            BusyRing(color = scanBusy())
+        }
+    }
+}
+
+@Composable
+private fun TurnedImage(image: ScanImage, spin: TurnSpin, turns: Int, description: String?) {
+    val bitmap = remember(image) { image.toImageBitmap() }
+    Image(
+        bitmap,
+        contentDescription = description,
+        contentScale = ContentScale.Fit,
+        modifier = Modifier.fillMaxSize().turnedPicture(spin, turns, image.width, image.height),
+    )
 }
 
 /**
@@ -1123,7 +1196,8 @@ private fun ResultView(model: ScanModel, page: ScanPage, modifier: Modifier) {
  * ringed in Ember, filled while held.
  */
 @Composable
-private fun CornerEditor(model: ScanModel, page: ScanPage, modifier: Modifier, reveal: Float = 1f) {
+internal fun CornerEditor(model: ScanModel, page: ScanPage, modifier: Modifier, reveal: Float = 1f) {
+    val accent = scanAccent()
     val image = remember(page.image) { page.image.toImageBitmap() }
     val iw = page.image.width
     val ih = page.image.height
@@ -1173,7 +1247,7 @@ private fun CornerEditor(model: ScanModel, page: ScanPage, modifier: Modifier, r
                 addPath(outline)
             }
             drawPath(outside, OutsideDim)
-            drawPath(outline, Brand.Ember, style = Stroke(width = 2.5.dp.toPx()))
+            drawPath(outline, accent, style = Stroke(width = 2.5.dp.toPx()))
         }
 
         val hit = 56.dp
@@ -1194,18 +1268,31 @@ private fun CornerEditor(model: ScanModel, page: ScanPage, modifier: Modifier, r
                     .pointerInput(page.id, e, scale, turns) {
                         var start = quadNow.value
                         var total = Offset.Zero
-                        detectDragGestures(
-                            onDragStart = {
-                                start = quadNow.value
-                                total = Offset.Zero
-                                active = EDGE_BASE + e
-                            },
-                            onDragEnd = { active = null },
-                            onDragCancel = { active = null },
-                        ) { change, drag ->
-                            change.consume()
-                            total += unturnedDelta(drag, turns)
-                            model.dragEdge(e, start, total.x / scale, total.y / scale)
+                        var down = false
+                        fun lift() {
+                            if (!down) return
+                            down = false
+                            active = null
+                            model.endDrag()
+                        }
+                        try {
+                            detectDragGestures(
+                                onDragStart = {
+                                    start = quadNow.value
+                                    total = Offset.Zero
+                                    down = true
+                                    active = EDGE_BASE + e
+                                    model.startDrag()
+                                },
+                                onDragEnd = { lift() },
+                                onDragCancel = { lift() },
+                            ) { change, drag ->
+                                change.consume()
+                                total += unturnedDelta(drag, turns)
+                                model.dragEdge(e, start, total.x / scale, total.y / scale)
+                            }
+                        } finally {
+                            lift()
                         }
                     }
                     .semantics { contentDescription = edgeName(e) },
@@ -1217,8 +1304,8 @@ private fun CornerEditor(model: ScanModel, page: ScanPage, modifier: Modifier, r
                         val topLeft = Offset(center.x - halfLength, center.y - halfThick)
                         val pill = Size(halfLength * 2f, halfThick * 2f)
                         val round = CornerRadius(halfThick)
-                        drawRoundRect(if (held) Brand.Ember else Color.White, topLeft, pill, round)
-                        drawRoundRect(Brand.Ember, topLeft, pill, round, style = Stroke(width = 2.5.dp.toPx()))
+                        drawRoundRect(if (held) accent else Color.White, topLeft, pill, round)
+                        drawRoundRect(accent, topLeft, pill, round, style = Stroke(width = 2.5.dp.toPx()))
                     }
                 }
             }
@@ -1235,27 +1322,40 @@ private fun CornerEditor(model: ScanModel, page: ScanPage, modifier: Modifier, r
                     .pointerInput(page.id, i, scale, turns) {
                         var start = Offset.Zero
                         var total = Offset.Zero
-                        detectDragGestures(
-                            onDragStart = {
-                                val p = quadNow.value.corner(i)
-                                start = Offset(p.x, p.y)
-                                total = Offset.Zero
-                                active = i
-                            },
-                            onDragEnd = { active = null },
-                            onDragCancel = { active = null },
-                        ) { change, drag ->
-                            change.consume()
-                            total += unturnedDelta(drag, turns)
-                            model.dragCorner(i, start.x + total.x / scale, start.y + total.y / scale)
+                        var down = false
+                        fun lift() {
+                            if (!down) return
+                            down = false
+                            active = null
+                            model.endDrag()
+                        }
+                        try {
+                            detectDragGestures(
+                                onDragStart = {
+                                    val p = quadNow.value.corner(i)
+                                    start = Offset(p.x, p.y)
+                                    total = Offset.Zero
+                                    down = true
+                                    active = i
+                                    model.startDrag()
+                                },
+                                onDragEnd = { lift() },
+                                onDragCancel = { lift() },
+                            ) { change, drag ->
+                                change.consume()
+                                total += unturnedDelta(drag, turns)
+                                model.dragCorner(i, start.x + total.x / scale, start.y + total.y / scale)
+                            }
+                        } finally {
+                            lift()
                         }
                     }
                     .semantics { contentDescription = cornerName(i) },
             ) {
                 Canvas(Modifier.fillMaxSize()) {
                     val r = 10.dp.toPx() * grow
-                    drawCircle(if (held) Brand.Ember else Color.White, radius = r)
-                    drawCircle(Brand.Ember, radius = r, style = Stroke(width = 3.dp.toPx()))
+                    drawCircle(if (held) accent else Color.White, radius = r)
+                    drawCircle(accent, radius = r, style = Stroke(width = 3.dp.toPx()))
                 }
             }
         }
@@ -1296,6 +1396,7 @@ private const val LOUPE_CLEARANCE_DP = 12
  */
 @Composable
 private fun Magnifier(image: ImageBitmap, focus: ScanPoint, anchor: Offset, centreX: Float, scale: Float, iw: Int, ih: Int, turns: Int, containerWidth: Float) {
+    val accent = scanAccent()
     val density = LocalDensity.current
     val diameter = LOUPE_DIAMETER_DP.dp
     val diameterPx = with(density) { diameter.toPx() }
@@ -1314,7 +1415,7 @@ private fun Magnifier(image: ImageBitmap, focus: ScanPoint, anchor: Offset, cent
             .size(diameter)
             .clip(CircleShape)
             .background(Color.Black)
-            .border(2.dp, Brand.Ember, CircleShape),
+            .border(2.dp, accent, CircleShape),
     ) {
         val s = side.roundToInt().coerceAtLeast(1)
         rotate(90f * turns) {
@@ -1327,7 +1428,7 @@ private fun Magnifier(image: ImageBitmap, focus: ScanPoint, anchor: Offset, cent
             val cx = (corner.x - origin.x) / side * size.width
             val cy = (corner.y - origin.y) / side * size.height
             val arm = 10.dp.toPx()
-            val line = Brand.Ember
+            val line = accent
             drawLine(line, Offset(cx - arm, cy), Offset(cx + arm, cy), strokeWidth = 1.5.dp.toPx())
             drawLine(line, Offset(cx, cy - arm), Offset(cx, cy + arm), strokeWidth = 1.5.dp.toPx())
         }
@@ -1577,9 +1678,16 @@ private fun NameField(model: ScanModel) {
 private fun SealingStep(model: ScanModel) {
     StepColumn(centerVertically = true) {
         Box(Modifier.size(120.dp), contentAlignment = Alignment.Center) {
-            BusyRing(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.primary)
-            Box(Modifier.size(80.dp).background(Brand.Gradient, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(VaultIcons.Lock, contentDescription = null, tint = Brand.OnEmber, modifier = Modifier.size(36.dp))
+            BusyRing(Modifier.fillMaxSize(), color = scanBusy())
+            // Ember (Android): the sealing lock on a plain coral circle, the one create colour; else the brand gradient.
+            val ember = emberUi()
+            Box(
+                Modifier.size(80.dp).then(
+                    if (ember) Modifier.background(Ember.colors.coral, CircleShape) else Modifier.background(Brand.Gradient, CircleShape),
+                ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(VaultIcons.Lock, contentDescription = null, tint = if (ember) Ember.colors.onCoral else Brand.OnEmber, modifier = Modifier.size(36.dp))
             }
         }
         Spacer(Modifier.height(28.dp))
@@ -1720,6 +1828,7 @@ internal fun cardWords(card: CardStep?): String = when (card) {
  */
 @Composable
 internal fun BoxScope.ScanViewfinder(scan: ScanModel, camera: com.cairnlabs.core.camera.CameraModel, cue: ScanCue, cover: PreviewCover) {
+    val accent = scanAccent()
     val pages = scan.session.pages
     val newest = pages.maxOfOrNull { it.id } ?: 0
     var seen by remember(scan.session) { mutableStateOf(newest) }
@@ -1776,8 +1885,8 @@ internal fun BoxScope.ScanViewfinder(scan: ScanModel, camera: com.cairnlabs.core
             }
             // The dim stays on this box as before; the line and dots go on to the page's corners under the zoom row.
             clipRect { drawPath(outside, OutsideDim) }
-            drawPath(page, Brand.Ember, style = Stroke(width = 2.dp.toPx(), join = StrokeJoin.Round))
-            for (p in listOf(a, b, c, d)) drawCircle(Brand.Ember, radius = 3.dp.toPx(), center = p)
+            drawPath(page, accent, style = Stroke(width = 2.dp.toPx(), join = StrokeJoin.Round))
+            for (p in listOf(a, b, c, d)) drawCircle(accent, radius = 3.dp.toPx(), center = p)
         } else if (card != null) {
             // Spec S1: a card-shaped guide in the middle, instead of the corner marks.
             val width = size.width * 0.84f
@@ -1828,14 +1937,14 @@ internal fun BoxScope.ScanViewfinder(scan: ScanModel, camera: com.cairnlabs.core
             .align(Alignment.TopCenter)
             .onSizeChanged { pillBottom = it.height }
             .padding(top = 22.dp, start = 16.dp, end = 16.dp)
-            .background(Color(0xB814100E), RoundedCornerShape(20.dp))
+            .background(if (emberUi()) EmberCameraGlass else Color(0xB814100E), RoundedCornerShape(20.dp))
             .heightIn(min = 36.dp)
             .padding(horizontal = 14.dp, vertical = 8.dp)
             .semantics { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(Modifier.size(8.dp).background(if (added != null || outline != null) Brand.Ember else Brand.Muted, CircleShape))
+        Box(Modifier.size(8.dp).background(if (added != null || outline != null) accent else Brand.Muted, CircleShape))
         // It wraps to two lines at most, with large text too (spec S1, 360 x 640).
         Text(
             words,
@@ -1954,11 +2063,11 @@ internal fun ScanStack(scan: ScanModel, modifier: Modifier = Modifier) {
                     .widthIn(min = 26.dp)
                     .border(3.dp, Color.Black, CircleShape)
                     .padding(2.dp)
-                    .background(Brand.Gradient, CircleShape)
+                    .then(if (emberUi()) Modifier.background(Ember.colors.coral, CircleShape) else Modifier.background(Brand.Gradient, CircleShape))
                     .padding(horizontal = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("$count", style = MaterialTheme.typography.labelMedium.tabular(), color = Brand.OnEmber)
+                Text("$count", style = MaterialTheme.typography.labelMedium.tabular(), color = if (emberUi()) Ember.colors.onCoral else Brand.OnEmber)
             }
         }
         // P32.3: more photos from the gallery, on the corner facing the count; a 48 dp touch around a 28 dp disc.
@@ -1997,8 +2106,9 @@ internal fun ScanDoneButton(pages: Int, enabled: Boolean, arrow: Boolean = true,
         onClick = onClick,
         enabled = enabled,
         colors = ButtonDefaults.filledTonalButtonColors(
-            containerColor = Brand.Ember,
-            contentColor = Brand.OnEmber,
+            // Ember (Android): the camera's one primary action, inverse of its black canvas (white with black words).
+            containerColor = if (emberUi()) Ember.colors.inverse else Brand.Ember,
+            contentColor = if (emberUi()) Ember.colors.onInverse else Brand.OnEmber,
             disabledContainerColor = Color.White.copy(alpha = 0.15f),
             disabledContentColor = Color.White.copy(alpha = 0.4f),
         ),

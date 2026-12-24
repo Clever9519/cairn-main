@@ -22,6 +22,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 import com.cairnlabs.core.engine.v2.activeSync
 import com.cairnlabs.core.engine.v2.RepairResultV2
@@ -44,8 +45,15 @@ import com.cairnlabs.core.ui.VaultDialog
 import com.cairnlabs.core.ui.ViewerScreen
 import com.cairnlabs.core.ui.BusyRing
 import com.cairnlabs.core.ui.arriveZoom
+import com.cairnlabs.core.ui.ember.emberBesideRail
+import com.cairnlabs.core.ui.ember.emberDarkPanel
+import com.cairnlabs.core.ui.ember.emberPageSide
+import com.cairnlabs.core.ui.ember.emberRetractFrom
+import com.cairnlabs.core.ui.ember.emberReveal
+import com.cairnlabs.core.ui.ember.emberUnder
 import com.cairnlabs.core.ui.theme.VaultTheme
 import com.cairnlabs.core.unlock.RepairReason
+import kotlinx.coroutines.launch
 
 /**
  * The name shown to the user. Kept in commonMain so the Android app and a future
@@ -81,11 +89,13 @@ fun VaultApp(
     val shuffleKeypad = remember(host) { { host.settings().shuffleKeypad } }
     // P33.7: the navigation, what a lock clears and what follows an unlock, in one shared model (AppNav.kt).
     val app = remember(host, nav) { nav ?: AppNav(AppNavHost.forHost(host)) }
+    val window = remember { com.cairnlabs.core.ui.ember.EmberWindow() }
     androidx.compose.runtime.CompositionLocalProvider(
         com.cairnlabs.core.ui.LocalShuffleKeypad provides shuffleKeypad,
         com.cairnlabs.core.ui.LocalPro provides host.proPaywall,
         // P27.7 (S4): the trial's last day and "Pro features are now off", as cards on Photos; memory only, cleared by a lock.
         com.cairnlabs.core.ui.LocalProCards provides app.proCards,
+        com.cairnlabs.core.ui.ember.LocalEmberWindow provides window,
     ) {
         VaultAppContent(host, app, drawnElsewhere, tabsElsewhere)
     }
@@ -101,25 +111,46 @@ private fun VaultAppContent(host: AppHost, app: AppNav, drawnElsewhere: Set<AppS
     val autoBackup = remember(app.version) {
         if (host.isUnlocked()) host.openVault()?.let { host.newAutoBackup(it) } else null
     }
+    // P36.4: every picture a moving page leaves behind (Ember). A lock takes them all inside the lock itself, before
+    // anything is drawn again.
+    val pictures = remember { com.cairnlabs.core.ui.ember.EmberPictures() }
+    // P36.14: the Lock button beside an open note covers the app, saves the note, then locks.
+    val lockScope = androidx.compose.runtime.rememberCoroutineScope()
+    val lockBeside = remember(host) {
+        com.cairnlabs.core.ui.LockBeside(host::lockNow) { ms, then -> lockScope.launch { kotlinx.coroutines.delay(ms); then() } }
+    }
     // A lock clears the model's notice, cards, pages and questions (AppNav.locked), in the frame it is seen.
     DisposableEffect(app) {
-        val remove = app.attach()
+        val remove = app.attach {
+            pictures.locked()
+            lockBeside.locked()
+        }
         onDispose { remove() }
     }
 
+    // Ember (Android only): the person's Light / Dark / System choice; null elsewhere, which follows the phone.
+    val appearance = com.cairnlabs.core.ui.ember.rememberAppearance(host)
+
     // Bar icons follow the theme, except over the camera and viewer, which are always dark (P8.2).
-    val dark = isSystemInDarkTheme()
+    val dark = isSystemInDarkTheme().let { phone -> appearance?.dark(phone) ?: phone }
     var darkOverlay by remember { mutableStateOf(false) }
     // Phase 31: the welcome's Ember and cream grounds take dark bar icons in either theme.
     var welcomeUp by remember { mutableStateOf(false) }
     val lightBars = welcomeUp || (!dark && !darkOverlay)
     SideEffect { host.setLightSystemBars(lightBars) }
 
+    com.cairnlabs.core.ui.ember.EmberRoot(appearance) {
     VaultTheme(dark = dark, font = host.brandFont) {
         // safeDrawingPadding: the app draws edge to edge, so keep clear of the bars and cutout.
-        Surface(modifier = Modifier.fillMaxSize()) {
+        val window = com.cairnlabs.core.ui.ember.LocalEmberWindow.current
+        Surface(modifier = Modifier.fillMaxSize().onSizeChanged { window?.width = it.width }) {
             val content = Modifier.safeDrawingPadding()
             val screen = app.screen // reads app.version, so a lock or an unlock re-runs the choice
+            // P36.14: nothing else is drawn, the questions below included, from the tap on Lock until the vault has locked.
+            if (lockBeside.up && host.isUnlocked()) {
+                com.cairnlabs.core.ui.LockCover(host)
+                return@Surface
+            }
             // P33.9: a screen the iPhone draws in SwiftUI is not drawn here too (its flow would be made twice).
             if (screen !in drawnElsewhere) when (screen) {
                 AppScreen.UPGRADE -> {
@@ -141,7 +172,7 @@ private fun VaultAppContent(host: AppHost, app: AppNav, drawnElsewhere: Set<AppS
                     unlockKind = host.unlockKind(),
                 )
                 // P22.5 (B5): the gallery arrives whole after an unlock, the first frame only; it waits for nothing.
-                AppScreen.HOME -> com.cairnlabs.core.ui.UnlockArrival { FingerprintScope(host) { TimerScope(host, onSwept = { n -> app.notice = com.cairnlabs.core.gallery.Timers.withSwept(app.homeNotice, n) }) { com.cairnlabs.core.ui.GlassScope {
+                AppScreen.HOME -> com.cairnlabs.core.ui.UnlockArrival { com.cairnlabs.core.ui.ember.EmberPicturesScope(pictures, host.openVault()) { FingerprintScope(host) { TimerScope(host, onSwept = { n -> app.notice = com.cairnlabs.core.gallery.Timers.withSwept(app.homeNotice, n) }) { com.cairnlabs.core.ui.GlassScope { androidx.compose.runtime.CompositionLocalProvider(com.cairnlabs.core.ui.LocalLockBeside provides lockBeside) {
                 // P31.9: right after setup made the vault, straight to the camera (not over a share waiting to be
                 // saved); P23.3, P23.4: the Scan and Record shortcuts, refused while locked, open their tabs once unlocked.
                 LaunchedEffect(Unit) { app.homeAppeared() }
@@ -149,7 +180,42 @@ private fun VaultAppContent(host: AppHost, app: AppNav, drawnElsewhere: Set<AppS
                 val trail = remember { com.cairnlabs.core.ui.PageTrail() }
                 val slide = remember(page) { com.cairnlabs.core.ui.pageSlide(trail.last, page) }
                 SideEffect { trail.last = page }
-                androidx.compose.runtime.key(page) { com.cairnlabs.core.ui.PageSlide(slide) { when (page) {
+                // Ember (Android): the stage pushes both pages together, the one that was left as a picture only.
+                // P36.13: the same list also stands beside the pages it opens, in a wide window (listOnly).
+                val vaultSettings: @Composable (tabs: (@Composable (Modifier) -> Unit)?, pagesHeld: Boolean, listOnly: Boolean) -> Unit = { tabsBar, pagesHeld, listOnly ->
+                    Settings(
+                        host, Modifier,
+                        group = nav.group,
+                        onGroup = { page = Page.HOME; nav.group = it },
+                        tabs = tabsBar,
+                        pagesHeld = pagesHeld,
+                        onChangeSecret = { page = Page.CHANGE_SECRET },
+                        onBackup = { page = Page.AUTO_BACKUP },
+                        onStorage = app::openStorage,
+                        autoBackup = autoBackup,
+                        onAutoBackup = { page = Page.AUTO_BACKUP },
+                        decoyMayBeLost = app.decoyMayBeLost,
+                        onDecoy = app::openDecoy,
+                        onDuress = app::openDuress,
+                        onDisguise = { page = Page.DISGUISE },
+                        onHistory = { page = Page.HISTORY },
+                        onRecoveryWords = { app.openRecoveryWords(from = Page.HOME) },
+                        // P26.4 (M15): the tab's scroll outlives the pages its rows open.
+                        tabScrollState = nav.lists.vaultTab,
+                        listOnly = listOnly,
+                        openRow = if (listOnly) vaultRowOf(page) ?: nav.group else null,
+                    )
+                }
+                // P36.10: after the first camera, the proof, the shortcut and the price stand where the tabs will be. Nothing
+                // of them is ever a picture under a moving page, and a lock takes them in one frame (HomeNav.locked).
+                val start = nav.start
+                if (start != null) StartPagesHost(
+                    host, start,
+                    notice = app.homeNotice,
+                    onDismissNotice = app::dismissHomeNotice,
+                    onLightGround = { welcomeUp = it },
+                    onDone = app::startPagesDone,
+                ) else com.cairnlabs.core.ui.EmberPageStage(page) { androidx.compose.runtime.key(page) { com.cairnlabs.core.ui.PageSlide(slide) { BesideTheVault(nav, vaultSettings) { when (page) {
                     // The gallery draws edge to edge and keeps clear of the bars itself (P8.3).
                     Page.HOME -> Gallery(
                         // P16.5 final review: a share of only text is said here too, if it came while open.
@@ -161,28 +227,7 @@ private fun VaultAppContent(host: AppHost, app: AppNav, drawnElsewhere: Set<AppS
                         onCloseGroup = { nav.group = null },
                         // P21.3 (plan D3): the Vault tab, where Settings were. It is drawn inside the gallery, so moving
                         // between tabs never ends an import; the pages its rows open replace the gallery, as before.
-                        vaultTab = { tabsBar, pagesHeld ->
-                            Settings(
-                                host, Modifier,
-                                group = nav.group,
-                                onGroup = { nav.group = it },
-                                tabs = tabsBar,
-                                pagesHeld = pagesHeld,
-                                onChangeSecret = { page = Page.CHANGE_SECRET },
-                                onBackup = { page = Page.AUTO_BACKUP },
-                                onStorage = app::openStorage,
-                                autoBackup = autoBackup,
-                                onAutoBackup = { page = Page.AUTO_BACKUP },
-                                decoyMayBeLost = app.decoyMayBeLost,
-                                onDecoy = app::openDecoy,
-                                onDuress = app::openDuress,
-                                onDisguise = { page = Page.DISGUISE },
-                                onHistory = { page = Page.HISTORY },
-                                onRecoveryWords = { app.openRecoveryWords(from = Page.HOME) },
-                                // P26.4 (M15): the tab's scroll outlives the pages its rows open.
-                                tabScrollState = nav.lists.vaultTab,
-                            )
-                        },
+                        vaultTab = { tabsBar, pagesHeld -> vaultSettings(tabsBar, pagesHeld, false) },
                         onStorage = { app.notice = null; app.openStorage() },
                         onRecentlyDeleted = { app.notice = null; app.openRecentlyDeleted(from = Page.HOME) },
                         onBackUpNow = { app.notice = null; page = Page.AUTO_BACKUP },
@@ -190,7 +235,7 @@ private fun VaultAppContent(host: AppHost, app: AppNav, drawnElsewhere: Set<AppS
                         onSaveWords = { app.notice = null; app.openRecoveryWords(from = Page.HOME) },
                         autoBackup = autoBackup,
                         onDarkOverlay = { darkOverlay = it },
-                        onNotice = { app.notice = it },
+                        onNotice = { from, text -> if (app.lateNotices.showsNow(from, host.openVault()?.area, text)) app.notice = text },
                         phoneCameraExplained = app.phoneCameraExplained,
                         onPhoneCameraExplained = { app.phoneCameraExplained = true },
                         phoneVideoExplained = app.phoneVideoExplained,
@@ -201,7 +246,7 @@ private fun VaultAppContent(host: AppHost, app: AppNav, drawnElsewhere: Set<AppS
                         firstShotProof = nav.firstShotProof,
                         onFirstShotProofShown = { nav.firstShotProof = false },
                         firstCamera = nav.ready,
-                        onFirstCameraDone = app::firstCameraDone,
+                        onFirstCameraDone = { end -> app.firstCameraDone(end) { startPagesAfter(host, end) } },
                         lists = nav.lists,
                         tabsElsewhere = tabsElsewhere,
                     )
@@ -228,7 +273,7 @@ private fun VaultAppContent(host: AppHost, app: AppNav, drawnElsewhere: Set<AppS
                     Page.RECENTLY_DELETED -> RecentlyDeletedPage(host, Modifier, onBack = app::leaveRecentlyDeleted, onDarkOverlay = { darkOverlay = it })
                     Page.CHANGE_SECRET -> ChangeSecret(host, content, onDone = nav::leavePage)
                     Page.RECOVERY_WORDS -> RecoveryWords(host, content, onDone = app::leaveRecoveryWords)
-                } } } } } } }
+                } } } } } } } } } } }
                 // P17.3: another app's share while locked asks first (Save to vault, Unlock first, Cancel), in place of the unlock screen.
                 AppScreen.LOCKED_SHARE -> LockedShare(host, host.lockedShare!!, content)
                 AppScreen.REPAIR -> {
@@ -246,6 +291,7 @@ private fun VaultAppContent(host: AppHost, app: AppNav, drawnElsewhere: Set<AppS
                     onRepair = app::repair,
                     onErased = app::erased,
                     onUpgrade = app::upgrade,
+                    onLightGround = { welcomeUp = it },
                 )
                 AppScreen.RESTORE -> Restore(
                     host, content,
@@ -267,6 +313,11 @@ private fun VaultAppContent(host: AppHost, app: AppNav, drawnElsewhere: Set<AppS
             if (app.trialEndDue) {
                 com.cairnlabs.core.ui.ProSheet(com.cairnlabs.core.ui.ProReason.TrialEnded, app::trialEndAnswered)
             }
+            // P36.11: the day before the trial ends, one page, once (the unlock marked it as said). It waits as the sheet
+            // above does; a lock takes it, and [ProCards.clear] forgets it.
+            if (appearance != null && app.lastDayDue) {
+                com.cairnlabs.core.ui.TrialPage(ended = false, onDone = app.proCards::hideLastDay)
+            }
             // P24.5: after Open the app on a shortcut opened without Pro; as the trial-end sheet, after the other questions.
             if (app.captureProDue) {
                 com.cairnlabs.core.ui.ProSheet(com.cairnlabs.core.ui.ProReason.Feature(com.cairnlabs.core.pro.ProFeature.CAPTURE_WHILE_LOCKED), app::captureProAnswered)
@@ -278,6 +329,7 @@ private fun VaultAppContent(host: AppHost, app: AppNav, drawnElsewhere: Set<AppS
                 }
             }
         }
+    }
     }
 }
 
@@ -320,6 +372,43 @@ private fun TimerScope(host: AppHost, onSwept: (Int) -> Unit, content: @Composab
     }
     androidx.compose.runtime.CompositionLocalProvider(com.cairnlabs.core.ui.LocalTimerActions provides timers, content = content)
     if (timers != null) com.cairnlabs.core.ui.TimerDialogs(timers)
+}
+
+/**
+ * P36.13: the Vault's pages that open beside its list in a wide window. Those that take a PIN or the words, erase, or
+ * hold Back while they work have the whole window, as on a phone.
+ */
+internal val BESIDE_THE_VAULT = setOf(Page.STORAGE, Page.AUTO_BACKUP, Page.DRIVE_BACKUPS, Page.HISTORY, Page.DISGUISE)
+
+/** The row of the Vault's list that [page] was opened from; null: from a row inside a group. */
+internal fun vaultRowOf(page: Page): com.cairnlabs.core.ui.VaultGroup? = when (page) {
+    Page.STORAGE -> com.cairnlabs.core.ui.VaultGroup.STORAGE
+    Page.AUTO_BACKUP, Page.DRIVE_BACKUPS -> com.cairnlabs.core.ui.VaultGroup.BACKUP
+    else -> null
+}
+
+/**
+ * Around the unlocked app's page. In a wide window a page opened from the Vault tab ([BESIDE_THE_VAULT]) has the rail
+ * and the Vault's list ([vaultList], P36.13) beside it. The page keeps its one place in the composition either way, so
+ * a fold or a turn only makes it wider or narrower.
+ */
+@Composable
+private fun BesideTheVault(
+    nav: HomeNav,
+    vaultList: @Composable (tabs: (@Composable (Modifier) -> Unit)?, pagesHeld: Boolean, listOnly: Boolean) -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val panes = com.cairnlabs.core.ui.ember.emberPanes()
+    val beside = panes.side && nav.tab == com.cairnlabs.core.ui.VaultTab.VAULT && nav.page in BESIDE_THE_VAULT
+    Box(propagateMinConstraints = true) {
+        if (beside) Box(Modifier.fillMaxSize()) {
+            val tabs = remember { com.cairnlabs.core.ui.TabsState(com.cairnlabs.core.ui.VaultTab.VAULT) }
+            com.cairnlabs.core.ui.EmberRail(nav.tab, onSelect = { nav.leavePage(); nav.openTab(it) }, state = tabs)
+            Box(Modifier.emberBesideRail(panes, list = true)) { vaultList(null, false, true) }
+        }
+        Box(if (beside) Modifier.emberPageSide(panes) else Modifier, propagateMinConstraints = true) { content() }
+        if (beside) Box(Modifier.emberBesideRail(panes, list = false)) { com.cairnlabs.core.ui.EmberSideLine(Modifier.padding(start = panes.list ?: 0.dp)) }
+    }
 }
 
 /** Said once, in the parent's own Settings, after an unlock undid a decoy setup cut short (P15.1, spec §2). */
@@ -367,7 +456,8 @@ private fun Gallery(
     /** P23.6: for Get started's "Turn on automatic backup". */
     autoBackup: com.cairnlabs.core.backup.auto.AutoBackupModel? = null,
     onDarkOverlay: (Boolean) -> Unit,
-    onNotice: (String?) -> Unit,
+    /** What to say, with the area it is from (P36.14): it can come after the lock, when another vault may be open. */
+    onNotice: (from: Int, text: String?) -> Unit,
     phoneCameraExplained: Boolean,
     onPhoneCameraExplained: () -> Unit,
     phoneVideoExplained: Boolean,
@@ -391,49 +481,73 @@ private fun Gallery(
     val vault = host.openVault() ?: return
     // One set of models and screen state per open vault; a lock ends this screen and the vault wipes its thumbnails.
     val parts = remember(vault) { GalleryParts(host, vault) }
+    val from = vault.area
+    val say: (String?) -> Unit = { text -> onNotice(from, text) }
     parts.Lifecycle()
     parts.FirstActionEffects(firstAction, firstFolder, onFirstActionDone)
     val getStarted = parts.getStarted(tab, autoBackup, onSaveWords, onOpenAutoBackup)
-    val goTo: (com.cairnlabs.core.ui.VaultTab) -> Unit = {
-        onTab(it)
-        parts.refreshTab(it)
+    val panes = com.cairnlabs.core.ui.ember.emberPanes()
+    // P36.13: beside an open note or file the other tabs can be tapped, so it is saved and closed first.
+    val goTo: (com.cairnlabs.core.ui.VaultTab) -> Unit = { to ->
+        parts.besideFirst(panes.side) {
+            onTab(to)
+            parts.refreshTab(to)
+        }
     }
     // P21.35: kept here because each tab draws its own bar; the marker slides from the last tab's place.
     val tabsState = remember { com.cairnlabs.core.ui.TabsState(tab) }
     val tabsBar: @Composable (Modifier) -> Unit = { barModifier ->
-        com.cairnlabs.core.ui.VaultTabs(selected = tab, onSelect = goTo, state = tabsState, modifier = barModifier)
+        if (!panes.rail) com.cairnlabs.core.ui.VaultTabs(selected = tab, onSelect = goTo, state = tabsState, modifier = barModifier)
     }
     val alsoIn = parts.alsoIn(tab, goTo)
+    // P36.1: the first camera's note is about Photos, so the other tabs do not show it.
+    val tabNotice = noticeOn(tab, notice)
     // P26.4 (H9): every tab's ⋮ ends with "Settings", which opens the Vault tab.
     val openSettings: (() -> Unit)? = if (tab == com.cairnlabs.core.ui.VaultTab.VAULT) null else ({ goTo(com.cairnlabs.core.ui.VaultTab.VAULT) })
     parts.HomeBackEffects(tab, groupOpen, onCloseGroup, onTab)
     parts.TimerHooks()
     val overlay = parts.overlay
     parts.OverlayEffects(tab, overlay, onDarkOverlay)
-    androidx.compose.runtime.CompositionLocalProvider(com.cairnlabs.core.ui.LocalOpenSettings provides openSettings) {
-    if (tab in tabsElsewhere) {
+    // Ember (Android): a new tab's page comes in from the side of the tab that was picked (P36.4); the pages'
+    // own arrivals hold still under it, as they do in a sliding page, so a tab change is one movement.
+    val ember = com.cairnlabs.core.ui.ember.emberUi()
+    androidx.compose.runtime.CompositionLocalProvider(
+        com.cairnlabs.core.ui.LocalOpenSettings provides openSettings,
+        // P36.7: every tab's ⋮ also has Recently deleted and Storage; left out while importing (P8.8), as on Photos.
+        com.cairnlabs.core.ui.LocalTabPlaces provides com.cairnlabs.core.ui.TabPlaces(
+            deletedCount = parts.model.deletedCount,
+            // P36.14: these pages take the list's place, so what is open beside it is saved and closed first.
+            recentlyDeleted = parts.leavingFor(panes.side, onRecentlyDeleted).takeIf { parts.canAdd() },
+            storage = parts.leavingFor(panes.side, onStorage).takeIf { parts.canAdd() },
+        ),
+        com.cairnlabs.core.ui.ember.LocalEmberTabs provides com.cairnlabs.core.ui.ember.rememberEmberTabs(tab),
+        com.cairnlabs.core.ui.LocalInSlidingPage provides (ember || com.cairnlabs.core.ui.LocalInSlidingPage.current),
+    ) {
+    val listed = tab == com.cairnlabs.core.ui.VaultTab.NOTES || tab == com.cairnlabs.core.ui.VaultTab.FILES
+    Box(Modifier.emberUnder().emberBesideRail(panes, list = listed)) { if (tab in tabsElsewhere) {
         // Drawn by the host over this layer.
     } else if (tab == com.cairnlabs.core.ui.VaultTab.VAULT) {
         // P21.3: drawn here so a running import carries on; its pages wait until it is done (P8.8).
         vaultTab(tabsBar, !parts.canAdd())
     } else if (tab == com.cairnlabs.core.ui.VaultTab.NOTES) {
-        parts.NotesTab(modifier, notice, onDismissNotice, lists, tabsBar, alsoIn)
+        parts.NotesTab(modifier, tabNotice, onDismissNotice, lists, tabsBar, alsoIn)
     } else if (tab == com.cairnlabs.core.ui.VaultTab.FILES) {
-        parts.FilesTab(modifier, notice, onDismissNotice, onNotice, lists, tabsBar, alsoIn)
+        parts.FilesTab(modifier, tabNotice, onDismissNotice, say, lists, tabsBar, alsoIn)
     } else if (tab == com.cairnlabs.core.ui.VaultTab.AUDIO) {
-        parts.AudioTab(modifier, notice, onDismissNotice, lists, tabsBar, alsoIn)
+        parts.AudioTab(modifier, tabNotice, onDismissNotice, lists, tabsBar, alsoIn)
     } else {
         parts.PhotosTab(
             modifier, notice, onDismissNotice, lists, tabsBar, alsoIn, overlay, getStarted,
             onStorage, onRecentlyDeleted, onBackUpNow, onOpenAutoBackup,
         )
+    } }
+    parts.WideSides(panes, tab, tabsState, goTo)
     }
-    }
-    parts.NoteEditorLayer(onNotice, onDismissNotice)
-    parts.FileReaderLayer(notice, onDismissNotice, onNotice)
+    parts.NoteEditorLayer(say, onDismissNotice)
+    parts.FileReaderLayer(tabNotice, onDismissNotice, say)
     parts.FileDialogs()
-    parts.RecorderLayer(onNotice)
-    parts.PhoneCameraLayer(onNotice, firstCamera, onFirstCameraDone)
+    parts.RecorderLayer(say)
+    parts.PhoneCameraLayer(say, firstCamera, onFirstCameraDone)
     parts.CameraLayer(
         goTo, firstShotProof, onFirstShotProofShown, firstCamera, onFirstCameraDone,
         phoneCameraExplained, onPhoneCameraExplained, phoneVideoExplained, onPhoneVideoExplained,
@@ -490,6 +604,9 @@ private class GalleryParts(val host: AppHost, val vault: UnlockedVaultV2) {
 
     // The viewer opens over the grid (P6.3 decision 1), so the grid keeps its place and its thumbnails.
     var viewing by mutableStateOf<Int?>(null)
+
+    /** P36.6: the open viewer is on a video, whose seek bar the Undo bar must keep clear of. */
+    var viewerOnVideo by mutableStateOf(false)
     var cameraOpen by mutableStateOf(false)
 
     // P18.6: the scan made from a photo in the viewer, edited over it. Owned here so Back is ours while it is open (review I3).
@@ -553,6 +670,67 @@ private class GalleryParts(val host: AppHost, val vault: UnlockedVaultV2) {
     val journal = host.newJournalLibrary(vault)
     var showJournal by mutableStateOf(false)
     var editing by mutableStateOf<Pair<com.cairnlabs.core.format.v2.ItemV2?, Long>?>(null)
+
+    // P36.7: deleting what is chosen in Audio or Notes. Not while the recorder or the note editor is open over the list.
+    val chosenDelete = com.cairnlabs.core.gallery.ChosenDelete(model, busy = { recording || editing != null }) {
+        audio.refresh()
+        notes.refresh()
+        journal.refresh()
+    }
+
+    /** What is being chosen on [tab] (P36.7), or null: Back then ends the choosing first. Photos has its own ([GalleryModel.choosing]). */
+    fun choosingOn(tab: com.cairnlabs.core.ui.VaultTab): com.cairnlabs.core.gallery.ItemChoice? = when (tab) {
+        com.cairnlabs.core.ui.VaultTab.AUDIO -> audio.choice
+        com.cairnlabs.core.ui.VaultTab.FILES -> files.choice
+        com.cairnlabs.core.ui.VaultTab.NOTES -> notes.choice.takeIf { !showJournal }
+        else -> null
+    }?.takeIf { it.choosing }
+
+    /** P36.7: inside the lock itself, every choice, order, filter, Undo offer and delete question goes. */
+    fun locked() {
+        model.locked()
+        audio.locked()
+        files.locked()
+        notes.locked()
+        chosenDelete.cancel()
+        fileActions.deleting = null
+    }
+
+    /** One for each opening of the editor, so a new note after a new note is a new one. */
+    var editingTurn by mutableIntStateOf(0)
+        private set
+
+    /** The open note's editor, for closing it from beside it. */
+    var openEditor: com.cairnlabs.core.notes.NoteEditorModel? = null
+
+    fun edit(item: com.cairnlabs.core.format.v2.ItemV2?, kind: Long) {
+        editingTurn++
+        editing = item to kind
+    }
+
+    /**
+     * P36.13: in a wide window the list and the tabs can be used while a note or a file is open beside them. What is
+     * open is closed first, a note through its own save, and only then [then] runs. A note that could not be saved
+     * stays open and says so, and nothing else happens. [beside] false (a phone): [then] at once, as ever.
+     */
+    fun besideFirst(beside: Boolean = true, then: () -> Unit) {
+        val editor = openEditor
+        when {
+            !beside -> then()
+            editing != null && editor != null -> editor.closeFully(locked = { vault.isLocked }) {
+                editing = null
+                then()
+            }
+            else -> {
+                editing = null
+                if (filesTab.reader != null) filesTab.closeReader()
+                then()
+            }
+        }
+    }
+
+    /** [besideFirst], for a button that is handed on: a page that takes the place of the list and of what is open beside it. */
+    fun leavingFor(beside: Boolean, page: () -> Unit): () -> Unit = { besideFirst(beside, page) }
 
     // P18.10: what an open note is waiting for from the camera, the recorder, a scan or an import: the items there were
     // when "Attach" was tapped, and whether the source has started. Its camera may scan; the scan stays with the note.
@@ -645,6 +823,10 @@ private fun GalleryParts.Lifecycle() {
         }
     }
     DisposableEffect(audioImport) { onDispose { audioImport.cancel() } }
+    DisposableEffect(vault) {
+        val remove = host.addLockListener(::locked)
+        onDispose { remove() }
+    }
 }
 
 @Composable
@@ -682,6 +864,12 @@ private fun GalleryParts.FirstActionEffects(
             com.cairnlabs.core.ui.FirstAction.NOTE -> editing = null to com.cairnlabs.core.format.NoteKind.TEXT
             // P23.4: the refused Record shortcut, after the unlock.
             com.cairnlabs.core.ui.FirstAction.RECORD -> recording = true
+            // P36.10: the scan whose Open was tapped on the Saved page. The vault is new, so it is the newest thing in it.
+            com.cairnlabs.core.ui.FirstAction.OPEN_SCAN -> {
+                filesTab.refresh()
+                newestItem(vault)?.takeIf { it.mediaType != com.cairnlabs.core.format.v2.ItemV2.MEDIA_PHOTO && it.mediaType != com.cairnlabs.core.format.v2.ItemV2.MEDIA_VIDEO }
+                    ?.let { filesTab.open(it) }
+            }
         }
         onFirstActionDone()
     }
@@ -712,7 +900,8 @@ private fun GalleryParts.getStarted(
         // The Camera icon, or a Scan icon from before P23.9, which opens the same camera.
         guideLive && host.cameraWhileLocked?.pinned().orEmpty().any { it != com.cairnlabs.core.protection.LockedShortcut.RECORD }
     }
-    val guideState: com.cairnlabs.core.ui.GetStartedState? = if (!guideLive || guide == null) {
+    val ember = com.cairnlabs.core.ui.ember.emberUi()
+    val guideState: com.cairnlabs.core.ui.GetStartedState? = if (guide == null || !(guideLive || model.guideAllSet)) {
         null
     } else {
         val ticks = com.cairnlabs.core.guide.guideTicks(
@@ -723,8 +912,8 @@ private fun GalleryParts.getStarted(
             ),
         )
         val all = ticks.size == com.cairnlabs.core.guide.GuideTask.entries.size
-        // All five: gone for good. Open, it shows the last tick first.
-        if (all) {
+        // All five: gone for good. Open, it shows the last tick first. In the new look the card itself ends it (P36.11).
+        if (all && !ember) {
             LaunchedEffect(Unit) {
                 if (model.guideOpen) kotlinx.coroutines.delay(GUIDE_LAST_TICK_MS)
                 guide.finish()
@@ -734,8 +923,12 @@ private fun GalleryParts.getStarted(
             ticked = ticks,
             open = model.guideOpen,
             about = model.guideAbout,
-            onToggle = { model.guideOpen = !model.guideOpen },
+            onToggle = {
+                model.touchGuide()
+                model.guideOpen = !model.guideOpen
+            },
             onTask = { task ->
+                model.touchGuide()
                 model.guideAbout = task.takeIf { model.guideAbout != task }
                 guide.tick(task)
             },
@@ -773,11 +966,27 @@ private fun GalleryParts.getStarted(
                 }
             },
             // P26.2 (D5): no Pro tag in Get started; the shortcut itself is still Pro.
+            moments = if (!ember) null else com.cairnlabs.core.ui.GuideMoments(
+                inFront = tab == com.cairnlabs.core.ui.VaultTab.PHOTOS && !overlay && !guideNeedsPro && pinFlow?.asking == null && pinFlow?.added.isNullOrEmpty() &&
+                    com.cairnlabs.core.ui.LocalProCards.current?.showLastDay != true,
+                opensNow = !guide.state.openedOnce,
+                onOpens = {
+                    guide.openedOnce()
+                    model.startGuidePeek()
+                },
+                onFolds = model::endGuidePeek,
+                allSet = all || model.guideAllSet,
+                onAllSetShown = {
+                    model.guideAllSetShown()
+                    guide.finish()
+                },
+                onAllSetOver = { model.guideAllSet = false },
+            ),
         )
     }
     if (pinFlow != null) com.cairnlabs.core.ui.PinAnswerWatch(pinFlow)
     // All five and closed: not shown at all while it is being put away.
-    return guideState?.takeIf { it.open || it.ticked.size < com.cairnlabs.core.guide.GuideTask.entries.size }
+    return guideState?.takeIf { it.moments?.allSet == true || it.open || it.ticked.size < com.cairnlabs.core.guide.GuideTask.entries.size }
 }
 
 /**
@@ -806,16 +1015,18 @@ private fun GalleryParts.HomeBackEffects(
     onTab: (com.cairnlabs.core.ui.VaultTab) -> Unit,
 ) {
     // Back on the Audio, Files, Notes or Vault tab ([homeBack]); the recorder, the note editor, a file
-    // reader and the Files selection take Back while open.
+    // reader and a list that is choosing take Back while open.
     val fileReader = filesTab.reader
-    val filesSelecting = tab == com.cairnlabs.core.ui.VaultTab.FILES && filesTab.selecting
+    val choosing = choosingOn(tab)
     // P20.4: Back in an open folder goes to every file first.
     val inFolder = tab == com.cairnlabs.core.ui.VaultTab.FILES && filesTab.library.openFolderId != null
     // The Vault tab has no search, so one left open on another tab waits there (P21.3).
     val searchOpenHere = search.open && tab != com.cairnlabs.core.ui.VaultTab.PHOTOS && tab != com.cairnlabs.core.ui.VaultTab.VAULT
-    DisposableEffect(tab, recording, editing != null, fileReader != null, filesSelecting, searchOpenHere, inFolder, groupOpen, cameraOpen) {
+    val groupBack = pageBack(com.cairnlabs.core.ui.ember.EmberPlace.GROUP)
+    val folderBack = pageBack(com.cairnlabs.core.ui.ember.EmberPlace.FOLDER)
+    DisposableEffect(tab, recording, editing != null, fileReader != null, choosing != null, searchOpenHere, inFolder, groupOpen, cameraOpen) {
         // The camera takes Back while open; this sets the tab's again once it closes (P21.34: "Back to Files" lands here).
-        val back = backFrom(tab).takeIf { !recording && editing == null && fileReader == null && !filesSelecting && !cameraOpen }
+        val back = backFrom(tab).takeIf { !recording && editing == null && fileReader == null && choosing == null && !cameraOpen }
         // Back closes a group page, or an open search, or a folder, before it leaves the tab.
         if (back != null) {
             host.setBackHandler {
@@ -828,12 +1039,22 @@ private fun GalleryParts.HomeBackEffects(
                     HomeBack.CLOSE_ALBUM, HomeBack.CLEAR_SELECTION, HomeBack.LEAVE -> {}
                 }
             }
+            when (homeBack(tab, groupOpen, searchOpenHere, inFolder, inAlbum = false)) {
+                HomeBack.CLOSE_GROUP -> host.setBackPreview(groupBack)
+                HomeBack.CLOSE_FOLDER -> host.setBackPreview(folderBack)
+                else -> {}
+            }
         }
         onDispose { if (back != null) host.setBackHandler(null) }
     }
-    DisposableEffect(filesSelecting) {
-        if (filesSelecting) host.setBackHandler { filesTab.clearSelection() }
-        onDispose { if (filesSelecting) host.setBackHandler(null) }
+    // P36.13: choosing in the list beside an open page closes the page, so nothing open is among the chosen. Back is set
+    // again after that page has given it back.
+    LaunchedEffect(choosing != null, editing != null, fileReader != null) {
+        if (choosing != null && (editing != null || fileReader != null)) besideFirst {}
+    }
+    DisposableEffect(choosing, editing != null, fileReader != null) {
+        if (choosing != null) host.setBackHandler { choosing.clear() }
+        onDispose { if (choosing != null) host.setBackHandler(null) }
     }
 }
 
@@ -856,7 +1077,7 @@ private fun GalleryParts.TimerHooks() {
                 viewing != null || cameraOpen || recording || editing != null || fileReader != null || openPhone != null ||
                     phoneBusy || savingVideo != null || share.running || confirmShare != null || viewerScan != null ||
                     // Review I3 and M7: the Audio tab's open recording and its sheets, the file sheets.
-                    audioInUse ||
+                    audioInUse || chosenDelete.asking > 0 ||
                     fileActions.renaming != null || fileActions.details != null || fileActions.noting != null || fileActions.deleting != null
             }
         }
@@ -877,8 +1098,12 @@ private fun GalleryParts.OverlayEffects(
     onDarkOverlay: (Boolean) -> Unit,
 ) {
     // The cover counts as an overlay, so the bar icons stay light from the vault camera to the phone's and back.
-    DisposableEffect(overlay) {
-        onDarkOverlay(overlay)
+    // Ember (Android): the PDF reader sits on black in both themes, so its bar icons are light too.
+    // P36.13: beside the list it is a panel clear of the bars, whose icons then stay the list's.
+    val beside = com.cairnlabs.core.ui.ember.emberPanes().side
+    val darkOverlay = overlay || (com.cairnlabs.core.ui.ember.emberUi() && filesTab.reader is com.cairnlabs.core.files.OpenFile.Pdf && !beside)
+    DisposableEffect(darkOverlay) {
+        onDarkOverlay(darkOverlay)
         onDispose { onDarkOverlay(false) }
     }
     // P16.1: inside an album, Back returns to the whole vault. The viewer and the camera
@@ -893,7 +1118,8 @@ private fun GalleryParts.OverlayEffects(
     val searchOpen = search.open && tab == com.cairnlabs.core.ui.VaultTab.PHOTOS
     // On Photos only (P21.3): on another tab an album left open waits, and Back is the tab's ([homeBack]).
     val onPhotos = tab == com.cairnlabs.core.ui.VaultTab.PHOTOS
-    val photosSelecting = onPhotos && model.selecting
+    val photosSelecting = onPhotos && model.choosing
+    val albumBack = pageBack(com.cairnlabs.core.ui.ember.EmberPlace.ALBUM)
     DisposableEffect(inAlbum, overlay, searchOpen, onPhotos, photosSelecting) {
         val back: (() -> Unit)? = if (overlay || !onPhotos) null else when (homeBack(tab, false, searchOpen, inFolder = false, inAlbum = inAlbum, selecting = photosSelecting)) {
             HomeBack.CLEAR_SELECTION -> model::clearSelection
@@ -903,7 +1129,35 @@ private fun GalleryParts.OverlayEffects(
             else -> null
         }
         if (back != null) host.setBackHandler(back)
+        if (back != null && inAlbum && !photosSelecting && !searchOpen) host.setBackPreview(albumBack)
         onDispose { if (back != null) host.setBackHandler(null) }
+    }
+}
+
+/** P36.13: a wide window's rail, and the page side of Notes and Files while nothing is open there. */
+@Composable
+@NonSkippableComposable
+private fun GalleryParts.WideSides(
+    panes: com.cairnlabs.core.ui.ember.EmberPanes,
+    tab: com.cairnlabs.core.ui.VaultTab,
+    tabsState: com.cairnlabs.core.ui.TabsState,
+    goTo: (com.cairnlabs.core.ui.VaultTab) -> Unit,
+) {
+    if (!panes.rail) return
+    com.cairnlabs.core.ui.EmberRail(tab, state = tabsState, onSelect = { to ->
+        if (to == tab) {
+            refreshTab(to)
+        } else {
+            // The bar is away while choosing; the rail is not, so another tab ends the choosing.
+            choosingOn(tab)?.clear()
+            model.clearSelection()
+            goTo(to)
+        }
+    })
+    if (tab == com.cairnlabs.core.ui.VaultTab.NOTES || tab == com.cairnlabs.core.ui.VaultTab.FILES) {
+        val nothing = if (tab == com.cairnlabs.core.ui.VaultTab.FILES) files.total == 0 else if (showJournal) journal.total == 0 else notes.total == 0
+        com.cairnlabs.core.ui.EmberPageGround(tab, panes, nothing)
+        panes.list?.let { list -> Box(Modifier.emberBesideRail(panes, list = false)) { com.cairnlabs.core.ui.EmberSideLine(Modifier.padding(start = list)) } }
     }
 }
 
@@ -917,25 +1171,39 @@ private fun GalleryParts.NotesTab(
     tabsBar: @Composable (Modifier) -> Unit,
     alsoIn: @Composable () -> Unit,
 ) {
-    com.cairnlabs.core.ui.NotesScreen(
+    val beside = com.cairnlabs.core.ui.ember.emberPanes().side
+    val lockBeside = com.cairnlabs.core.ui.LocalLockBeside.current
+    androidx.compose.runtime.CompositionLocalProvider(com.cairnlabs.core.ui.ember.LocalOpenItem provides editing?.first?.id.takeIf { beside }) { com.cairnlabs.core.ui.NotesScreen(
         library = notes,
         journal = journal,
         showJournal = showJournal,
-        onShowJournal = { showJournal = it; journal.refresh() },
+        onShowJournal = { on -> besideFirst(beside) { showJournal = on; notes.choice.clear(); journal.refresh() } },
         undoShown = model.lastDeleted.isNotEmpty(),
+        deleteFailures = model.deleteFailures,
+        onDeleteChosen = { chosenDelete.request(notes.choice) },
+        deleting = model.deleting,
         grid = lists.notes,
         journalList = lists.journal,
-        onOpen = { item -> onDismissNotice(); editing = item to item.noteKind },
-        onNew = { kind -> onDismissNotice(); editing = null to kind },
-        onLock = host::lockNow,
+        // P36.7: while choosing a tap chooses, so the note that is open is never one of the chosen.
+        onOpen = { item ->
+            if (choosingOn(com.cairnlabs.core.ui.VaultTab.NOTES) != null) {
+                notes.choice.toggle(item.id)
+            } else if (!beside || editing?.first?.id != item.id) {
+                onDismissNotice()
+                besideFirst(beside) { edit(item, item.noteKind) }
+            }
+        },
+        onNew = { kind -> onDismissNotice(); notes.choice.clear(); besideFirst(beside) { edit(null, kind) } },
+        // P36.14: beside an open note the text is saved first, behind a cover. On a phone the note hides this button.
+        onLock = { if (beside && lockBeside != null) lockBeside.tap(openEditor) else host.lockNow() },
         onLockdown = host::lockdown,
         tabs = tabsBar,
         search = search,
         searchExtras = alsoIn,
-        modifier = if (editing != null) modifier.clearAndSetSemantics { } else modifier,
+        modifier = if (editing != null && !beside) modifier.clearAndSetSemantics { } else modifier,
         notice = notice,
         onDismissNotice = onDismissNotice,
-    )
+    ) }
 }
 
 @Composable
@@ -949,8 +1217,23 @@ private fun GalleryParts.FilesTab(
     tabsBar: @Composable (Modifier) -> Unit,
     alsoIn: @Composable () -> Unit,
 ) {
-    com.cairnlabs.core.ui.FilesScreen(
+    val beside = com.cairnlabs.core.ui.ember.emberPanes().side
+    val scanHere: (String?) -> Unit = { name ->
+        onDismissNotice()
+        // P36.13: the camera takes the whole window, and Back with it, so a file open beside the list is closed first.
+        besideFirst(beside) {
+            scanIntoFolder = filesTab.library.openFolderId
+            if (name != null) scanPresetName = name
+            cameraStartMode = com.cairnlabs.core.camera.CaptureMode.PHOTO
+            cameraStartScan = true
+            cameraOpen = true
+        }
+    }
+    androidx.compose.runtime.CompositionLocalProvider(com.cairnlabs.core.ui.ember.LocalOpenItem provides filesTab.reader?.item?.id.takeIf { beside }) { com.cairnlabs.core.ui.FilesScreen(
         tab = filesTab,
+        onOpen = { item ->
+            if (!beside) filesTab.open(item) else if (filesTab.reader?.item?.id != item.id) besideFirst { filesTab.open(item) }
+        },
         allowance = allowance,
         files = lists.files,
         shownFolder = lists.filesFolder,
@@ -982,25 +1265,12 @@ private fun GalleryParts.FilesTab(
         // P23.6: the tip over the two starter folders, until it is closed.
         onCloseTip = host.guide?.takeIf { !it.state.filesTipClosed }?.let { it::closeFilesTip },
         // P20.4: the camera in scan mode, as the Photos camera's Scan mode; the scan lands here.
-        onScan = {
-            onDismissNotice()
-            scanIntoFolder = filesTab.library.openFolderId
-            cameraStartMode = com.cairnlabs.core.camera.CaptureMode.PHOTO
-            cameraStartScan = true
-            cameraOpen = true
-        },
-        onScanNamed = { name ->
-            onDismissNotice()
-            scanIntoFolder = filesTab.library.openFolderId
-            scanPresetName = name
-            cameraStartMode = com.cairnlabs.core.camera.CaptureMode.PHOTO
-            cameraStartScan = true
-            cameraOpen = true
-        },
-        modifier = if (filesTab.reader != null) modifier.clearAndSetSemantics { } else modifier,
+        onScan = { scanHere(null) },
+        onScanNamed = { name -> scanHere(name) },
+        modifier = if (filesTab.reader != null && !beside) modifier.clearAndSetSemantics { } else modifier,
         notice = notice,
         onDismissNotice = onDismissNotice,
-    )
+    ) }
 }
 
 @Composable
@@ -1020,7 +1290,7 @@ private fun GalleryParts.AudioTab(
         newPlayer = { item -> host.newVideo(vault, item) },
         onInUse = { audioInUse = it },
         covered = recording || cameraOpen,
-        onRecord = { onDismissNotice(); recording = true },
+        onRecord = { onDismissNotice(); audio.choice.clear(); recording = true },
         onImport = if (host.hasFilePicker) ({
             onDismissNotice()
             // The system file picker, offering sound files; the vault's picker grace covers it (rule 5).
@@ -1037,6 +1307,8 @@ private fun GalleryParts.AudioTab(
         onLock = host::lockNow,
         onLockdown = host::lockdown,
         onShare = { item -> confirmShare = listOf(item) },
+        onShareChosen = { items -> confirmShare = items },
+        onDeleteChosen = { chosenDelete.request(audio.choice) },
         tabs = tabsBar,
         search = search,
         searchExtras = alsoIn,
@@ -1125,8 +1397,11 @@ private fun GalleryParts.PhotosTab(
 private fun GalleryParts.NoteEditorLayer(onNotice: (String?) -> Unit, onDismissNotice: () -> Unit) {
     // P18.3: the note editor opens over the Notes tab. It saves on close, Back and leaving the
     // app (the host waits for that before the lock); a lock ends this screen and drops the text.
+    val retract = com.cairnlabs.core.ui.ember.rememberEmberRetract(com.cairnlabs.core.ui.ember.EmberPlace.EDITOR)
+    val backPreview = pageBack(com.cairnlabs.core.ui.ember.EmberPlace.EDITOR)
+    val panes = com.cairnlabs.core.ui.ember.emberPanes()
     editing?.let { (item, kind) ->
-        val editor = remember(vault, item?.id, kind) {
+        val editor = remember(vault, item?.id, kind, editingTurn) {
             host.newNoteEditor(
                 vault, item, kind,
                 onSaved = { notes.refresh(); journal.refresh() },
@@ -1137,8 +1412,11 @@ private fun GalleryParts.NoteEditorLayer(onNotice: (String?) -> Unit, onDismissN
             }
         }
         DisposableEffect(editor) {
+            openEditor = editor
             onDispose {
-                editor.clear()
+                if (openEditor === editor) openEditor = null
+                // P36.14: covered while it is saved for a lock; the lock clears it ([LockBeside.locked]).
+                if (!editor.savingForLock) editor.clear()
                 notes.refresh()
                 journal.refresh()
                 attachBefore = null
@@ -1150,6 +1428,7 @@ private fun GalleryParts.NoteEditorLayer(onNotice: (String?) -> Unit, onDismissN
         val overRecord = cameraOpen || viewing != null || recording
         DisposableEffect(editor, overRecord) {
             if (!overRecord) host.setBackHandler { editor.close { editing = null } }
+            if (!overRecord) host.setBackPreview(backPreview)
             onDispose { if (!overRecord) host.setBackHandler(null) }
         }
         // P18.10 (from P18.7's incidents): whatever a camera, a recorder, a scan or an import adds while a note is
@@ -1166,7 +1445,12 @@ private fun GalleryParts.NoteEditorLayer(onNotice: (String?) -> Unit, onDismissN
             attachImport?.overLimit?.keys?.firstOrNull()?.let(allowance::refuse)
             attachImport = null
         }
-        Box(Modifier.fillMaxSize().arriveZoom()) {
+        // Ember (Android): the editor grows out of the tapped note or the New note button; else the old arrival.
+        val spot = item?.let { com.cairnlabs.core.ui.ember.EmberKeys.note(it.id.toHex()) } ?: com.cairnlabs.core.ui.ember.EmberKeys.NEW_NOTE
+        val emberNames = com.cairnlabs.core.ui.ember.emberUi()
+        val is24 = com.cairnlabs.core.ui.uses24HourClock()
+        // P36.13: beside the list in a wide window. Only the place changes, so a fold keeps the editor and its text.
+        Box(Modifier.fillMaxSize().emberPageSide(panes).then(if (com.cairnlabs.core.ui.ember.emberUi()) Modifier.emberRetractFrom(retract, spot) else Modifier.arriveZoom())) {
             com.cairnlabs.core.ui.NoteEditorScreen(
                 editor,
                 onClose = { editing = null },
@@ -1179,7 +1463,7 @@ private fun GalleryParts.NoteEditorLayer(onNotice: (String?) -> Unit, onDismissN
                     vaultItems = { if (vault.isLocked) emptyList() else vault.items },
                     nameOf = { it2 ->
                         if (it2.mediaType == com.cairnlabs.core.format.v2.ItemV2.MEDIA_AUDIO) {
-                            audio.label(it2)
+                            if (emberNames) com.cairnlabs.core.ui.shownRecordingName(audio.label(it2), it2.originalName, is24) else audio.label(it2)
                         } else {
                             it2.originalName.trim().ifEmpty { com.cairnlabs.core.notes.Attachments.kindOf(it2)?.label ?: "Item" }
                         }
@@ -1235,6 +1519,8 @@ private fun GalleryParts.NoteEditorLayer(onNotice: (String?) -> Unit, onDismissN
             )
         }
     }
+    // Ember (Android): a closed editor goes back into the note or the button it came out of.
+    com.cairnlabs.core.ui.ember.EmberRetractBack(retract, open = editing != null, modifier = Modifier.emberPageSide(panes))
 }
 
 @Composable
@@ -1243,13 +1529,21 @@ private fun GalleryParts.FileReaderLayer(notice: String?, onDismissNotice: () ->
     // P16.5: a file reader opens over the Files tab; Back and its arrow close it (a PDF's memory with it).
     // A lock ends this screen, and the vault's lock closes the PDF too.
     val fileReader = filesTab.reader
+    val retract = com.cairnlabs.core.ui.ember.rememberEmberRetract(com.cairnlabs.core.ui.ember.EmberPlace.READER)
+    val backPreview = pageBack(com.cairnlabs.core.ui.ember.EmberPlace.READER)
+    val panes = com.cairnlabs.core.ui.ember.emberPanes()
     if (fileReader != null) {
         DisposableEffect(fileReader.item.id) {
             host.setBackHandler { filesTab.closeReader() }
+            host.setBackPreview(backPreview)
             onDispose { host.setBackHandler(null) }
         }
         val readerMenu = fileActions.menu(fileReader.item, { item -> exportFile(item, onNotice) }, { filesTab.setFavourite(listOf(it.id), !it.favourite) }, timers = com.cairnlabs.core.ui.timerEntries(listOf(fileReader.item)), onMoveToFolder = { fileActions.folders.addTo = listOf(it.id) }, inFolder = filesTab.library.openFolderId != null, scanTools = scanTools)
-        Box(Modifier.fillMaxSize().arriveZoom()) {
+        // Ember (Android): the reader grows out of the tapped file row; else the old arrival.
+        val spot = com.cairnlabs.core.ui.ember.EmberKeys.file(fileReader.item.id.toHex())
+        // P36.13: beside the list in a wide window; the black of a PDF is then a panel clear of the bars.
+        val panel = if (panes.side && fileReader is com.cairnlabs.core.files.OpenFile.Pdf) Modifier.emberDarkPanel() else Modifier
+        Box(Modifier.fillMaxSize().emberPageSide(panes).then(panel).then(if (com.cairnlabs.core.ui.ember.emberUi()) Modifier.emberRetractFrom(retract, spot) else Modifier.arriveZoom())) {
             when (fileReader) {
                 is com.cairnlabs.core.files.OpenFile.Pdf -> com.cairnlabs.core.ui.PdfReaderScreen(
                     fileReader,
@@ -1270,6 +1564,8 @@ private fun GalleryParts.FileReaderLayer(notice: String?, onDismissNotice: () ->
             }
         }
     }
+    // Ember (Android): a closed reader goes back into its file's row.
+    com.cairnlabs.core.ui.ember.EmberRetractBack(retract, open = fileReader != null, modifier = Modifier.emberPageSide(panes))
 }
 
 @Composable
@@ -1296,6 +1592,7 @@ private fun GalleryParts.FileDialogs() {
 private fun GalleryParts.RecorderLayer(onNotice: (String?) -> Unit) {
     // P18.1: the recorder opens over the Audio tab and starts at once. Leaving the app stops and
     // saves it (the host waits for that before the lock); a lock ends this screen.
+    val retract = com.cairnlabs.core.ui.ember.rememberEmberRetract(com.cairnlabs.core.ui.ember.EmberPlace.RECORDER)
     if (recording) {
         val recorder = remember(vault) {
             host.newAudioRecorder(
@@ -1304,16 +1601,20 @@ private fun GalleryParts.RecorderLayer(onNotice: (String?) -> Unit) {
                 onLost = { onNotice(com.cairnlabs.core.ui.recorderProblemText(com.cairnlabs.core.audio.RecorderProblem.LOCKED)) },
             )
         }
+        // While it records, Back stops and saves first, so the screen does not follow the finger.
+        val backPreview = pageBack(com.cairnlabs.core.ui.ember.EmberPlace.RECORDER) { !recorder.active }
         DisposableEffect(recorder) {
             // Back stops and saves; it never throws a recording away.
             host.setBackHandler { if (recorder.active) recorder.stop() else recording = false }
+            host.setBackPreview(backPreview)
             onDispose {
                 host.setBackHandler(null)
                 recorder.release()
                 audio.refresh()
             }
         }
-        Box(Modifier.fillMaxSize().arriveZoom()) {
+        // Ember (Android): the recorder grows out of the Record button; else the old arrival.
+        Box(Modifier.fillMaxSize().then(if (com.cairnlabs.core.ui.ember.emberUi()) Modifier.emberRetractFrom(retract, com.cairnlabs.core.ui.ember.EmberKeys.RECORDER) else Modifier.arriveZoom())) {
             com.cairnlabs.core.ui.RecorderScreen(
                 model = recorder,
                 onClose = { recording = false },
@@ -1321,6 +1622,8 @@ private fun GalleryParts.RecorderLayer(onNotice: (String?) -> Unit) {
             )
         }
     }
+    // Ember (Android): a closed recorder goes back into the Record button.
+    com.cairnlabs.core.ui.ember.EmberRetractBack(retract, open = recording)
 }
 
 @Composable
@@ -1354,7 +1657,7 @@ private fun GalleryParts.PhoneCameraLayer(
                 if (first && outcome == com.cairnlabs.core.camera.PhoneCameraOutcome.SAVED) AfterPhoneCamera.GRID else it
             }
             if (first && after == AfterPhoneCamera.GRID) {
-                onFirstCameraDone(FirstCameraEnd.SAVED.takeIf { outcome == com.cairnlabs.core.camera.PhoneCameraOutcome.SAVED })
+                onFirstCameraDone(FirstCameraEnd.SAVED_BY_PHONE_CAMERA.takeIf { outcome == com.cairnlabs.core.camera.PhoneCameraOutcome.SAVED })
             }
             if (viewing == null && confirmShare == null) {
                 when (after) {
@@ -1490,7 +1793,17 @@ private fun GalleryParts.CameraLayer(
         onDispose { remove() }
     }
     CameraAskEffect()
+    // Ember (Android): the camera opens out of its button and goes back into it; with no picture, as the preview is a
+    // surface of its own.
+    val retract = com.cairnlabs.core.ui.ember.rememberEmberRetract(com.cairnlabs.core.ui.ember.EmberPlace.CAMERA, picture = false)
     if (cameraOpen) {
+        // P36.13: the camera and the scanner are laid out, and turn their pictures, for an upright screen only.
+        DisposableEffect(host) {
+            host.setKeepUpright(true)
+            onDispose { host.setKeepUpright(false) }
+        }
+        // P36.4 (A1): nor may the page under it have the camera or the scanner in its own picture.
+        com.cairnlabs.core.ui.ember.EmberNoPictures()
         // P18.6: the pages of a scan in progress, in memory only. They are wiped when the camera screen ends, for any
         // reason (Close, Back, leaving the app, a lock), by the disposal below.
         // A note waiting for an attachment (P18.10) links whatever is new when its camera closes, so its camera may scan;
@@ -1508,6 +1821,9 @@ private fun GalleryParts.CameraLayer(
                 filesTab.scanned(saved, made.destination)
                 addedSomething()
             }
+            // P36.9: the new look's editor is one window. Set before the first page. The iPhone's scan has it already
+            // ([AppHost.newScan]), without the new look.
+            if (host.emberUi) made.oneWindow = true
             // P20.4: a scan started from an open folder is offered that folder.
             made.setDestination(scanIntoFolder, forNote)
             scanPresetName?.let { made.presetName(it) }
@@ -1534,15 +1850,15 @@ private fun GalleryParts.CameraLayer(
             val ask = askElsewhere[0]
             if (scan != null && scan.pageCount > 0) { if (ask != null) ask(leave) else afterDiscard = leave } else leave()
         }
-        val endFirstCamera = {
+        val endFirstCamera = { open: Boolean ->
             if (firstCamera) {
-                onFirstCameraDone(if (camera.lastSaved != null || scanned[0]) FirstCameraEnd.SAVED else FirstCameraEnd.NOTHING)
+                onFirstCameraDone(if (open) FirstCameraEnd.SAVED_TO_OPEN else if (camera.lastSaved != null || scanned[0]) FirstCameraEnd.SAVED else FirstCameraEnd.NOTHING)
             }
         }
         val leaveCamera = { keepingScan {
             camera.close {
                 cameraOpen = false
-                endFirstCamera()
+                endFirstCamera(false)
             }
         } }
         if (firstCamera) {
@@ -1568,7 +1884,7 @@ private fun GalleryParts.CameraLayer(
             val photos = scan.saved?.photos == true
             camera.close {
                 cameraOpen = false
-                endFirstCamera()
+                endFirstCamera(open != null && !photos && !forNote)
                 if (!forNote) {
                     search.close()
                     if (photos) {
@@ -1629,8 +1945,9 @@ private fun GalleryParts.CameraLayer(
             return
         }
         // Black at once and never scaled or faded, because the preview is a surface of its own (P22.11): only the
-        // controls arrive. It leaves in the same frame (docs/DESIGN.md principle 3).
-        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)) {
+        // controls arrive. It leaves in the same frame (docs/DESIGN.md principle 3). Ember (Android): it is only cut
+        // to a rect that grows out of the camera button, and a black one goes back into the button when it closes.
+        Box(Modifier.emberRetractFrom(retract, com.cairnlabs.core.ui.ember.EmberKeys.CAMERA).emberReveal(com.cairnlabs.core.ui.ember.EmberKeys.CAMERA).fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)) {
             CameraScreen(
                 model = camera,
                 arrives = true,
@@ -1694,6 +2011,7 @@ private fun GalleryParts.CameraLayer(
             )
         }
     }
+    com.cairnlabs.core.ui.ember.EmberRetractBack(retract, open = cameraOpen, container = androidx.compose.ui.graphics.Color.Black)
 }
 
 @Composable
@@ -1752,6 +2070,7 @@ private fun GalleryParts.ViewerLayer() {
                 gallery = model,
                 flight = flight,
                 onClose = closeViewer,
+                onVideoShown = { viewerOnVideo = it },
                 onImmersive = host::setSystemBarsHidden,
                 newVideo = { item -> host.newVideo(vault, item) },
                 videoSurface = { video, surfaceModifier -> host.VideoSurface(video, surfaceModifier) },
@@ -1792,6 +2111,7 @@ private fun GalleryParts.ViewerLayer() {
                         filesTab.scanned(saved, made.destination)
                         addedSomething()
                     }
+                    made.oneWindow = host.emberUi
                     made.addPhoto(item)
                     viewerScan = made
                 },
@@ -1826,11 +2146,14 @@ private fun GalleryParts.ViewerScanLayer(goTo: (com.cairnlabs.core.ui.VaultTab) 
                     if (open != null) filesTab.open(open)
                 }
             }
+            // P36.9: a changed scan of a photo is in memory only: every way of closing it asks first.
+            var asking by remember(scan) { mutableStateOf(false) }
+            val close = { if (scan.wouldLoseChanges) asking = true else viewerScan = null }
             DisposableEffect(scan) {
                 host.setBackHandler {
                     when {
                         scan.step == com.cairnlabs.core.scan.ScanStep.SAVED -> finishScan(null)
-                        !scan.back() -> viewerScan = null
+                        !scan.back() -> close()
                     }
                 }
                 onDispose {
@@ -1840,8 +2163,13 @@ private fun GalleryParts.ViewerScanLayer(goTo: (com.cairnlabs.core.ui.VaultTab) 
                     if (viewing != null) holdViewerBack() else host.setBackHandler(null)
                 }
             }
+            // P36.4 (A1): the scanner is never in a picture of the page under it.
+            com.cairnlabs.core.ui.ember.EmberNoPictures()
             Box(Modifier.fillMaxSize()) {
-                ScanScreen(scan, onClose = { viewerScan = null }, onOpen = { finishScan(it) }, onDone = { finishScan(null) })
+                ScanScreen(scan, onClose = close, onOpen = { finishScan(it) }, onDone = { finishScan(null) })
+            }
+            if (asking) {
+                com.cairnlabs.core.ui.DiscardScanSheet(pages = scan.pageCount, onDiscard = { viewerScan = null }, onKeep = { asking = false })
             }
         }
     }
@@ -1865,6 +2193,7 @@ private fun GalleryParts.ShareLayer() {
                 val chosen = shareOptions
                 endShareQuestion()
                 model.clearSelection()
+                audio.choice.clear()
                 share.start(items, chosen)
             },
             onDismiss = endShareQuestion,
@@ -1939,17 +2268,22 @@ private fun GalleryParts.UndoBars() {
     // camera ends the offer too, so the bar does not come back, with a fresh 5 s, when it closes.
     LaunchedEffect(cameraOpen) { if (cameraOpen) { model.clearUndo(); model.clearMoveUndo() } }
     if (!cameraOpen) {
-        Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = androidx.compose.ui.Alignment.BottomCenter) {
-            // P21.5: over the viewer it clears the viewer's bottom bar.
-            val barPadding = com.cairnlabs.core.ui.undoBarBottom(
-                overViewer = viewing != null,
-                overPage = filesTab.reader != null || editing != null,
-            )
+        // P36.3: never over a button (undoSpot). A scan made from a photo counts as the scan flow.
+        val spot = com.cairnlabs.core.ui.undoSpot(
+            cameraOrScan = viewing != null && viewerScan != null,
+            overViewer = viewing != null,
+            overVideo = viewing != null && viewerOnVideo,
+            tabsRoom = com.cairnlabs.core.ui.tabsHeight(),
+        )
+        val barAlignment = if (spot.top) androidx.compose.ui.Alignment.TopCenter else androidx.compose.ui.Alignment.BottomCenter
+        Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = barAlignment) {
+            val barPadding = if (spot.top) Modifier.padding(top = spot.gap) else Modifier.padding(bottom = spot.gap)
             com.cairnlabs.core.ui.UndoBar(
                 shown = model.lastDeleted,
-                onUndo = { model.undoLastDelete { files.refresh(); audio.refresh(); notes.refresh() } },
+                onUndo = { model.undoLastDelete { files.refresh(); audio.refresh(); notes.refresh(); journal.refresh() } },
                 onTimeout = model::clearUndo,
-                modifier = Modifier.padding(bottom = barPadding),
+                modifier = barPadding,
+                text = com.cairnlabs.core.ui.movedToDeletedText(model.lastDeleted.size),
             )
             // Albums rework: "Moved to <album> · Undo" after a move from the main grid. The model keeps
             // it and the delete bar from showing together (the newer action wins).
@@ -1958,7 +2292,7 @@ private fun GalleryParts.UndoBars() {
                 shown = moved?.ids ?: emptyList(),
                 onUndo = { model.undoLastMove() },
                 onTimeout = model::clearMoveUndo,
-                modifier = Modifier.padding(bottom = barPadding),
+                modifier = barPadding,
                 text = "Moved to ${moved?.albumName ?: ""}",
             )
         }
@@ -1968,6 +2302,10 @@ private fun GalleryParts.UndoBars() {
 @Composable
 @NonSkippableComposable
 private fun GalleryParts.GallerySheets() {
+    // P36.7: five or more chosen in Audio or Notes ask first, as on Photos and Files.
+    if (chosenDelete.asking > 0) {
+        com.cairnlabs.core.ui.DeleteItemsDialog(chosenDelete.asking, onConfirm = chosenDelete::confirm, onDismiss = chosenDelete::cancel)
+    }
     if (share.running) com.cairnlabs.core.ui.ShareProgressDialog(share)
     share.summary?.let { com.cairnlabs.core.ui.ShareSummaryDialog(it, onDismiss = share::dismissSummary) }
     // P23.5, P23.6: what the launcher added for Get started.
@@ -2071,10 +2409,53 @@ internal fun backToCameraAfter(outcome: com.cairnlabs.core.camera.PhoneCameraOut
 internal enum class AfterPhoneCamera { PHONE_CAMERA, VAULT_CAMERA, GRID }
 
 /** P31.9: how the first camera after setup ended, and the note it leaves. */
-enum class FirstCameraEnd(val note: String) {
+enum class FirstCameraEnd(val note: String, val saved: Boolean = true) {
     SAVED("Saved straight to your vault. Not in your gallery, not anywhere else on your phone. Next: move photos in from your gallery."),
-    NOTHING("Move photos in from your gallery."),
+
+    /** P36.10: Open was tapped on the scan's Saved page: it opens after the start pages. */
+    SAVED_TO_OPEN(SAVED.note),
+
+    /** P36.10: by the phone's own camera app, which may keep a copy of its own (THREAT_MODEL T1). */
+    SAVED_BY_PHONE_CAMERA("Saved to your vault. Some camera apps keep their own copy, so check your gallery. Next: move photos in from your gallery."),
+    NOTHING("Move photos in from your gallery.", saved = false),
 }
+
+/** The newest thing in a vault that was just made: what its first camera saved. */
+internal fun newestItem(vault: UnlockedVaultV2): com.cairnlabs.core.format.v2.ItemV2? =
+    if (vault.isLocked) null else vault.items.maxByOrNull { it.addedAt }
+
+/**
+ * P36.10: the pages after the first camera, [end], or null for none: the old look, a share waiting to be saved, or
+ * nothing to say. The shortcut is Pro's after the trial (P24.R), so it is not offered then; the price is for whoever
+ * has not paid.
+ */
+internal fun startPagesAfter(host: AppHost, end: FirstCameraEnd?): com.cairnlabs.core.ui.StartPages? {
+    if (host.startPagesElsewhere) return if (host.incoming.waiting) null else host.openVault()?.let { proofAlone(firstShot(it, end), end) }
+    if (!host.emberUi || host.incoming.waiting) return null
+    val vault = host.openVault() ?: return null
+    val shot = firstShot(vault, end)
+    val status = host.proPaywall?.view?.value?.status
+    return com.cairnlabs.core.ui.StartPages(
+        shot,
+        shortcut = host.cameraWhileLocked != null && host.proAllows(com.cairnlabs.core.pro.ProFeature.CAPTURE_WHILE_LOCKED),
+        price = status is com.cairnlabs.core.pro.ProStatus.Trial || status is com.cairnlabs.core.pro.ProStatus.Free,
+        openAfter = end == FirstCameraEnd.SAVED_TO_OPEN,
+    ).takeIf { it.steps.isNotEmpty() }
+}
+
+/** What the first camera left in [vault], or null if it saved nothing. */
+internal fun firstShot(vault: UnlockedVaultV2, end: FirstCameraEnd?): com.cairnlabs.core.ui.FirstShot? =
+    if (end?.saved == true) newestItem(vault)?.let { newest ->
+        com.cairnlabs.core.ui.FirstShot(newest, byPhoneCamera = end == FirstCameraEnd.SAVED_BY_PHONE_CAMERA, count = vault.items.count { it.mediaType == newest.mediaType })
+    } else null
+
+/** P33.22 (iPhone): the proof and nothing else, null with no shot. The shortcut (P33.15) and the price (P33.16) come later. */
+internal fun proofAlone(shot: com.cairnlabs.core.ui.FirstShot?, end: FirstCameraEnd?): com.cairnlabs.core.ui.StartPages? =
+    shot?.let { com.cairnlabs.core.ui.StartPages(it, shortcut = false, price = false, openAfter = end == FirstCameraEnd.SAVED_TO_OPEN) }
+
+/** P36.1: the note [tab] shows: the first camera's ([FirstCameraEnd]) is shown on Photos only. */
+internal fun noticeOn(tab: com.cairnlabs.core.ui.VaultTab, notice: String?): String? =
+    notice?.takeUnless { tab != com.cairnlabs.core.ui.VaultTab.PHOTOS && FirstCameraEnd.entries.any { end -> end.note == notice } }
 
 /**
  * P31.9: whether the first camera closes by itself: once its first photo or video is in the vault, or when there is no
@@ -2127,6 +2508,21 @@ internal fun viewerMayArrive(
     !fromCamera || waitedEnough ||
         (first != com.cairnlabs.core.viewer.PageState.Loading && (first !is com.cairnlabs.core.viewer.PageState.Shown<*> || uploaded))
 
+/**
+ * P36.4: what a Back gesture on [place] moves while the finger is down; null off Ember. Set it right after the handler.
+ * [leaves]: whether Back would leave the page just then. The pads and the recovery words never get one: they stand
+ * still (DESIGN principles 3 and 4).
+ */
+@Composable
+private fun pageBack(
+    place: com.cairnlabs.core.ui.ember.EmberPlace = com.cairnlabs.core.ui.ember.EmberPlace.PAGE,
+    leaves: () -> Boolean = { true },
+): BackPreview? {
+    val pictures = com.cairnlabs.core.ui.ember.LocalEmberPictures.current ?: return null
+    val ask by rememberUpdatedState(leaves)
+    return remember(pictures, place) { pictures.preview(place) { ask() } }
+}
+
 /** P10.7g: the Automatic backup page, opened from Settings. Back and the arrow return to Settings. */
 @Composable
 private fun AutoBackup(
@@ -2142,8 +2538,10 @@ private fun AutoBackup(
         LaunchedEffect(Unit) { onBack() }
         return
     }
+    val backPreview = pageBack()
     DisposableEffect(onBack) {
         host.setBackHandler(onBack)
+        host.setBackPreview(backPreview)
         onDispose { host.setBackHandler(null) }
     }
     // P19.5: read each time the page is shown; Recovery words returns here.
@@ -2153,6 +2551,22 @@ private fun AutoBackup(
     var quality by remember(open) {
         mutableStateOf(open?.activeSync?.let { com.cairnlabs.core.quality.PhotoQuality.of(it.meta.quality) })
     }
+    // P36.8: Ember's one Backup page also has the words, how to restore, and the reminder, as Backup and recovery has.
+    var reminderDays by remember(open) { mutableStateOf(open?.manifest?.areaSettings?.backupReminderDays ?: 0L) }
+    var reminderFailed by remember(open) { mutableStateOf(false) }
+    val more = com.cairnlabs.core.ui.BackupPageMore(
+        wordsState = open?.let { com.cairnlabs.core.ui.RecoveryWordsText.rowDetail(it.wordsKept, it.wordsSaved) },
+        reminderDays = reminderDays,
+        onReminderDays = open?.let { v ->
+            { days ->
+                reminderFailed = false
+                host.setBackupReminderDays(v, days) { ok -> if (ok) reminderDays = days else reminderFailed = true }
+            }
+        },
+        reminderFailed = reminderFailed,
+        onDismissReminderFailed = { reminderFailed = false },
+        changes = { open?.let { com.cairnlabs.core.ui.backupChanges(it, host.nowMillis()) } ?: com.cairnlabs.core.ui.BackupChanges(unsealed = true) },
+    )
     com.cairnlabs.core.ui.AutoBackupScreen(
         model, host::nowMillis, onBack, modifier, wordsSaved = wordsSaved, onWords = onWords, onDriveBackups = onDriveBackups,
         driveQuality = quality,
@@ -2161,6 +2575,7 @@ private fun AutoBackup(
         onRemoveDevice = { d -> open?.let { v -> host.removeSyncDevice(v, d) { model.refresh() } } },
         onHeldDeletes = { keep -> open?.let { v -> host.decideHeldDeletes(v, keep) { model.refresh() } } },
         onDismissRevoked = { open?.let { v -> host.dismissRevokedNotice(v) } },
+        more = more,
     )
 }
 
@@ -2173,8 +2588,10 @@ private fun DriveBackups(host: AppHost, autoBackup: com.cairnlabs.core.backup.au
         LaunchedEffect(Unit) { onBack() }
         return
     }
+    val backPreview = pageBack()
     DisposableEffect(model) {
         host.setBackHandler(onBack)
+        host.setBackPreview(backPreview)
         model.load()
         onDispose {
             host.setBackHandler(null)
@@ -2188,9 +2605,11 @@ private fun DriveBackups(host: AppHost, autoBackup: com.cairnlabs.core.backup.au
 private fun Storage(host: AppHost, modifier: Modifier, onBack: () -> Unit, onRecentlyDeleted: () -> Unit) {
     val vault = host.openVault() ?: return
     val model = remember(vault) { host.newStorage(vault) }
+    val backPreview = pageBack()
     DisposableEffect(model) {
         model.load()
         host.setBackHandler(onBack)
+        host.setBackPreview(backPreview)
         onDispose {
             host.setBackHandler(null)
             model.dispose()
@@ -2230,6 +2649,7 @@ private fun RecentlyDeletedPage(host: AppHost, modifier: Modifier, onBack: () ->
     }
     // Back closes the viewer first, then clears a selection, then leaves the screen
     // (not the app: P16.2, see FEEDBACK on Back from Settings).
+    val backPreview = pageBack { model.selection.isEmpty() }
     DisposableEffect(viewing != null) {
         val viewerOpen = viewing != null
         host.setBackHandler {
@@ -2239,6 +2659,7 @@ private fun RecentlyDeletedPage(host: AppHost, modifier: Modifier, onBack: () ->
                 DeletedBack.LEAVE -> onBack()
             }
         }
+        if (!viewerOpen) host.setBackPreview(backPreview)
         onDispose { host.setBackHandler(null) }
     }
     com.cairnlabs.core.ui.RecentlyDeletedScreen(
@@ -2298,6 +2719,9 @@ private fun Settings(
     onHistory: () -> Unit = {},
     onRecoveryWords: () -> Unit = {},
     tabScrollState: androidx.compose.foundation.ScrollState? = null,
+    /** P36.13: only the tab's list, beside the page its row [openRow] opened. */
+    listOnly: Boolean = false,
+    openRow: com.cairnlabs.core.ui.VaultGroup? = null,
 ) {
     var settings by remember { mutableStateOf(host.settings()) }
     // P12.3b 2.6: a change the host could not save was put back; said once here.
@@ -2364,6 +2788,17 @@ private fun Settings(
                 },
                 wordsSaved = area.wordsSaved,
                 backedUp = lastBackupAt > 0L,
+                // P36.8: the card's rule is the Backup page's, from the same model and the same open area.
+                ring = autoBackup?.let {
+                    val now = host.nowMillis()
+                    com.cairnlabs.core.ui.backupRing(
+                        com.cairnlabs.core.ui.backupPageView(
+                            it, now, area.wordsSaved,
+                            changes = com.cairnlabs.core.ui.backupChanges(area, now),
+                            sync = host.driveSyncView,
+                        ),
+                    )
+                },
             )
         },
         onBackup = if (host.hasFilePicker) onBackup else null,
@@ -2400,6 +2835,8 @@ private fun Settings(
         onDecoy = { coercion?.let { onDecoy(it.decoy) } },
         onDuress = { coercion?.let { onDuress(it.duress) } },
         restartRuleAvailable = host.lockdownModel.restartRuleAvailable(),
+        onEmailUs = host::emailUs,
+        appVersion = host.appVersion,
         decoyNotice = decoyNotice,
         onDismissDecoyNotice = { decoyNotice = null },
         // P15.4: the install's choice, read from the phone each time the page is drawn; the page changes it, then returns here.
@@ -2425,6 +2862,8 @@ private fun Settings(
         // P26.4: the Unlock and lock rows fit the unlock kind, which is the same in every area (SCREEN_MAP §15).
         unlockKind = unlockKind,
         tabScrollState = tabScrollState,
+        listOnly = listOnly,
+        openRow = openRow,
     )
 }
 
@@ -2442,9 +2881,11 @@ private fun UnlockHistoryPage(host: AppHost, modifier: Modifier, onBack: () -> U
     if (needsPro) {
         com.cairnlabs.core.ui.ProSheet(com.cairnlabs.core.ui.ProReason.Feature(com.cairnlabs.core.pro.ProFeature.UNLOCK_HISTORY)) { needsPro = false }
     }
+    val backPreview = pageBack()
     DisposableEffect(model, onBack) {
         model.load()
         host.setBackHandler(onBack)
+        host.setBackPreview(backPreview)
         onDispose {
             host.setBackHandler(null)
             model.dispose()
@@ -2477,8 +2918,10 @@ private fun AppIconPage(host: AppHost, modifier: Modifier, onBack: () -> Unit) {
         LaunchedEffect(Unit) { onBack() }
         return
     }
+    val backPreview = pageBack()
     DisposableEffect(onBack) {
         host.setBackHandler(onBack)
+        host.setBackPreview(backPreview)
         onDispose { host.setBackHandler(null) }
     }
     com.cairnlabs.core.ui.DisguisePage(control, onBack, modifier, allowsDisguise = { host.proAllows(com.cairnlabs.core.pro.ProFeature.DISGUISE) })
@@ -2489,8 +2932,10 @@ private fun AppIconPage(host: AppHost, modifier: Modifier, onBack: () -> Unit) {
 private fun Decoy(host: AppHost, modifier: Modifier, onBack: () -> Unit) {
     val vault = host.openVault() ?: return
     var deleting by remember { mutableStateOf(false) }
+    val backPreview = pageBack { !deleting }
     DisposableEffect(onBack) {
         host.setBackHandler { if (!deleting) onBack() }
+        host.setBackPreview(backPreview)
         onDispose { host.setBackHandler(null) }
     }
     com.cairnlabs.core.ui.DecoyPage(
@@ -2529,8 +2974,10 @@ private fun rememberFingerprintDecoyNote(host: AppHost, vault: com.cairnlabs.cor
 private fun Duress(host: AppHost, modifier: Modifier, onChange: () -> Unit, onBack: () -> Unit) {
     val vault = host.openVault() ?: return
     var removing by remember { mutableStateOf(false) }
+    val backPreview = pageBack { !removing }
     DisposableEffect(onBack) {
         host.setBackHandler { if (!removing) onBack() }
+        host.setBackPreview(backPreview)
         onDispose { host.setBackHandler(null) }
     }
     com.cairnlabs.core.ui.DuressPage(
@@ -2736,6 +3183,33 @@ private fun Setup(
     )
 }
 
+/** P36.10: the pages after the first camera. Back goes a page back, and from the first one on to Photos. */
+@Composable
+private fun StartPagesHost(
+    host: AppHost,
+    pages: com.cairnlabs.core.ui.StartPages,
+    notice: String?,
+    onDismissNotice: () -> Unit,
+    onLightGround: (Boolean) -> Unit,
+    onDone: () -> Unit,
+) {
+    val vault = host.openVault() ?: return
+    DisposableEffect(pages) {
+        host.setBackHandler { if (!pages.back()) onDone() }
+        onDispose { host.setBackHandler(null) }
+    }
+    com.cairnlabs.core.ui.StartPagesScreen(
+        pages,
+        look = remember(host) { appLookOf(host) },
+        notice = notice,
+        onDismissNotice = onDismissNotice,
+        shortcut = host.cameraWhileLocked,
+        pictureOf = { item, onLoaded -> host.pictureOf(vault, item, onLoaded) },
+        onLightGround = onLightGround,
+        onDone = onDone,
+    )
+}
+
 /** P17.3: the locked share screen; Back is Cancel, leaving or Done by its state (review I1). */
 @Composable
 private fun LockedShare(host: AppHost, model: com.cairnlabs.core.imports.LockedShareModel, modifier: Modifier) {
@@ -2755,6 +3229,7 @@ private fun Unlock(
     onRepair: (RepairReason) -> Unit,
     onErased: () -> Unit,
     onUpgrade: (com.cairnlabs.core.engine.UnlockedVault, com.cairnlabs.core.crypto.SecretBytes) -> Unit,
+    onLightGround: (Boolean) -> Unit = {},
 ) {
     // A new flow every time the screen appears, so it rereads the counter and unlock.kind.
     val flow = remember(host) { host.newUnlockFlow(onUnlocked, onErased, onUpgrade) }
@@ -2770,6 +3245,7 @@ private fun Unlock(
         // P16.5 final review: or, for a share of only text, that only files can be saved.
         note = if (incoming.waiting) com.cairnlabs.core.imports.IncomingShare.unlockNote(incoming.items.size) else incoming.notice,
         look = look,
+        onLightGround = onLightGround,
     )
 }
 

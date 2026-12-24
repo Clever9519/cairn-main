@@ -1,5 +1,6 @@
 package com.cairnlabs.core.ui
 
+import com.cairnlabs.core.ui.ember.EmberMotion
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -41,6 +42,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -98,6 +100,7 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -105,6 +108,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.cairnlabs.core.ui.theme.BAR_FONT_SCALE
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberSheetHandle
+import com.cairnlabs.core.ui.ember.EmberSwitch
+import com.cairnlabs.core.ui.ember.LocalEmberBarButton
+import com.cairnlabs.core.ui.ember.emberReadable
+import com.cairnlabs.core.ui.ember.emberUi
 import com.cairnlabs.core.ui.theme.Brand
 import com.cairnlabs.core.ui.theme.CappedText
 import com.cairnlabs.core.ui.theme.LocalVaultAccents
@@ -187,20 +196,25 @@ fun Modifier.arrive(order: Int = 0): Modifier {
     val moving = animationsOn() && !LocalInSlidingPage.current
     val progress = remember { Animatable(if (moving) 0f else 1f) }
     val fade = remember { Animatable(if (moving) 0f else 1f) }
-    val spec = VaultMotion.hero<Float>()
+    // Ember (Android): a list item's arrival, 300 ms `ease` (motion.md 10).
+    val spec = if (com.cairnlabs.core.ui.ember.EmberMotion.active) com.cairnlabs.core.ui.ember.EmberMotion.ease<Float>(300, reduced = com.cairnlabs.core.ui.ember.EmberMotion.reduced) else VaultMotion.hero<Float>()
     val fadeSpec = VaultMotion.fadeIn<Float>()
     LaunchedEffect(Unit) {
         if (progress.value == 1f) return@LaunchedEffect
-        if (order > 0) delay(RiseIn.delayMs(order))
+        if (order > 0) delay(if (com.cairnlabs.core.ui.ember.EmberMotion.active) order.coerceIn(0, RiseIn.MAX_ITEMS - 1) * com.cairnlabs.core.ui.ember.EmberMotion.StaggerMs.toLong() else RiseIn.delayMs(order))
         launch { fade.animateTo(1f, fadeSpec) }
         progress.animateTo(1f, spec)
     }
     return graphicsLayer {
         val p = progress.value
         alpha = fade.value.coerceIn(0f, 1f)
-        translationY = (1f - p) * 28.dp.toPx()
+        // Ember (Android): a list item's arrival, 8 dp (motion.md 10); else the old 28 dp.
+        translationY = (1f - p) * (if (EmberMotion.active) EMBER_ARRIVE_DP else 28f).dp.toPx()
     }
 }
+
+/** Ember's arrival distance for something new in a list or on a page (motion.md 10). */
+internal const val EMBER_ARRIVE_DP = 8f
 
 /**
  * P32.13: comes up from the bottom edge by its own height and fades in, with `move` (as [VaultMotion.bar]), the first
@@ -243,7 +257,8 @@ fun Modifier.arriveZoom(backdrop: Color = Color.Unspecified, covered: Boolean = 
     val moving = animationsOn()
     val progress = remember { Animatable(if (moving) 0f else 1f) }
     val fade = remember { Animatable(if (moving) 0f else 1f) }
-    val spec = VaultMotion.snappy<Float>()
+    // Ember (Android): the container transform's open, 420 ms `nav` (motion.md 3); else the old quick pop.
+    val spec = if (EmberMotion.active) VaultMotion.hero<Float>() else VaultMotion.snappy<Float>()
     val fadeSpec = VaultMotion.fadeIn<Float>()
     val solid = remember { covered }
     val arrived = remember { mutableStateOf(!moving) }
@@ -261,7 +276,9 @@ fun Modifier.arriveZoom(backdrop: Color = Color.Unspecified, covered: Boolean = 
     }.graphicsLayer {
         val p = progress.value
         alpha = fade.value.coerceIn(0f, 1f)
-        val s = 0.94f + 0.06f * p
+        // Ember (Android): the container transform's content scale, 0.92 to 1 (motion.md 3); else 0.94.
+        val from = if (EmberMotion.active) EmberMotion.ContentFromScale else 0.94f
+        val s = from + (1f - from) * p
         scaleX = s
         scaleY = s
     }
@@ -307,7 +324,10 @@ fun StepColumn(
 ) {
     val fontScale = LocalDensity.current.fontScale
     val room = remember { PageRoom() }
-    BoxWithConstraints(modifier.fillMaxSize()) {
+    // P36.13: on a tall tablet the step is a page of its own in the middle, so its buttons stay near what they are about.
+    val apart = actions != null && emberUi() && com.cairnlabs.core.ui.ember.emberWidthClass().wide
+    val page = if (apart) Modifier.heightIn(max = com.cairnlabs.core.ui.ember.EmberAdaptive.StepMaxHeight) else Modifier
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { BoxWithConstraints(page.fillMaxSize()) {
         val pinned = actions?.takeIf { pinsActions(fontScale, maxHeight) }
         val following = actions?.takeIf { pinned == null }
         val minHeight = if (centerVertically) maxHeight else 0.dp
@@ -324,9 +344,12 @@ fun StepColumn(
                             .padding(top = 16.dp, bottom = if (pinned == null) 16.dp else 0.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
+                        val short = this@BoxWithConstraints.maxHeight < SHORT_PAGE_BELOW
                         CompositionLocalProvider(LocalPageRoom provides room) {
-                            content()
-                            following?.invoke(this)
+                            CompositionLocalProvider(LocalShortPage provides short, LocalPageHeight provides this@BoxWithConstraints.maxHeight) {
+                                content()
+                                following?.invoke(this)
+                            }
                         }
                     }
                 }
@@ -335,7 +358,7 @@ fun StepColumn(
                 Column(column.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, content = pinned)
             }
         }
-    }
+    } }
 }
 
 /**
@@ -347,6 +370,13 @@ internal class PageRoom {
     var viewport by mutableIntStateOf(0)
     var content by mutableIntStateOf(0)
 }
+
+/** P36.1: a [StepColumn] under this tall (a 320 x 568 phone) draws its unlock or setup page tighter, so the pad fits. */
+internal val SHORT_PAGE_BELOW = 580.dp
+internal val LocalShortPage = staticCompositionLocalOf { false }
+
+/** P36.12: how tall the [StepColumn] around this point is; 0 outside one. */
+internal val LocalPageHeight = staticCompositionLocalOf { 0.dp }
 
 /** The [PageRoom] of the [StepColumn] around this point; null outside one (a pad there keeps its full size). */
 internal val LocalPageRoom = staticCompositionLocalOf<PageRoom?> { null }
@@ -375,11 +405,16 @@ private val PIN_MIN_HEIGHT = 560.dp
  */
 @Composable
 internal fun FlowHeader(title: String, onClose: () -> Unit, modifier: Modifier = Modifier, back: Boolean = false) {
-    Row(modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        VaultIconButton(onClick = onClose) {
-            Icon(if (back) VaultIcons.ArrowBack else VaultIcons.Close, contentDescription = if (back) "Back" else "Close")
+    val ember = emberUi()
+    Row(modifier.fillMaxWidth().padding(top = if (ember) 8.dp else 4.dp, bottom = if (ember) 12.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        // P36.8, Ember: the same floating circle as in a page's top bar.
+        CompositionLocalProvider(LocalEmberBarButton provides ember) {
+            VaultIconButton(onClick = onClose) {
+                Icon(if (back) VaultIcons.ArrowBack else VaultIcons.Close, contentDescription = if (back) "Back" else "Close")
+            }
         }
-        Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 4.dp).semantics { heading() })
+        val style = if (ember) Ember.type.screenTitle else MaterialTheme.typography.titleLarge
+        Text(title, style = style, modifier = Modifier.padding(start = if (ember) 12.dp else 4.dp).semantics { heading() })
     }
 }
 
@@ -434,11 +469,13 @@ private fun PillButton(
     container: Color,
     content: Color,
     fill: Brush? = null,
+    border: BorderStroke? = null,
 ) {
     Button(
         onClick = onClick,
         enabled = enabled,
         shape = CircleShape,
+        border = border,
         colors = ButtonDefaults.buttonColors(
             containerColor = container,
             contentColor = content,
@@ -474,12 +511,42 @@ internal fun GroundAction(text: String, onClick: () -> Unit, fill: Brush, conten
  */
 @Composable
 fun PrimaryAction(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, icon: ImageVector? = null) {
+    if (emberUi()) {
+        // Ember: the main action is the inverse of the canvas, white on dark and black on light.
+        val c = Ember.colors
+        PillButton(text, onClick, modifier, enabled, icon, container = c.inverse, content = c.onInverse)
+        return
+    }
     PillButton(text, onClick, modifier, enabled, icon, container = Color.Transparent, content = Brand.OnEmber, fill = Brand.Gradient)
+}
+
+/**
+ * A main button that makes something new (a photo, a recording, a note): on the empty pages, as the floating
+ * Camera, Record, Doc scan and New note. In Ember it takes the brand gradient with dark text, in both themes;
+ * every other main button is [PrimaryAction]. The old look draws both the same.
+ */
+@Composable
+fun CreateAction(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, icon: ImageVector? = null) {
+    if (emberUi()) {
+        PillButton(text, onClick, modifier, enabled, icon, container = Color.Transparent, content = Brand.OnEmber, fill = Brand.Gradient)
+        return
+    }
+    PrimaryAction(text, onClick, modifier, enabled, icon)
 }
 
 /** A second choice beside or under the primary one: a filled pill on the raised colour. */
 @Composable
 fun TonalAction(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, icon: ImageVector? = null) {
+    if (emberUi()) {
+        // Ember's secondary pill: outlined, on the canvas in dark and on white in light.
+        val c = Ember.colors
+        PillButton(
+            text, onClick, modifier, enabled, icon,
+            container = if (c.isDark) Color.Transparent else c.surface1, content = c.textPrimary,
+            border = BorderStroke(1.dp, c.outline),
+        )
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     PillButton(text, onClick, modifier, enabled, icon, container = scheme.surfaceContainerHighest, content = scheme.onSurface)
 }
@@ -487,6 +554,12 @@ fun TonalAction(text: String, onClick: () -> Unit, modifier: Modifier = Modifier
 /** An action that can't be undone (delete for good, erase): rose, and [text] says what it does in words. */
 @Composable
 fun DangerAction(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, icon: ImageVector? = null) {
+    if (emberUi()) {
+        // Ember: a destructive action is danger-coloured words, never a loud pill.
+        val c = Ember.colors
+        PillButton(text, onClick, modifier, enabled, icon, container = Color.Transparent, content = c.danger, border = BorderStroke(1.dp, c.outline))
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     PillButton(text, onClick, modifier, enabled, icon, container = scheme.errorContainer, content = scheme.onErrorContainer)
 }
@@ -516,6 +589,17 @@ enum class Tone { INFO, WARN, ERROR, OK, NEUTRAL }
 /** A tone's tile: its background, and the colour of the icon on it. */
 @Composable
 internal fun toneTile(tone: Tone): Pair<Color, Color> {
+    if (emberUi()) {
+        // Ember's content tints: coral for info, amber, a danger wash, green; neutral is a plain surface.
+        val c = Ember.colors
+        return when (tone) {
+            Tone.INFO -> c.tints.coral.container to c.tints.coral.content
+            Tone.WARN -> c.tints.amber.container to c.tints.amber.content
+            Tone.ERROR -> c.danger.copy(alpha = 0.16f) to c.danger
+            Tone.OK -> c.tints.green.container to c.tints.green.content
+            Tone.NEUTRAL -> c.surface3 to c.textSecondary
+        }
+    }
     val scheme = MaterialTheme.colorScheme
     val accent = when (tone) {
         Tone.INFO -> scheme.primary
@@ -550,6 +634,13 @@ fun HeroIcon(icon: ImageVector, modifier: Modifier = Modifier, tone: Tone = Tone
 /** A card that holds [ListRow]s, with a hairline between them. */
 @Composable
 fun ListGroup(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    if (emberUi()) {
+        // Ember's settings card: surface1 rows with 16 dp corners, split by 1 dp lines of the canvas colour.
+        Surface(color = Ember.colors.bg, shape = RoundedCornerShape(18.dp), modifier = modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp), content = content)
+        }
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     Surface(
         // The 1 dp gap between rows shows this colour: the hairline, with none above the first or below the last.
@@ -598,6 +689,8 @@ fun ListRow(
     detailTone: Tone = Tone.NEUTRAL,
     /** A small label after the title ([proTag]). */
     tag: String? = null,
+    /** P36.13 (Ember): the page this row opens is open beside the list. */
+    open: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
@@ -613,9 +706,9 @@ fun ListRow(
     Row(
         modifier
             .fillMaxWidth()
-            .background(scheme.surfaceContainer)
+            .background(if (emberUi()) (if (open) Ember.colors.surface3 else Ember.colors.surface1) else scheme.surfaceContainer)
             .then(act)
-            .heightIn(min = 64.dp)
+            .heightIn(min = if (emberUi()) 56.dp else 64.dp)
             .alpha(if (enabled) 1f else DISABLED_ALPHA)
             .padding(start = 14.dp, top = 10.dp, end = 12.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -623,7 +716,8 @@ fun ListRow(
     ) {
         if (icon != null) IconTile(icon, tone)
         // With large text the value goes under the words: beside them it squeezed the title into a narrow column.
-        val under = largeText()
+        // P36.13: so did a list beside its page.
+        val under = largeText() || com.cairnlabs.core.ui.ember.LocalNarrowList.current || valueUnderTitle(tag, value)
         val valueColor = if (valueTone == Tone.NEUTRAL) scheme.onSurfaceVariant else toneTile(valueTone).second
         val valueStyle = MaterialTheme.typography.bodySmall.tabular()
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -635,7 +729,7 @@ fun ListRow(
             if (value != null && under) Text(value, style = valueStyle, color = valueColor)
         }
         if (value != null && !under) {
-            Text(value, style = valueStyle, color = valueColor, textAlign = TextAlign.End, modifier = Modifier.widthIn(max = 140.dp))
+            Text(value, style = valueStyle, color = valueColor, textAlign = TextAlign.End, modifier = Modifier.widthIn(max = if (emberUi()) 156.dp else 140.dp))
         }
         when (end) {
             RowEnd.None -> Unit
@@ -648,11 +742,16 @@ fun ListRow(
     }
 }
 
+/** A long value beside a title that also has a label leaves the title a letter or two a line, so it goes under it. */
+internal fun valueUnderTitle(tag: String?, value: String?): Boolean = tag != null && value != null && value.length > LONG_VALUE
+
+private const val LONG_VALUE = 10
+
 /** A row's title, with its small label after it when it has one. */
 @Composable
 private fun TaggedTitle(title: String, tag: String?) {
     val scheme = MaterialTheme.colorScheme
-    val style = MaterialTheme.typography.titleSmall
+    val style = if (emberUi()) Ember.type.rowTitle else MaterialTheme.typography.titleSmall
     if (tag == null) {
         Text(title, style = style, color = scheme.onSurface)
         return
@@ -675,6 +774,11 @@ internal fun TitleTag(text: String) {
 /** The switch: solid Ember when on (the gradient is kept for a screen's one main action). */
 @Composable
 fun VaultSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    if (emberUi()) {
+        // Ember's 52 x 32 toggle; its own tick when it is the control, none when a row toggles itself.
+        EmberSwitch(checked, modifier, enabled, onCheckedChange)
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     Switch(
@@ -720,7 +824,7 @@ fun VaultChip(
         leadingIcon = icon?.let { { Icon(it, contentDescription = null, modifier = Modifier.size(18.dp)) } },
         trailingIcon = trailing?.let { { Icon(it, contentDescription = null, modifier = Modifier.size(18.dp)) } },
         shape = CircleShape,
-        colors = FilterChipDefaults.filterChipColors(
+        colors = if (emberUi()) emberChipColors() else FilterChipDefaults.filterChipColors(
             containerColor = scheme.surfaceContainer,
             labelColor = scheme.onSurface,
             iconColor = scheme.onSurfaceVariant,
@@ -732,8 +836,8 @@ fun VaultChip(
         border = FilterChipDefaults.filterChipBorder(
             enabled = enabled,
             selected = selected,
-            borderColor = scheme.outlineVariant,
-            selectedBorderColor = Color.Transparent,
+            borderColor = if (emberUi()) Ember.colors.outline else scheme.outlineVariant,
+            selectedBorderColor = if (emberUi()) Ember.colors.indicatorEdge else Color.Transparent,
         ),
         modifier = modifier.pressScale(enabled).heightIn(min = 36.dp),
     )
@@ -804,8 +908,11 @@ internal fun GradientPill(icon: ImageVector, label: String, onClick: () -> Unit,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        // The create pill: the brand gradient with dark text, in both looks and both themes (P36.3).
         Icon(icon, contentDescription = null, tint = Brand.OnEmber)
-        Text(label, style = MaterialTheme.typography.titleSmall, color = Brand.OnEmber)
+        // Ember: the same words as the Camera button on Photos (P36.7).
+        val words = if (emberUi()) Ember.type.label.copy(fontSize = Ember.type.body.fontSize, fontWeight = FontWeight.Bold) else MaterialTheme.typography.titleSmall
+        Text(label, style = words, color = Brand.OnEmber)
     }
 }
 
@@ -839,6 +946,10 @@ internal fun PillSwitch(
     val scheme = MaterialTheme.colorScheme
     // One Ember fill that slides to the picked half (P22 B11, `move`); read in the draw phase.
     val place by animateFloatAsState(selected.toFloat(), VaultMotion.move<Float>().orAtOnce(), label = "pill fill")
+    // Ember: the picked half is the indicator pill with plain text, like the nav (no coral fill).
+    val ember = emberUi()
+    val fillColor = if (ember) Ember.colors.indicator else scheme.primary
+    val onInk = if (ember) Ember.colors.textPrimary else scheme.onPrimary
     Row(
         modifier
             .heightIn(min = BUTTON_HEIGHT)
@@ -852,7 +963,7 @@ internal fun PillSwitch(
                 if (options.isEmpty()) return@drawBehind
                 val w = size.width / options.size
                 drawRoundRect(
-                    scheme.primary,
+                    fillColor,
                     topLeft = androidx.compose.ui.geometry.Offset(place * w, 0f),
                     size = androidx.compose.ui.geometry.Size(w, size.height),
                     cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2f),
@@ -861,7 +972,7 @@ internal fun PillSwitch(
     ) {
         options.forEachIndexed { index, label ->
             val on = index == selected
-            val ink by animateColorAsState(if (on) scheme.onPrimary else scheme.onSurfaceVariant, VaultMotion.fadeIn(), label = "half ink")
+            val ink by animateColorAsState(if (on) onInk else scheme.onSurfaceVariant, VaultMotion.fadeIn(), label = "half ink")
             Box(
                 Modifier
                     .weight(1f)
@@ -913,16 +1024,24 @@ fun VaultSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     title: String? = null,
+    /** The space under the last piece; less only where a sheet would not fit the shortest phone. */
+    bottom: Dp = 24.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    // Ember (Android): on Medium and wider windows the sheet floats, 560 dp at most, its four corners rounded, 16 dp
+    // above the navigation bar (components.md "Every bottom sheet"). Phones keep the full-width sheet.
+    val floating = emberUi() && com.cairnlabs.core.ui.ember.emberWidthClass().wide
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        modifier = modifier,
+        modifier = if (floating) modifier.padding(bottom = 16.dp) else modifier,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        sheetMaxWidth = if (floating) com.cairnlabs.core.ui.ember.EmberAdaptive.SheetMax else BottomSheetDefaults.SheetMaxWidth,
+        shape = if (floating) RoundedCornerShape(28.dp) else RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = if (emberUi()) Ember.colors.bgSheet else MaterialTheme.colorScheme.surfaceContainerLow,
+        scrimColor = if (emberUi()) Ember.colors.scrimSheet else BottomSheetDefaults.ScrimColor,
+        dragHandle = { if (emberUi()) EmberSheetHandle() else BottomSheetDefaults.DragHandle() },
     ) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = bottom)) {
             if (title != null) {
                 Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 10.dp).semantics { heading() })
             }
@@ -999,7 +1118,7 @@ fun VaultDialog(
         // The secure policy stays at its default (inherit), whatever [dismissable] says.
         properties = DialogProperties(dismissOnBackPress = dismissable, dismissOnClickOutside = dismissable),
         shape = MaterialTheme.shapes.extraLarge,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        containerColor = if (emberUi()) emberDialogColor() else MaterialTheme.colorScheme.surfaceContainerHigh,
         icon = tile,
         // P26.7 (L14): the title starts where the body does (Material centres it under an icon).
         title = { Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Start, modifier = Modifier.fillMaxWidth()) },
@@ -1012,7 +1131,8 @@ fun VaultDialog(
 @Composable
 private fun DialogButton(action: DialogAction, quiet: Boolean) {
     val scheme = MaterialTheme.colorScheme
-    val colors = when (action.style) {
+    val ember = emberUi()
+    val colors = if (ember) emberDialogButtonColors(action.style, quiet) else when (action.style) {
         DialogStyle.PLAIN -> ButtonDefaults.textButtonColors(contentColor = if (quiet) scheme.onSurfaceVariant else scheme.primary)
         DialogStyle.FILLED -> ButtonDefaults.buttonColors(containerColor = scheme.primary, contentColor = scheme.onPrimary)
         DialogStyle.DANGER -> ButtonDefaults.buttonColors(containerColor = scheme.errorContainer, contentColor = scheme.onErrorContainer)
@@ -1022,6 +1142,8 @@ private fun DialogButton(action: DialogAction, quiet: Boolean) {
         enabled = action.enabled,
         shape = CircleShape,
         colors = colors,
+        // Ember: the quiet answer is an outlined pill beside the main one.
+        border = if (ember && quiet && action.style == DialogStyle.PLAIN) BorderStroke(1.dp, Ember.colors.outline) else null,
         modifier = Modifier.heightIn(min = 44.dp).pressScale(action.enabled),
     ) { Text(action.label) }
 }
@@ -1042,14 +1164,16 @@ fun Toast(message: String?, onGone: () -> Unit, modifier: Modifier = Modifier, i
     val gone by rememberUpdatedState(onGone)
     val scheme = MaterialTheme.colorScheme
     key(message) {
+        val ember = emberUi()
         // P32.14: when its time is up it fades out quickly, then goes. Anything else that takes it away (a lock, a new
         // screen) takes it in the same frame, with its parent (DESIGN principle 3).
         val leaving = rememberTimedLeave(TOAST_MS) { gone() }
         Surface(
-            color = scheme.surfaceContainerLowest,
-            contentColor = scheme.onSurface,
+            // Ember: a snackbar is an inverse pill.
+            color = if (ember) Ember.colors.inverse else scheme.surfaceContainerLowest,
+            contentColor = if (ember) Ember.colors.onInverse else scheme.onSurface,
             shape = CircleShape,
-            border = BorderStroke(1.dp, scheme.outlineVariant),
+            border = if (ember) null else BorderStroke(1.dp, scheme.outlineVariant),
             shadowElevation = 6.dp,
             modifier = modifier.padding(horizontal = 16.dp).arriveZoom().graphicsLayer { alpha = leaving.value }
                 .semantics { liveRegion = LiveRegionMode.Polite },
@@ -1112,6 +1236,20 @@ class UndoCountdown(private val durationMs: Long = UNDO_MS, private val elapsedM
     }
 }
 
+/** "Undo" and its countdown line on Ember's inverse bar: a deep orange on cream (dark), a pale one on near-black (light). */
+internal fun emberUndoInk(c: com.cairnlabs.core.ui.ember.EmberColors): Color = if (c.isDark) Color(0xFFB8420C) else c.coralChip
+
+/** The Undo bar's words for what the last delete moved (P36.7): how many, when it is more than one. */
+internal fun movedToDeletedText(count: Int): String =
+    if (count > 1) "$count moved to Recently deleted" else "Moved to Recently deleted"
+
+/** What a delete did not move (P36.7); the rest is in the Undo bar's count. */
+internal fun deleteFailedText(count: Int): String = "$count could not be deleted. Try again."
+
+/** As [deleteFailedText], for the Audio tab. */
+internal fun recordingsNotDeletedText(count: Int): String =
+    if (count == 1) "The recording could not be deleted. Try again." else deleteFailedText(count)
+
 /**
  * "Moved to Recently deleted · Undo", for [UNDO_MS] after a delete (P16.2), with
  * a line that runs down. [shown] is what the last delete moved; empty hides it.
@@ -1127,7 +1265,20 @@ internal fun UndoBar(
     text: String = "Moved to Recently deleted",
 ) {
     if (shown.isEmpty()) return
-    val countdown = remember(shown) {
+    UndoPill(shown, text, detail = null, onUndo = onUndo, onTimeout = onTimeout, modifier = modifier)
+}
+
+/** [UndoBar]'s pill for any change: [change] is new for each one and starts the time again; [detail] is a second line. */
+@Composable
+internal fun UndoPill(
+    change: Any,
+    text: String,
+    detail: String?,
+    onUndo: () -> Unit,
+    onTimeout: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val countdown = remember(change) {
         val start = TimeSource.Monotonic.markNow()
         UndoCountdown { start.elapsedNow().inWholeMilliseconds }
     }
@@ -1138,20 +1289,24 @@ internal fun UndoBar(
     LaunchedEffect(countdown) {
         while (countdown.remainingMs > 0) withFrameNanos { left = countdown.fraction }
     }
-    val accent = MaterialTheme.colorScheme.inversePrimary
+    // Ember: orange words that read on the inverse pill (cream in dark, near-black in light).
+    val accent = if (emberUi()) emberUndoInk(Ember.colors) else MaterialTheme.colorScheme.inversePrimary
     // Keyed by the delete, so a second one comes up again. It leaves at once.
     key(countdown) {
         Surface(
             color = MaterialTheme.colorScheme.inverseSurface,
             contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(if (emberUi()) 18.dp else 16.dp),
             shadowElevation = 6.dp,
-            modifier = modifier.padding(horizontal = 16.dp).fillMaxWidth().barIn().graphicsLayer { alpha = leaving.value }
+            modifier = modifier.emberReadable(com.cairnlabs.core.ui.ember.EmberAdaptive.SheetMax).padding(horizontal = 16.dp).fillMaxWidth().barIn().graphicsLayer { alpha = leaving.value }
                 .semantics { liveRegion = LiveRegionMode.Polite },
         ) {
             Box {
                 Row(Modifier.padding(start = 16.dp, end = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(text, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f).padding(vertical = 14.dp))
+                    Column(Modifier.weight(1f).padding(vertical = if (detail == null) 14.dp else 8.dp)) {
+                        Text(text, style = MaterialTheme.typography.labelLarge)
+                        if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall)
+                    }
                     VaultTextButton(
                         onClick = { countdown.undo(onUndo) },
                         colors = ButtonDefaults.textButtonColors(contentColor = accent),
@@ -1191,29 +1346,51 @@ fun NoticeCard(
     var closing by remember(text, detail) { mutableStateOf(false) }
     // The caller's modifier goes on the outside, where a lazy list looks for its item's animation.
     FoldAway(folded = closing, onFolded = { onDismiss?.invoke() }, modifier = modifier) {
+        val ember = emberUi()
         Surface(
-            color = scheme.surfaceContainer,
+            // Ember: a banner on surface3; only an error keeps an edge.
+            color = if (ember) Ember.colors.surface3 else scheme.surfaceContainer,
             contentColor = scheme.onSurface,
             shape = MaterialTheme.shapes.medium,
-            border = BorderStroke(1.dp, if (tone == Tone.ERROR) scheme.error.copy(alpha = 0.3f) else scheme.outlineVariant),
+            border = if (ember && tone != Tone.ERROR) null else BorderStroke(1.dp, if (tone == Tone.ERROR) scheme.error.copy(alpha = 0.3f) else scheme.outlineVariant),
             modifier = Modifier.fillMaxWidth(),
         ) {
             val edge = if (actionBeside) 8.dp else 14.dp
-            Row(Modifier.padding(start = 14.dp, top = edge, bottom = if (actionBeside) edge else 12.dp, end = if (onDismiss != null) 4.dp else 14.dp)) {
-                IconTile(icon, tone, size = 38.dp)
-                Spacer(Modifier.size(12.dp))
-                Column(Modifier.weight(1f).align(Alignment.CenterVertically), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    // With a detail under it the line is a title; alone it is a sentence.
-                    Text(text, style = if (detail != null) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyLarge)
-                    if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-                    if (!actionBeside) action?.invoke()
-                }
-                if (actionBeside && action != null) Box(Modifier.align(Alignment.CenterVertically)) { action() }
-                if (onDismiss != null) {
+            val dismiss: (@Composable () -> Unit)? = onDismiss?.let {
+                {
                     VaultIconButton(onClick = { closing = true }, modifier = Modifier.padding(start = 4.dp)) {
                         Icon(VaultIcons.Close, contentDescription = "Dismiss", tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                     }
                 }
+            }
+            val words: @Composable () -> Unit = {
+                // With a detail under it the line is a title; alone it is a sentence.
+                Text(text, style = if (detail != null) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyLarge)
+                if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            }
+            // P36.7 (Ember, large text): between the icon and the X the words get one narrow column, so they take the
+            // card's whole width under those two, and the buttons come under the words.
+            if (ember && largeText()) {
+                Column(Modifier.padding(start = 14.dp, top = edge, bottom = 12.dp, end = 4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconTile(icon, tone, size = 38.dp)
+                        Spacer(Modifier.weight(1f))
+                        dismiss?.invoke()
+                    }
+                    Column(Modifier.fillMaxWidth().padding(top = 8.dp, end = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        words()
+                        action?.invoke()
+                    }
+                }
+            } else Row(Modifier.padding(start = 14.dp, top = edge, bottom = if (actionBeside) edge else 12.dp, end = if (onDismiss != null) 4.dp else 14.dp)) {
+                IconTile(icon, tone, size = 38.dp)
+                Spacer(Modifier.size(12.dp))
+                Column(Modifier.weight(1f).align(Alignment.CenterVertically), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    words()
+                    if (!actionBeside) action?.invoke()
+                }
+                if (actionBeside && action != null) Box(Modifier.align(Alignment.CenterVertically)) { action() }
+                dismiss?.invoke()
             }
         }
     }
@@ -1358,5 +1535,35 @@ fun ProgressRing(
             }
         }
         if (label != null) Text(label, style = MaterialTheme.typography.titleLarge.tabular())
+    }
+}
+
+/* ---- Ember colours for the parts above (Android only; docs/android-ember-plan.md) ---- */
+
+@Composable
+private fun emberChipColors(): androidx.compose.material3.SelectableChipColors {
+    val c = Ember.colors
+    return FilterChipDefaults.filterChipColors(
+        containerColor = Color.Transparent,
+        labelColor = c.textSecondary,
+        iconColor = c.textSecondary,
+        selectedContainerColor = c.indicator,
+        selectedLabelColor = c.textPrimary,
+        selectedLeadingIconColor = c.textPrimary,
+        selectedTrailingIconColor = c.textPrimary,
+    )
+}
+
+/** Ember's dialog card: surface2 on dark, white on light. */
+@Composable
+private fun emberDialogColor(): Color = Ember.colors.let { c -> if (c.isDark) c.surface2 else c.surface1 }
+
+@Composable
+private fun emberDialogButtonColors(style: DialogStyle, quiet: Boolean): androidx.compose.material3.ButtonColors {
+    val c = Ember.colors
+    return when (style) {
+        DialogStyle.PLAIN -> ButtonDefaults.textButtonColors(contentColor = if (quiet) c.textPrimary else c.textPrimary)
+        DialogStyle.FILLED -> ButtonDefaults.buttonColors(containerColor = c.inverse, contentColor = c.onInverse)
+        DialogStyle.DANGER -> ButtonDefaults.buttonColors(containerColor = c.danger, contentColor = c.onInverse)
     }
 }

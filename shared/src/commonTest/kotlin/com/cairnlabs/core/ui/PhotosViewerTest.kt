@@ -57,9 +57,20 @@ class PhotosViewerTest {
     @Test
     fun theUndoBarSitsClearAboveATabsFloatingButtons() {
         val buttonsTop = TABS_HEIGHT + FLOATING_GAP + BUTTON_HEIGHT
-        assertTrue(undoBarBottom(overViewer = false, overPage = false) >= buttonsTop + 8.dp)
-        assertEquals(VIEWER_BAR_HEIGHT + 12.dp, undoBarBottom(overViewer = true, overPage = false))
-        assertEquals(24.dp, undoBarBottom(overViewer = false, overPage = true))
+        val tab = undoSpot(cameraOrScan = false, overViewer = false)
+        assertFalse(tab.top)
+        assertTrue(tab.gap >= buttonsTop + 8.dp)
+    }
+
+    /** P36.3: never over a button: above an open photo's actions, and at the top in the camera and scan flow. */
+    @Test
+    fun theUndoBarClearsThePhotosActionsAndSitsAtTheTopOfAScan() {
+        assertEquals(UndoSpot(top = false, gap = VIEWER_BAR_HEIGHT + 12.dp), undoSpot(cameraOrScan = false, overViewer = true))
+        for (overViewer in listOf(false, true)) {
+            val scan = undoSpot(cameraOrScan = true, overViewer = overViewer)
+            assertTrue(scan.top, "a scan's buttons are at the bottom")
+            assertTrue(scan.gap >= 64.dp, "under the top bar's buttons")
+        }
     }
 
     /** P21.18 F12: an empty page's own buttons are where the bar sits, so the page waits for the bar to go. */

@@ -111,6 +111,7 @@ class LiveItemsOnlyTest {
         val library = AudioLibrary(vault, { now })
         val automatic = library.automaticName(rec)
         assertEquals(automatic, library.label(rec))
+        assertEquals(library.recordedAt(rec).substringAfterLast(", "), library.shortRecordedAt(rec).substringAfterLast(", "))
 
         library.rename(rec, "  Dentist  ")
         assertEquals("Dentist", library.label(library.groups.single().items.single()))

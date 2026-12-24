@@ -20,15 +20,13 @@ struct WordsPage: View {
         let flow = session.flow
         let shown = flow.wordsShown
         let secretName = flow.kind == UnlockKind.pin ? "PIN" : "pattern"
-        ScrollPage(top: TopBar(back: "Back", onBack: { flow.back() })) {
-            Text(SpareKeyText.shared.EYEBROW).font(.footnote.weight(.semibold)).foregroundStyle(Palette.ember)
+        ScrollPage(top: TopBar(back: "Back", onBack: { flow.back() }), cat: CatMood.careful) {
             PageTitle(text: iphoneCase(SpareKeyText.shared.TITLE))
-            PageBody(text: SpareKeyText.shared.body(secretName: secretName))
-            WordColumns(shown: shown, word: { session.wordAt(i: Int32($0)) }, onShow: { flow.showWords() })
+            PageBody(text: IphoneFirstRunWords.shared.wordsBody(secretName: secretName))
+            WordColumns(shown: shown, word: { session.wordAt(i: Int32($0)) })
             if flow.saveFailed { NoticeLine(text: RecoveryWordsText.shared.SAVE_FAILED) }
         } buttons: {
-            MainButton(title: iphoneCase(RecoveryWordsText.shared.WROTE_DOWN)) { session.wroteDown() }
-                .disabled(!shown || session.savingFile)
+            ShowOrWroteDownButton(shown: shown, busy: session.savingFile, onShow: { flow.showWords() }, onWroteDown: { session.wroteDown() })
             // Build 15 (Owner: no way to save them to Files here): as on Android and on the Vault tab's words page.
             SecondButton(title: session.savingFile ? V.SAVING : V.SAVE_FILE) { model.askFile = true }
                 .disabled(session.savingFile)
@@ -63,28 +61,54 @@ struct WordsPage: View {
     }
 }
 
-/// The 12 words in two columns, 1 to 6 and 7 to 12, hidden until "Show the Words" (setup, the Vault tab, a new decoy).
+/// The words pages' one main button (P33.22, as Android's `ShowOrWroteDown`): "Show the Words", then in the same place
+/// "I Wrote Them Down". It takes no tap for the first 700 ms, nor for 700 ms after it changed, so a tap meant for the page
+/// before, or the second of a double tap, answers nothing.
+struct ShowOrWroteDownButton: View {
+    let shown: Bool
+    let busy: Bool
+    let onShow: () -> Void
+    let onWroteDown: () -> Void
+    /// What the button says once it has said it long enough; nil until then.
+    @State private var settled: Bool?
+
+    var body: some View {
+        let ready = settled == shown && !busy
+        MainButton(title: shown ? IphoneFirstRunWords.shared.WROTE_DOWN : IphoneFirstRunWords.shared.SHOW_WORDS) {
+            guard ready else { return }
+            if shown { onWroteDown() } else { onShow() }
+        }
+        .disabled(!ready)
+        .task(id: shown) {
+            let wait = Int(IphoneFirstRunWords.shared.WORDS_WAIT_MS)
+            try? await Task.sleep(for: .milliseconds(wait))
+            if !Task.isCancelled { settled = shown }
+        }
+    }
+}
+
+/// The 12 words in two columns, 1 to 6 and 7 to 12 (setup, the Vault tab, a new decoy). Until "Show the Words" a grey bar
+/// stands where each will be: nothing lies over them, and VoiceOver says only that they are hidden.
 struct WordColumns: View {
     let shown: Bool
     /// The word in a place, asked for only where it is drawn.
     let word: (Int) -> String?
-    let onShow: () -> Void
 
     var body: some View {
-        ZStack {
-            HStack(alignment: .top, spacing: 12) {
-                column(0..<6, shown: shown)
-                column(6..<12, shown: shown)
-            }
-            .accessibilityHidden(!shown)
-            if !shown {
-                Button(iphoneCase(RecoveryWordsText.shared.SHOW), action: onShow)
-                    .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
-                    .accessibilityHint(RecoveryWordsText.shared.HIDDEN)
-            }
-        }
         if shown {
-            Text(RecoveryWordsText.shared.KEEP_NOTE).font(.footnote).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
+            columns
+        } else {
+            columns
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(IphoneFirstRunWords.shared.WORDS_HIDDEN)
+        }
+        Text(IphoneFirstRunWords.shared.KEEP_NOTE).font(.footnote).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
+    }
+
+    private var columns: some View {
+        HStack(alignment: .top, spacing: 12) {
+            column(0..<6, shown: shown)
+            column(6..<12, shown: shown)
         }
     }
 
@@ -98,6 +122,10 @@ struct WordColumns: View {
                         .font(.body.weight(.medium))
                         .privacySensitive()
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .overlay(alignment: .leading) {
+                            // One length for all twelve: a bar says nothing about its word.
+                            if !shown { Capsule().fill(Color(.systemFill)).frame(width: 64, height: 10) }
+                        }
                 }
                 .frame(minHeight: 36)
                 .padding(.horizontal, 10)

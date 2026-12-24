@@ -122,14 +122,13 @@ struct KeepWordsPage: View {
         let _ = watch.tick
         let shown = words.wordsShown
         let saving = words.savingFile
-        ScrollPage(top: TopBar(back: "Back", onBack: onBack)) {
+        ScrollPage(top: TopBar(back: "Back", onBack: onBack), cat: CatMood.careful) {
             PageTitle(text: title)
             PageBody(text: text)
-            WordColumns(shown: shown, word: { words.wordAt(i: Int32($0)) }, onShow: { words.showWords() })
+            WordColumns(shown: shown, word: { words.wordAt(i: Int32($0)) })
             if words.saveFailed { NoticeLine(text: RecoveryWordsText.shared.SAVE_FAILED) }
         } buttons: {
-            MainButton(title: iphoneCase(RecoveryWordsText.shared.WROTE_DOWN)) { words.wroteDown() }
-                .disabled(!shown || saving)
+            ShowOrWroteDownButton(shown: shown, busy: saving, onShow: { words.showWords() }, onWroteDown: { words.wroteDown() })
             SecondButton(title: saving ? V.SAVING : V.SAVE_FILE) { askFile = true }
                 .disabled(saving)
             Button(other.0, action: other.1)

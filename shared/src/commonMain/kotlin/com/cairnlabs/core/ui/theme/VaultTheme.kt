@@ -40,6 +40,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cairnlabs.core.ui.VaultMotion
+import com.cairnlabs.core.ui.ember.emberThemeFade
+import com.cairnlabs.core.ui.ember.toScheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -409,18 +411,21 @@ fun Modifier.riseIn(index: Int): Modifier {
     val moving = animationsOn() && !com.cairnlabs.core.ui.LocalInSlidingPage.current
     val progress = remember { Animatable(if (moving) 0f else 1f) }
     val fade = remember { Animatable(if (moving) 0f else 1f) }
-    val spec = VaultMotion.hero<Float>()
+    // Ember (Android): a list item's arrival, 300 ms `ease` (motion.md 10).
+    val spec = if (com.cairnlabs.core.ui.ember.EmberMotion.active) com.cairnlabs.core.ui.ember.EmberMotion.ease<Float>(300, reduced = com.cairnlabs.core.ui.ember.EmberMotion.reduced) else VaultMotion.hero<Float>()
     val fadeSpec = VaultMotion.fadeIn<Float>()
     LaunchedEffect(Unit) {
         if (progress.value == 1f) return@LaunchedEffect
-        delay(RiseIn.delayMs(index))
+        // Ember (Android): the skill's 30 ms stagger and 8 dp arrival (motion.md 1, 10); else the old 40 ms and 12 dp.
+        delay(if (com.cairnlabs.core.ui.ember.EmberMotion.active) index.coerceIn(0, RiseIn.MAX_ITEMS - 1) * com.cairnlabs.core.ui.ember.EmberMotion.StaggerMs.toLong() else RiseIn.delayMs(index))
         launch { fade.animateTo(1f, fadeSpec) }
         progress.animateTo(1f, spec)
     }
+    val distance = if (com.cairnlabs.core.ui.ember.EmberMotion.active) 8.dp else RiseIn.Distance
     return graphicsLayer {
         val p = progress.value
         alpha = fade.value.coerceIn(0f, 1f)
-        translationY = (1f - p) * RiseIn.Distance.toPx()
+        translationY = (1f - p) * distance.toPx()
     }
 }
 
@@ -433,6 +438,10 @@ fun Modifier.riseIn(index: Int): Modifier {
  */
 @Composable
 fun DarkChrome(content: @Composable () -> Unit) {
+    if (com.cairnlabs.core.ui.ember.emberUi()) {
+        EmberDarkChrome(content)
+        return
+    }
     CompositionLocalProvider(LocalVaultAccents provides VaultAccentsDark, LocalContentColor provides VaultDark.onSurface) {
         MaterialExpressiveTheme(
             colorScheme = VaultDark,
@@ -453,8 +462,14 @@ fun DarkChrome(content: @Composable () -> Unit) {
 fun VaultTheme(
     dark: Boolean = isSystemInDarkTheme(),
     font: FontFamily? = null,
+    ember: Boolean = com.cairnlabs.core.ui.ember.LocalEmberUi.current,
+    reduceMotion: Boolean = com.cairnlabs.core.ui.ember.LocalEmberReduced.current,
     content: @Composable () -> Unit,
 ) {
+    if (ember) {
+        EmberVaultTheme(dark, font, reduceMotion, content)
+        return
+    }
     val typography = remember(font) { vaultTypography(font ?: FontFamily.Default) }
     CompositionLocalProvider(LocalVaultAccents provides if (dark) VaultAccentsDark else VaultAccentsLight) {
         MaterialExpressiveTheme(
@@ -462,6 +477,64 @@ fun VaultTheme(
             motionScheme = MotionScheme.expressive(),
             shapes = VaultShapes,
             typography = typography,
+            content = content,
+        )
+    }
+}
+
+// ---- Ember (Android only) ----
+
+/** Ember's accents in VaultAccents terms: "ok" is Ember's success green. */
+private fun emberAccents(c: com.cairnlabs.core.ui.ember.EmberColors) = VaultAccents(
+    ok = c.success,
+    okContainer = c.tints.green.container,
+    onOkContainer = c.tints.green.content,
+)
+
+/**
+ * The Ember redesign's theme (docs/android-ember-plan.md): Ember's tokens, type, shapes and motion, with
+ * [com.cairnlabs.core.ui.ember.LocalEmberUi] true so every Ember branch in the UI draws. Only the Android
+ * host asks for it (`VaultTheme(ember = true)`); every other caller keeps the theme above unchanged.
+ */
+@Composable
+private fun EmberVaultTheme(dark: Boolean, font: FontFamily?, reduceMotion: Boolean, content: @Composable () -> Unit) {
+    val colors = if (dark) com.cairnlabs.core.ui.ember.EmberDarkColors else com.cairnlabs.core.ui.ember.EmberLightColors
+    val type = remember(font) { com.cairnlabs.core.ui.ember.EmberType(font = font ?: FontFamily.Default) }
+    val typography = remember(type) { com.cairnlabs.core.ui.ember.emberTypography(type) }
+    val scheme = remember(colors) { colors.toScheme() }
+    CompositionLocalProvider(
+        LocalVaultAccents provides emberAccents(colors),
+        com.cairnlabs.core.ui.ember.LocalEmberUi provides true,
+        com.cairnlabs.core.ui.ember.LocalEmberReduced provides reduceMotion,
+        com.cairnlabs.core.ui.ember.LocalEmberColors provides colors,
+        com.cairnlabs.core.ui.ember.LocalEmberType provides type,
+    ) {
+        MaterialExpressiveTheme(
+            colorScheme = scheme,
+            motionScheme = com.cairnlabs.core.ui.ember.EmberMotionScheme,
+            shapes = com.cairnlabs.core.ui.ember.EmberM3Shapes,
+            typography = typography,
+        ) {
+            androidx.compose.foundation.layout.Box(Modifier.emberThemeFade(dark)) { content() }
+        }
+    }
+}
+
+/** [DarkChrome] in Ember: the camera's and viewer's bars take Ember's dark tokens in both themes. */
+@Composable
+private fun EmberDarkChrome(content: @Composable () -> Unit) {
+    val colors = com.cairnlabs.core.ui.ember.EmberDarkColors
+    val scheme = remember { colors.toScheme() }
+    CompositionLocalProvider(
+        LocalVaultAccents provides emberAccents(colors),
+        LocalContentColor provides colors.textPrimary,
+        com.cairnlabs.core.ui.ember.LocalEmberColors provides colors,
+    ) {
+        MaterialExpressiveTheme(
+            colorScheme = scheme,
+            motionScheme = MaterialTheme.motionScheme,
+            shapes = MaterialTheme.shapes,
+            typography = MaterialTheme.typography,
             content = content,
         )
     }

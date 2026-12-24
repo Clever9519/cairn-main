@@ -24,6 +24,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.cairnlabs.core.camera.CaptureMode
 import com.cairnlabs.core.ui.theme.VaultIcons
+import androidx.compose.material3.CheckboxDefaults
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberTintCircle
+import com.cairnlabs.core.ui.ember.emberUi
 
 /**
  * The phone camera sheet's words (P8.17; shortened in P21.6 to Owner's one line, from the Camera board). The same
@@ -54,20 +58,40 @@ internal fun PhoneCameraSheet(
 ) {
     // "Don't show this again" is kept only if the owner goes on to open the phone camera.
     var dontShowAgain by remember { mutableStateOf(false) }
+    // Ember (Android only): a coral tint circle (it is about capturing), Ember's title and body, an Ember checkbox.
+    val ember = emberUi()
     VaultSheet(onDismiss = onStay) {
-        IconTile(VaultIcons.MobileCamera, Tone.INFO, size = 56.dp, modifier = Modifier.padding(top = 4.dp))
-        Spacer(Modifier.height(14.dp))
-        Text(PhoneCameraSheetText.TITLE, style = MaterialTheme.typography.headlineSmall)
+        if (ember) {
+            EmberTintCircle(VaultIcons.MobileCamera, Ember.colors.tints.coral, size = 56.dp, modifier = Modifier.padding(top = 4.dp))
+        } else {
+            IconTile(VaultIcons.MobileCamera, Tone.INFO, size = 56.dp, modifier = Modifier.padding(top = 4.dp))
+        }
+        Spacer(Modifier.height(if (ember) 16.dp else 14.dp))
+        Text(PhoneCameraSheetText.TITLE, style = if (ember) Ember.type.screenTitle else MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(8.dp))
-        Text(PhoneCameraSheetText.BODY, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            PhoneCameraSheetText.BODY,
+            style = if (ember) Ember.type.body else MaterialTheme.typography.bodyLarge,
+            color = if (ember) Ember.colors.textSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Spacer(Modifier.height(12.dp))
         Row(
             Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(dontShowAgain, role = Role.Checkbox) { dontShowAgain = it },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Checkbox(checked = dontShowAgain, onCheckedChange = null)
+            if (ember) {
+                // Checked is the inverse fill with its tick; the empty box keeps 3:1 (principles.md "Contrast").
+                val c = Ember.colors
+                Checkbox(
+                    checked = dontShowAgain,
+                    onCheckedChange = null,
+                    colors = CheckboxDefaults.colors(checkedColor = c.inverse, checkmarkColor = c.onInverse, uncheckedColor = c.toggleOffEdge),
+                )
+            } else {
+                Checkbox(checked = dontShowAgain, onCheckedChange = null)
+            }
             Spacer(Modifier.width(12.dp))
-            Text(PhoneCameraSheetText.DONT_SHOW, style = MaterialTheme.typography.bodyMedium)
+            Text(PhoneCameraSheetText.DONT_SHOW, style = if (ember) Ember.type.body else MaterialTheme.typography.bodyMedium)
         }
         Spacer(Modifier.height(8.dp))
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

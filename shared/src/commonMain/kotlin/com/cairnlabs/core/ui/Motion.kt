@@ -1,5 +1,6 @@
 package com.cairnlabs.core.ui
 
+import com.cairnlabs.core.ui.ember.emberReduced
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -68,7 +69,8 @@ internal fun WavyBar(progress: () -> Float, modifier: Modifier = Modifier) {
 /** How strong a breathing dot is: it fades to a quarter and back, and stays full with "Remove animations" on. */
 @Composable
 internal fun breathing(): State<Float> {
-    if (!animationsOn()) return remember { mutableFloatStateOf(1f) }
+    // Ember's Reduce motion (Android) stops decorative loops too (motion.md 12); spinners keep turning.
+    if (!animationsOn() || emberReduced()) return remember { mutableFloatStateOf(1f) }
     val transition = rememberInfiniteTransition(label = "breathing")
     return transition.animateFloat(1f, 0.25f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "dot")
 }

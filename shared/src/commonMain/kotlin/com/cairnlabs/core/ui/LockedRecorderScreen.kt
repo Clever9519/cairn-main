@@ -1,6 +1,8 @@
 package com.cairnlabs.core.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.text.font.FontFamily
@@ -31,6 +33,12 @@ import androidx.compose.ui.unit.dp
 import com.cairnlabs.core.audio.AudioRecorderModel
 import com.cairnlabs.core.audio.RecorderProblem
 import com.cairnlabs.core.ui.theme.VaultIcons
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberSecondaryPill
+import com.cairnlabs.core.ui.ember.EmberTintCircle
+import com.cairnlabs.core.ui.ember.LocalAppearance
+import com.cairnlabs.core.ui.ember.ThemeMode
+import com.cairnlabs.core.ui.ember.emberUi
 
 /** The locked recorder's own words (P23.4), kept here so the tests and the help agree. */
 object LockedRecorderText {
@@ -56,7 +64,27 @@ object LockedRecorderText {
  */
 @Composable
 fun LockedRecorderTheme(font: FontFamily?, lightBars: (Boolean) -> Unit, content: @Composable () -> Unit) {
+    if (emberUi()) {
+        EmberLockedRecorderTheme(font, lightBars, content)
+        return
+    }
     val dark = isSystemInDarkTheme()
+    SideEffect { lightBars(!dark) }
+    VaultTheme(dark = dark, font = font, content = content)
+}
+
+/**
+ * Ember (Android only): as the vault's recorder, the person's Light / Dark / System choice (Settings > Appearance),
+ * read from [LocalAppearance], which the window's `EmberRoot` provides; the phone's setting when there is none.
+ */
+@Composable
+private fun EmberLockedRecorderTheme(font: FontFamily?, lightBars: (Boolean) -> Unit, content: @Composable () -> Unit) {
+    val phone = isSystemInDarkTheme()
+    val dark = when (LocalAppearance.current?.mode) {
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+        ThemeMode.SYSTEM, null -> phone
+    }
     SideEffect { lightBars(!dark) }
     VaultTheme(dark = dark, font = font, content = content)
 }
@@ -112,6 +140,13 @@ fun LockedRecorderScreen(
 
 @Composable
 private fun LockedRecorderSaved(onAnother: () -> Unit, onDone: () -> Unit) {
+    if (emberUi()) {
+        EmberLockedRecorderPage(LockedRecorderText.SAVED, saved = true) {
+            PrimaryAction(LockedRecorderText.RECORD_ANOTHER, onAnother, Modifier.fillMaxWidth(), icon = VaultIcons.MicFilled)
+            EmberSecondaryPill(LockedRecorderText.DONE, onDone, Modifier.fillMaxWidth())
+        }
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     Box(Modifier.fillMaxSize().background(scheme.surface).safeDrawingPadding().padding(16.dp)) {
         Column(
@@ -130,6 +165,17 @@ private fun LockedRecorderSaved(onAnother: () -> Unit, onDone: () -> Unit) {
 
 @Composable
 private fun LockedRecorderMessage(text: String, onClose: () -> Unit, open: (() -> Unit)? = null) {
+    if (emberUi()) {
+        EmberLockedRecorderPage(text, saved = false) {
+            if (open != null) {
+                PrimaryAction(LockedCameraText.OPEN_APP, open, Modifier.fillMaxWidth())
+                EmberSecondaryPill("Close", onClose, Modifier.fillMaxWidth())
+            } else {
+                PrimaryAction("Close", onClose, Modifier.fillMaxWidth())
+            }
+        }
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     Box(Modifier.fillMaxSize().background(scheme.surface).safeDrawingPadding().padding(16.dp)) {
         Column(
@@ -140,6 +186,27 @@ private fun LockedRecorderMessage(text: String, onClose: () -> Unit, open: (() -
             Text(text, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
             if (open != null) PrimaryAction(LockedCameraText.OPEN_APP, open)
             VaultTextButton(onClick = onClose) { Text("Close") }
+        }
+    }
+}
+
+/**
+ * Ember (Android only): the locked recorder's Saved and message pages on the canvas: a coral microphone circle,
+ * the words, then full-width pills with one primary (components.md 32 and 35).
+ */
+@Composable
+private fun EmberLockedRecorderPage(text: String, saved: Boolean, actions: @Composable () -> Unit) {
+    val c = Ember.colors
+    Box(Modifier.fillMaxSize().background(c.bg).safeDrawingPadding().padding(16.dp)) {
+        Column(
+            Modifier.align(Alignment.Center).widthIn(max = 480.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            EmberTintCircle(VaultIcons.MicFilled, c.tints.coral, size = 64.dp)
+            Spacer(Modifier.height(20.dp))
+            Text(text, style = if (saved) Ember.type.screenTitle else Ember.type.body, color = c.textPrimary, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(32.dp))
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) { actions() }
         }
     }
 }

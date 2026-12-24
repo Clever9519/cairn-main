@@ -1,5 +1,7 @@
 package com.cairnlabs.core.ui
 
+import com.cairnlabs.core.ui.ember.emberUi
+import com.cairnlabs.core.ui.ember.Ember
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -142,28 +144,30 @@ private fun SplitSheet(tools: ScanToolsModel, sheet: ScanToolsModel.SplitSheet) 
 @Composable
 private fun PageTile(number: Int, picked: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
+    val ember = emberUi()
     val shape = RoundedCornerShape(14.dp)
     Box(
         modifier
             .aspectRatio(0.78f)
             .pressScale()
             .clip(shape)
-            .background(if (picked) scheme.primaryContainer else scheme.surfaceContainer)
-            .border(if (picked) 2.dp else 1.dp, if (picked) scheme.primary else scheme.outlineVariant, shape)
+            // Ember (Android): surface tiles, the picked one outlined in the text colour (components.md, selection).
+            .background(if (ember) (if (picked) Ember.colors.surface3 else Ember.colors.surface1) else if (picked) scheme.primaryContainer else scheme.surfaceContainer)
+            .border(if (picked) 2.dp else 1.dp, if (picked) scanPick() else if (ember) Ember.colors.outline else scheme.outlineVariant, shape)
             .selectable(selected = picked, role = Role.Checkbox, onClick = onClick)
             .semantics { contentDescription = splitTileDescription(number, picked) },
         contentAlignment = Alignment.Center,
     ) {
         Text(
             "$number",
-            style = MaterialTheme.typography.headlineSmall.tabular(),
-            color = if (picked) scheme.onPrimaryContainer else scheme.onSurface,
+            style = if (ember) Ember.type.screenTitle.tabular() else MaterialTheme.typography.headlineSmall.tabular(),
+            color = if (ember) Ember.colors.textPrimary else if (picked) scheme.onPrimaryContainer else scheme.onSurface,
         )
         if (picked) {
             Box(
-                Modifier.align(Alignment.TopEnd).padding(8.dp).size(24.dp).background(Brand.Ember, CircleShape),
+                Modifier.align(Alignment.TopEnd).padding(8.dp).size(24.dp).background(if (ember) Ember.colors.inverse else Brand.Ember, CircleShape),
                 contentAlignment = Alignment.Center,
-            ) { Icon(VaultIcons.Check, contentDescription = null, tint = Brand.OnEmber, modifier = Modifier.size(16.dp)) }
+            ) { Icon(VaultIcons.Check, contentDescription = null, tint = if (ember) Ember.colors.onInverse else Brand.OnEmber, modifier = Modifier.size(16.dp)) }
         }
     }
 }

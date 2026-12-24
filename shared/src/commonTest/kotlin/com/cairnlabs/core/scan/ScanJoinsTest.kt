@@ -49,14 +49,21 @@ class ScanJoinsTest {
     @BeforeTest
     fun setUp() = VaultCrypto.initialize()
 
-    private fun model() = ScanModel(
+    private fun model(gallery: ScanGallery? = null) = ScanModel(
         store = store,
         platform = platform,
         worker = { ioQueue.addLast(it) },
         main = { it() },
         now = { 1_795_267_500_000L },
         scanWorker = { scanQueue.addLast(it) },
+        gallery = gallery,
     )
+
+    /** A picker that is never answered: only its "+" is needed here. */
+    private object NoPhotos : ScanGallery {
+        override fun pick(max: Int, onResult: (com.cairnlabs.core.imports.PickResult) -> Unit) {}
+        override fun read(handle: Any): ByteArray? = null
+    }
 
     private fun runWork() {
         while (scanQueue.isNotEmpty() || ioQueue.isNotEmpty()) {
@@ -227,6 +234,30 @@ class ScanJoinsTest {
         assertNull(m.track)
         m.analyse(frameOf(page, t))
         assertNull(m.track)
+    }
+
+    /** Build 19: opening a picker forgot the sheet just taken, and Auto scan took it a second time. */
+    @Test
+    fun theSameSheetIsNotTakenAgainAfterAPicker() {
+        val page = ScanPageFixtures.letter(320, 427)
+        val m = model(NoPhotos)
+        var shots = 0
+        m.setAutoShot { shots++ }
+        m.docScanOpen(true)
+        runWork()
+        var t = 0L
+        fun hold() = repeat(20) {
+            m.analyse(frameOf(page, t))
+            t += 125
+        }
+        hold()
+        assertEquals(1, shots)
+        m.chooseFromVault(true)
+        assertNull(m.track, "no outline under the list")
+        m.chooseFromVault(false)
+        hold()
+        assertEquals(1, shots, "the same sheet, still lying there")
+        assertNotNull(m.track?.quad)
     }
 
     @Test

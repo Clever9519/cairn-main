@@ -104,7 +104,9 @@ internal fun HeroScene(time: SceneTime, still: Boolean, cat: Boolean, name: Stri
     val shapes = remember { HeroShapes() }
     val text = rememberTextMeasurer()
     val family = MaterialTheme.typography.labelLarge.fontFamily
+    val palette = LocalScenePalette.current
     Canvas(modifier.semantics { contentDescription = heroDescription(name, cat) }) {
+        scene = palette
         val l = HeroLayout(size.width, size.height, density)
         val seconds = time.ms / 1000f
         val t = if (still) HeroTimeline.STILL_AT else seconds % HeroTimeline.LOOP
@@ -114,6 +116,9 @@ internal fun HeroScene(time: SceneTime, still: Boolean, cat: Boolean, name: Stri
         if (cat) perch(l, shapes, t, if (still) 10f else seconds)
     }
 }
+
+/** The palette of the drawing under way: set as each frame starts, read by the parts below (all on one thread). */
+private var scene: ScenePalette = WEB_SCENE
 
 /** What text is drawn with. */
 private class Ink(val measurer: TextMeasurer, val family: FontFamily?)
@@ -144,7 +149,7 @@ private fun DrawScope.phone(l: HeroLayout, s: HeroShapes, images: OnboardingImag
                 val bottom = 2400f * (1f + HeroTimeline.polishDrop.at(t))
                 clipRect(0f, 0f, 1080f, bottom) { picture(images.picture(OnbImage.LOOK), FULL, alpha = polish * HeroTimeline.polishFade.at(t)) }
                 val sweep = HeroTimeline.sweep.at(t)
-                if (sweep > 0f) drawRect(WebColors.ember, Offset(0f, bottom - 12f), Size(1080f, 12f), alpha = sweep)
+                if (sweep > 0f) drawRect(scene.accent, Offset(0f, bottom - 12f), Size(1080f, 12f), alpha = sweep)
             }
         }
         layer(HeroTimeline.albumAlpha.at(t)) { album(l, s, images, ink, t) }
@@ -163,7 +168,7 @@ private fun DrawScope.phone(l: HeroLayout, s: HeroShapes, images: OnboardingImag
             if (pin > 0f) pinPane(images, t, pin, cat)
             for (tap in HeroTimeline.taps) {
                 val alpha = tap.alpha.at(t)
-                if (alpha > 0f) drawCircle(WebColors.emberTo, 95f * tap.scale.at(t), Offset(tap.x, tap.y), alpha = alpha)
+                if (alpha > 0f) drawCircle(scene.accentTo, 95f * tap.scale.at(t), Offset(tap.x, tap.y), alpha = alpha)
             }
         }
     }
@@ -278,8 +283,8 @@ private fun DrawScope.safeNote(l: HeroLayout, s: HeroShapes, ink: Ink) {
     val total = disc + gap + words.size.height
     val top = l.y(1214f) + (723f * l.u - total) / 2
     val cx = l.screen.center.x
-    drawCircle(WebColors.ember, disc / 2, Offset(cx, top + disc / 2))
-    icon(s.shieldCheck, Offset(cx, top + disc / 2), 126f * l.u, 2.2f, WebColors.onEmber)
+    drawCircle(scene.accent, disc / 2, Offset(cx, top + disc / 2))
+    icon(s.shieldCheck, Offset(cx, top + disc / 2), 126f * l.u, 2.2f, scene.onAccent)
     drawText(words, topLeft = Offset(cx - words.size.width / 2f, top + disc + gap))
 }
 
@@ -320,8 +325,8 @@ private fun DrawScope.badge(s: HeroShapes, centre: Offset, radius: Float, pop: F
     if (pop <= 0f) return
     withTransform({ scale(pop, pop, centre) }) {
         drawCircle(Color.Black, radius + 6f, centre, alpha = 0.25f)
-        drawCircle(WebColors.ember, radius, centre)
-        icon(s.shieldCheck, centre, radius * 2 * 0.62f, 2.4f, WebColors.onEmber)
+        drawCircle(scene.accent, radius, centre)
+        icon(s.shieldCheck, centre, radius * 2 * 0.62f, 2.4f, scene.onAccent)
     }
 }
 
@@ -376,15 +381,15 @@ private fun DrawScope.card(
     // The mark in its disc: Ember on the vault's card.
     val disc = 2.3f * em
     val discCentre = Offset(left + 0.85f * em + disc / 2, cy)
-    drawCircle(if (vault) WebColors.ember else WebColors.night3, disc / 2, discCentre)
-    icon(mark, discCentre, 1.2f * em, stroke, if (vault) WebColors.onEmber else WebColors.emberTo)
+    drawCircle(if (vault) scene.accent else WebColors.night3, disc / 2, discCentre)
+    icon(mark, discCentre, 1.2f * em, stroke, if (vault) scene.onAccent else scene.accentTo)
     // The count's pill on the right, Ember once lit.
-    val bold = style(ink, em, FontWeight.Bold, if (lit) WebColors.onEmber else WebColors.badgeInk)
+    val bold = style(ink, em, FontWeight.Bold, if (lit) scene.onAccent else WebColors.badgeInk)
     val digits = ink.measurer.measure(number, bold)
     val pillW = max(1.9f * em, digits.size.width + 0.9f * em)
     val pill = Rect(box.right - 0.85f * em - pillW, cy - 0.95f * em, box.right - 0.85f * em, cy + 0.95f * em)
     withTransform({ scale(pop, pop, pill.center) }) {
-        roundRect(if (lit) WebColors.ember else WebColors.night3, pill, 0.95f * em)
+        roundRect(if (lit) scene.accent else WebColors.night3, pill, 0.95f * em)
         drawText(digits, topLeft = Offset(pill.center.x - digits.size.width / 2f, pill.center.y - digits.size.height / 2f))
     }
     // The two lines between them, cut short with an ellipsis when the card is narrow.

@@ -20,12 +20,13 @@ class ScanScreensSourceTest {
     private val screens = text("ui/ScanScreens.kt")
     private val markup = text("ui/ScanMarkup.kt")
     private val tools = text("ui/ScanTools.kt")
+    private val editor = text("ui/ScanEditor.kt")
     private val topBar = text("ui/CameraTopBar.kt")
     private val files = text("ui/FileScreens.kt")
     private val app = text("VaultApp.kt")
 
     /** Every window the scanner could draw in: the new files, the scan screens and the camera's top bar. */
-    private val drawn = mapOf("ScanScreens.kt" to screens, "ScanMarkup.kt" to markup, "ScanTools.kt" to tools, "CameraTopBar.kt" to topBar)
+    private val drawn = mapOf("ScanScreens.kt" to screens, "ScanMarkup.kt" to markup, "ScanTools.kt" to tools, "CameraTopBar.kt" to topBar, "ScanEditor.kt" to editor)
         .mapValues { (_, source) -> code(source) }
 
     /** The code without comments, so a KDoc that names a rule does not count as breaking it. */
@@ -98,6 +99,37 @@ class ScanScreensSourceTest {
         assertTrue("model.useSignature(signature)" in markup)
         // The pad's own points are wiped as it closes.
         assertTrue("fill(0f)" in markup.substringAfter("fun SignaturePad("))
+    }
+
+    @Test
+    fun theOneWindowNeverTakesThePagesMarksOffToDrawThePage() {
+        // P36.9: the page's marks are what a save burns in, and Next is there while Mark up is open. So the picture is
+        // asked for without them, and they are written only as the owner changes them: never emptied, never on dispose.
+        val code = code(editor)
+        val stage = code.substringAfter("private fun MarkStage(").substringBefore("private val THUMB_WIDTH")
+        assertTrue("model.requestPreview(withMarks = false)" in stage)
+        assertTrue("marks = page.marks" in stage)
+        assertFalse("setMarks(emptyList" in code)
+        assertFalse("DisposableEffect" in code)
+        assertFalse("onDispose" in code)
+        assertEquals(2, Regex("model\\.setMarks\\(").findAll(code).count(), "one for a change, one for its Undo")
+        assertTrue("model.setMarks(next)" in code && "model.setMarks(back)" in code)
+        for (line in listOf("Back", "Turn the page", "Black out or sign", "Retake this page", "Delete this page", "Add a page", "Move earlier", "Move later", "Delete the selected mark", "Sign again")) {
+            assertTrue("\"$line\"" in code, line)
+        }
+        // Every drag of a corner, an edge or a mark is one change, ended however the gesture ends.
+        assertEquals(2, Regex("model\\.startDrag\\(\\)").findAll(screens).count())
+        assertEquals(2, Regex("\\} finally \\{\\s+lift\\(\\)").findAll(screens).count())
+        assertTrue("if (down) model.startDrag() else model.endDrag()" in code)
+        assertTrue("if (moved) dragNow.value(false)" in markup.substringAfter("finally {"))
+    }
+
+    @Test
+    fun aChangedScanOfAPhotoAsksBeforeItCloses() {
+        val layer = app.substringAfter("GalleryParts.ViewerScanLayer(").substringBefore("private fun GalleryParts.ShareLayer(")
+        assertTrue("val close = { if (scan.wouldLoseChanges) asking = true else viewerScan = null }" in layer)
+        assertTrue("!scan.back() -> close()" in layer && "onClose = close" in layer)
+        assertTrue("DiscardScanSheet(" in layer)
     }
 
     @Test

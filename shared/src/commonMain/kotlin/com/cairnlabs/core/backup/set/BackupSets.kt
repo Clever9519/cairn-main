@@ -173,6 +173,9 @@ class BackupSets(
     /** True only when the cache is for this very vault instance. */
     fun owns(vault: UnlockedVaultV2): Boolean = owner?.vault === vault
 
+    /** P36.8: the generation of the head last sealed for [vault], 0 when it does not own the set. Any thread; changes nothing. */
+    fun sealedGeneration(vault: UnlockedVaultV2): Long = owner?.takeIf { it.vault === vault }?.headGeneration ?: 0L
+
     /**
      * Where [vault]'s area stands with the local set (P10.7, plan decision 1),
      * on `vaultIo`: [SetStatus.OWNED] if [owns]; [SetStatus.ELSEWHERE] if the

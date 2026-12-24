@@ -6,9 +6,51 @@ import androidx.compose.runtime.setValue
 import com.cairnlabs.core.engine.v2.UnlockedVaultV2
 import com.cairnlabs.core.find.ItemSearch
 import com.cairnlabs.core.format.v2.ItemV2
+import com.cairnlabs.core.format.ObjectId
+import com.cairnlabs.core.gallery.ItemChoice
 import com.cairnlabs.core.gallery.ItemNotes
 
-/** One heading of the Audio tab and its recordings, newest first. */
+/** The Audio tab's order (P36.7). [label] is the menu's line, [short] the word on the button. */
+enum class AudioSort(val label: String, val short: String) {
+    NEWEST("Newest first", "Newest"),
+    OLDEST("Oldest first", "Oldest"),
+    LONGEST("Longest first", "Longest"),
+    NAME("Name, A to Z", "Name"),
+    ;
+
+    /** The two orders by date keep the day headings; the others are one list. */
+    val byDate: Boolean get() = this == NEWEST || this == OLDEST
+}
+
+/** What the Audio tab shows (P36.7), one at a time, as on Photos. */
+enum class AudioShow(val label: String) {
+    ALL("All recordings"),
+    FAVOURITES("Favourites"),
+    WITH_NOTE("With a note"),
+    ;
+
+    fun admits(item: ItemV2): Boolean = when (this) {
+        ALL -> true
+        FAVOURITES -> item.favourite
+        WITH_NOTE -> item.caption.isNotBlank()
+    }
+}
+
+/**
+ * The Audio tab's order and filter while the vault is open (P36.7). **Memory only**: never in the index, a setting or a
+ * file. The app keeps it in `GalleryView`, which is made again at every lock, so each unlock starts fresh.
+ */
+class AudioView {
+    var sort by mutableStateOf(AudioSort.NEWEST)
+    var show by mutableStateOf(AudioShow.ALL)
+
+    fun reset() {
+        sort = AudioSort.NEWEST
+        show = AudioShow.ALL
+    }
+}
+
+/** One heading of the Audio tab and its recordings, in the tab's order. An empty [label] has no heading (by length, by name). */
 data class AudioGroup(val label: String, val items: List<ItemV2>)
 
 /**
@@ -26,7 +68,34 @@ class AudioLibrary(
     private val worker: (() -> Unit) -> Unit = { it() },
     /** Runs a block on the main thread. */
     private val main: (() -> Unit) -> Unit = { it() },
+    /** The order and the filter (P36.7); the app keeps one per open vault. */
+    private val view: AudioView = AudioView(),
 ) {
+    /** The recording that is open and playing (P18.1); one at a time. Its player is the screen's, and ends when this is null. */
+    var open by mutableStateOf<ItemV2?>(null)
+        private set
+
+    /** What is chosen (P36.7). Choosing closes the open recording first, so nothing that plays can be deleted under its player. */
+    val choice = ItemChoice(onChoosing = { open = null })
+
+    /** The chosen recordings, in the list's order. */
+    val chosenItems: List<ItemV2> get() = groups.flatMap { it.items }.filter { it.id in choice }
+
+    /** Every chosen recording is a favourite: the bar then offers to remove them. False with none chosen. */
+    val allChosenFavourite: Boolean get() = chosenItems.let { c -> c.isNotEmpty() && c.all { it.favourite } }
+
+    fun selectAll() = choice.all(groups.flatMap { g -> g.items.map { it.id } })
+
+    /** A tap on a row: while choosing it goes in or out of the choice, otherwise it opens and plays, or closes. */
+    fun tap(item: ItemV2) {
+        if (choice.choosing) choice.toggle(item.id) else open = if (open?.id == item.id) null else item
+    }
+
+    /** Closes the open recording: it is being deleted, or the tab is left. */
+    fun closeOpen() {
+        open = null
+    }
+
     var groups by mutableStateOf<List<AudioGroup>>(emptyList())
         private set
 
@@ -38,17 +107,38 @@ class AudioLibrary(
     var shown by mutableStateOf(0)
         private set
 
-    /** Only favourites are shown (P16.3). Not saved: a lock forgets it. */
-    private var favouritesOnlyState by mutableStateOf(false)
+    /** The order (P36.7). It holds in a search too, as on Photos. */
+    val sort: AudioSort get() = view.sort
 
-    val favouritesOnly: Boolean get() = favouritesOnlyState
+    /** The filter (P36.7). */
+    val show: AudioShow get() = view.show
+
+    /** Only favourites are shown (P16.3). Not saved: a lock forgets it. */
+    val favouritesOnly: Boolean get() = view.show == AudioShow.FAVOURITES
 
     private var terms: List<String> = emptyList()
 
-    fun setFavouritesOnly(on: Boolean) {
-        if (favouritesOnlyState == on) return
-        favouritesOnlyState = on
+    fun setSort(sort: AudioSort) {
+        if (view.sort == sort) return
+        view.sort = sort
         refresh()
+    }
+
+    fun setShow(show: AudioShow) {
+        if (view.show == show) return
+        view.show = show
+        refresh()
+    }
+
+    fun setFavouritesOnly(on: Boolean) {
+        if (favouritesOnly != on) setShow(if (on) AudioShow.FAVOURITES else AudioShow.ALL)
+    }
+
+    /** The vault locked (P36.7): the choice, the order, the filter and the open recording go at once. */
+    fun locked() {
+        open = null
+        choice.clear()
+        view.reset()
     }
 
     /** Searches names and notes by [terms] (from [ItemSearch.terms]); empty ends the search (P16.3). */
@@ -77,19 +167,26 @@ class AudioLibrary(
     /** Stars or un-stars [item]. */
     fun setFavourite(item: ItemV2, favourite: Boolean) = change { vault.setFavourite(item.id, favourite) }
 
+    /** Stars or un-stars [ids] (the choice) in one commit (P36.7); a success ends the choosing, a failure changes none of them. */
+    fun setFavourite(ids: Collection<ObjectId>, favourite: Boolean) {
+        val list = ids.toList()
+        if (list.isEmpty()) return
+        change(onDone = choice::clear) { vault.setFavourite(list, favourite) }
+    }
+
     /** Sets [item]'s note to [text] as [ItemNotes.clean] makes it; blank removes it. */
     fun setNote(item: ItemV2, text: String) {
         val clean = ItemNotes.clean(text)
         change { vault.setCaption(item.id, clean) }
     }
 
-    private fun change(work: () -> Unit) {
+    private fun change(onDone: () -> Unit = {}, work: () -> Unit) {
         changeFailed = false
         worker {
             val ok = runCatching(work).isSuccess
             main {
                 if (vault.isLocked) return@main
-                if (!ok) changeFailed = true
+                if (ok) onDone() else changeFailed = true
                 refresh()
             }
         }
@@ -120,9 +217,20 @@ class AudioLibrary(
         if (vault.isLocked) return
         val recordings = AudioDays.recordings(vault.items)
         count = recordings.size
-        val wanted = recordings.filter { (!favouritesOnlyState || it.favourite) && ItemSearch.matches(it, terms, label(it)) }
+        // A recording gone from the vault (another phone's sync) does not play on without its row.
+        if (open != null && recordings.none { it.id == open?.id }) open = null
+        val wanted = recordings.filter { view.show.admits(it) && ItemSearch.matches(it, terms, label(it)) }
         shown = wanted.size
-        groups = AudioDays.group(wanted, now(), zoneOffsetMs)
+        groups = when {
+            wanted.isEmpty() -> emptyList()
+            view.sort == AudioSort.NEWEST -> AudioDays.group(wanted, now(), zoneOffsetMs)
+            view.sort == AudioSort.OLDEST ->
+                AudioDays.group(wanted, now(), zoneOffsetMs).asReversed().map { AudioGroup(it.label, it.items.asReversed()) }
+            // Sorted from newest first, and the sort is stable: equal lengths and names stay newest first.
+            view.sort == AudioSort.LONGEST -> listOf(AudioGroup("", wanted.sortedByDescending { it.durationMs }))
+            else -> listOf(AudioGroup("", wanted.sortedBy { label(it).lowercase() }))
+        }
+        choice.keepOnly(wanted.mapTo(HashSet()) { it.id })
     }
 
     /** The automatic name, "Recording 14 Nov, 21:14", whatever the item is called now. */
@@ -130,6 +238,10 @@ class AudioLibrary(
 
     /** When it was recorded, "14 Nov 2026, 21:14": shown under the name, which a rename never touches (P18.1b). */
     fun recordedAt(item: ItemV2): String = AudioDays.stamp(item.createdAt, zoneOffsetMs(item.createdAt))
+
+    /** A row's short date, "Today, 21:14" or "14 Nov, 21:14", with the year when it is not this one (P36.7). */
+    fun shortRecordedAt(item: ItemV2): String =
+        AudioDays.dayLabel(item.createdAt, now(), zoneOffsetMs) + ", " + recordedAt(item).substringAfterLast(", ")
 
     /** "Recording 14 Nov, 21:14"; a recording that was named, or a sound file added from the phone, shows that name. */
     fun label(item: ItemV2): String = AudioDays.nameOf(item.originalName, item.createdAt, zoneOffsetMs(item.createdAt))

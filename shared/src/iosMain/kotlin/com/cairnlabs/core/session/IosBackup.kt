@@ -12,12 +12,17 @@ import com.cairnlabs.core.backup.ExportStep
 import com.cairnlabs.core.backup.auto.AutoBackupModel
 import com.cairnlabs.core.backup.auto.BackupInterval
 import com.cairnlabs.core.backup.auto.DestinationKind
-import com.cairnlabs.core.backup.auto.folderStatusLine
 import com.cairnlabs.core.backup.auto.intervalLabel
 import com.cairnlabs.core.backup.exportResultText
-import com.cairnlabs.core.backup.set.Problem
 import com.cairnlabs.core.engine.v2.UnlockedVaultV2
+import com.cairnlabs.core.ui.IphoneBackupStep
+import com.cairnlabs.core.ui.IphoneBackupTop
 import com.cairnlabs.core.ui.VaultWords
+import com.cairnlabs.core.ui.backupChanges
+import com.cairnlabs.core.ui.backupPageView
+import com.cairnlabs.core.ui.beforeFirstBackup
+import com.cairnlabs.core.ui.iphoneBackupTop
+import com.cairnlabs.core.ui.iphoneBackupView
 import com.cairnlabs.core.ui.iphoneCase
 
 /** One line of a list of choices: what Swift gives back, and what it shows. */
@@ -41,18 +46,23 @@ class IosBackup internal constructor(private val host: IosAppHost, private val v
     private var reminder by mutableStateOf(vault.manifest.areaSettings?.backupReminderDays ?: 0L)
     private var reminderFailed by mutableStateOf(false)
 
+    /** What the ring last counted from: the vault itself is not observed, so an item added while the page shows draws it anew. */
+    private var seen by mutableStateOf(backupChanges(vault, host.nowMillis()))
+
     fun watched(): Any? {
         auto.visible; auto.state; auto.busy; auto.message; auto.backingUp; auto.copying(DestinationKind.FOLDER)
         auto.requestedLine(DestinationKind.FOLDER)
         export.step; export.progress; export.result
         check.running; check.progress; check.result
-        reminder; reminderFailed
+        reminder; reminderFailed; seen
         return null
     }
 
     /** Every 2 s while the page shows, and when the tab comes back. */
     fun refresh() {
-        if (open) auto.refresh()
+        if (!open) return
+        auto.refresh()
+        seen = backupChanges(vault, host.nowMillis())
     }
 
     /**
@@ -63,6 +73,7 @@ class IosBackup internal constructor(private val host: IosAppHost, private val v
         if (saving) host.stopBackupWork()
         auto.clearMessage()
         auto.forgetRequests()
+        forgetFirst()
     }
 
     internal fun close() {
@@ -71,39 +82,44 @@ class IosBackup internal constructor(private val host: IosAppHost, private val v
         check.stop()
     }
 
-    // ---- The card ----
+    // ---- The ring (P33.22), and what the Vault tab's card says ----
 
-    private fun lastBackupAt(): Long = maxOf(vault.manifest.lastBackupAt, auto.state.lastSuccessAt)
+    /** This visit saw the vault before its first backup, so the first one that finishes shows the happy cat. */
+    private var sawNoBackup = false
 
-    val lastBackup: String get() = if (open) BackupReminder.lastBackupText(lastBackupAt(), host.nowMillis()) else ""
+    /** The visit is over: the happy cat is not shown again. */
+    internal fun forgetFirst() {
+        sawNoBackup = false
+    }
+
+    /** Everything the page's top shows, from one reading: read it once for each drawing. */
+    val top: IphoneBackupTop
+        get() {
+            if (!open) return IphoneBackupTop.GONE
+            val now = host.nowMillis()
+            val view = backupPageView(auto, now, vault.wordsSaved, changes = backupChanges(vault, now))
+            if (beforeFirstBackup(iphoneBackupView(view))) sawNoBackup = true
+            return iphoneBackupTop(view, ready, backingUp, sawNoBackup, vault.manifest.lastBackupAt)
+        }
+
+    /** The ring's main button, but for [IphoneBackupStep.WORDS], whose page Swift opens. */
+    fun runMain() {
+        when (top.mainStep) {
+            IphoneBackupStep.CHOOSE_FOLDER -> chooseFolder()
+            IphoneBackupStep.BACK_UP -> backUpNow()
+            IphoneBackupStep.WORDS, IphoneBackupStep.PAGE, IphoneBackupStep.NOTHING -> Unit
+        }
+    }
 
     val folderOn: Boolean get() = auto.state.folder != null
-
-    /** The folder's line for the status card and the row, or null while there is none. */
-    val folderLine: String?
-        get() {
-            val folder = auto.state.folder ?: return null
-            return auto.requestedLine(DestinationKind.FOLDER)
-                ?: folderStatusLine(folder, host.nowMillis(), auto.copying(DestinationKind.FOLDER))
-        }
 
     /** The folder's own name; "" while there is none. */
     val folderName: String get() = auto.state.folder?.label.orEmpty()
 
-    /** The last backup to the folder did not work. */
-    val folderFails: Boolean get() = auto.state.folder?.lastProblem != null && auto.copying(DestinationKind.FOLDER) == null
-
-    /** The folder is gone or iPhone no longer lets the app in: it has to be chosen again. */
-    val folderGone: Boolean get() = folderFails && auto.state.folder?.lastProblem == Problem.UNREACHABLE
-
-    /** 0 to 1 while something is being copied, -1 otherwise. */
-    val copied: Float
-        get() = auto.copying(DestinationKind.FOLDER)?.let { (done, total) -> if (total > 0) done.toFloat() / total else 0f } ?: -1f
-
     /** A backup opens only with the 12 words, so none is made before they are saved (P19.5). */
     val wordsSaved: Boolean get() = open && vault.wordsSaved
     val ready: Boolean get() = open && auto.visible && !auto.busy
-    val backingUp: Boolean get() = auto.backingUp
+    private val backingUp: Boolean get() = auto.backingUp
 
     fun backUpNow() {
         if (ready && folderOn && wordsSaved) auto.backUpNow()

@@ -43,6 +43,10 @@ import com.cairnlabs.core.unlock.UnlockFlow
 import com.cairnlabs.core.unlock.UnlockKind
 import com.cairnlabs.core.unlock.UnlockStep
 import kotlinx.coroutines.delay
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberKeys
+import com.cairnlabs.core.ui.ember.emberOrigin
+import com.cairnlabs.core.ui.ember.emberUi
 
 /**
  * The unlock screen (P5.3; redesigned P8.3). [onRepair] opens the
@@ -60,10 +64,15 @@ fun UnlockScreen(
     note: String? = null,
     /** The name and mark at the top: the disguise's while one is on (P21 review, question 24). */
     look: AppLook = AppLook.Own,
+    /** P36.12: true while the lock screen's orange door is behind the phone's own icons at the top. */
+    onLightGround: (Boolean) -> Unit = {},
 ) {
-    StepColumn(modifier, centerVertically = flow.step == UnlockStep.ENTER || flow.step == UnlockStep.CHECKING) {
+    val padUp = flow.step == UnlockStep.ENTER || flow.step == UnlockStep.CHECKING
+    // Ember: the cat's door, never under a disguise.
+    val door = if (emberUi() && look.showCat && padUp) remember { LockDoor() } else null
+    StepColumn(Modifier.lockDoor(door, onLightGround).then(modifier), centerVertically = padUp) {
         when (flow.step) {
-            UnlockStep.ENTER, UnlockStep.CHECKING -> Pad(flow, background, onRepair, showTrail, note, look)
+            UnlockStep.ENTER, UnlockStep.CHECKING -> Pad(flow, background, onRepair, showTrail, note, look, door)
             UnlockStep.KEY_GONE -> Problem(
                 icon = VaultIcons.Key,
                 title = KEY_GONE_TITLE,
@@ -90,7 +99,7 @@ fun UnlockScreen(
 }
 
 @Composable
-private fun Pad(flow: UnlockFlow, background: BackgroundSignal, onRepair: (RepairReason) -> Unit, showTrail: Boolean, note: String? = null, look: AppLook = AppLook.Own) {
+private fun Pad(flow: UnlockFlow, background: BackgroundSignal, onRepair: (RepairReason) -> Unit, showTrail: Boolean, note: String? = null, look: AppLook = AppLook.Own, door: LockDoor? = null) {
     var remaining by remember { mutableLongStateOf(flow.remainingMs()) }
     LaunchedEffect(flow) {
         // Twice a second is enough for a countdown in seconds.
@@ -116,17 +125,35 @@ private fun Pad(flow: UnlockFlow, background: BackgroundSignal, onRepair: (Repai
     key(flow.kind) {
         val patternPad = if (pattern) rememberPatternPadState(background) else null
         val pinPad = if (pattern) null else rememberPinPadState(background)
-        Spacer(Modifier.height(8.dp))
+        // P36.1: a small screen gets a smaller mark and less space, so the pad's last row shows.
+        val short = LocalShortPage.current
+        val ember = emberUi()
+        // Ember: also under a notice or a wait, so the way in under the keys (the fingerprint) stays in view.
+        val crowded = note != null || flow.fingerprintNotice != null || flow.counterWasDamaged || locked
+        val snug = short || (ember && (crowded || LocalPageHeight.current < SNUG_LOCK_BELOW))
+        if (!short && !ember) Spacer(Modifier.height(8.dp))
         // DESIGN principle 4: the paws follow "digits typed > 0" or "a finger on the pattern pad", nothing else.
         // Under a disguise, its icon and name instead (P21 review, question 24): the cat would give it away.
         if (look.showCat) {
-            Cat(CatPose.CoveringEyes(catCoversEyes(pinPad?.length ?: 0, patternPad?.touching == true)), Modifier.size(112.dp))
+            // Ember: Photos opens out of the door behind the cat (P36.4, P36.12); it records only where that is.
+            val spot = doorOf()
+            Column(
+                Modifier.fillMaxWidth().doorSlot(door).emberOrigin(EmberKeys.UNLOCK_CAT) { spot(it) },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                val size = if (ember) Modifier.size(doorCatSize(LocalPageHeight.current, crowded)) else Modifier.size(if (short) SHORT_MARK else 112.dp)
+                Cat(CatPose.CoveringEyes(catCoversEyes(pinPad?.length ?: 0, patternPad?.touching == true)), size, disc = !ember)
+                if (ember) DoorName(look.name, short)
+            }
         } else {
-            DisguisedMark(look, 88.dp)
+            DisguisedMark(look, if (short) SHORT_MARK else 88.dp)
         }
-        Spacer(Modifier.height(10.dp))
-        Text(look.name, style = MaterialTheme.typography.headlineSmall)
-        Spacer(Modifier.height(6.dp))
+        // Ember (Android): the name in the screen-title face, on the door when there is one; colours from the theme.
+        if (!ember || !look.showCat) {
+            Spacer(Modifier.height(if (short) 4.dp else 10.dp))
+            Text(look.name, style = if (ember) Ember.type.screenTitle else MaterialTheme.typography.headlineSmall)
+        }
+        Spacer(Modifier.height(if (ember && !snug) 10.dp else 6.dp))
 
         // P9.2: why the vault was opened: items shared from another app wait for this unlock.
         note?.let { NoticeCard(it, icon = VaultIcons.AddPhotoAlternate, modifier = Modifier.padding(vertical = 6.dp)) }
@@ -140,7 +167,7 @@ private fun Pad(flow: UnlockFlow, background: BackgroundSignal, onRepair: (Repai
         }
 
         // One status line, a fixed height so the pad never moves.
-        Box(Modifier.heightIn(min = 32.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
+        if (ember) LockStatusLine(status, checking, snug) else Box(Modifier.heightIn(min = 32.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
             Text(
                 status.line,
                 style = MaterialTheme.typography.bodyLarge,
@@ -176,42 +203,48 @@ private fun Pad(flow: UnlockFlow, background: BackgroundSignal, onRepair: (Repai
                 )
             } else if (pinPad != null) {
                 LaunchedEffect(flow.wrong) { if (flow.wrong) pinPad.showError = true }
-                PinPad(state = pinPad, onPin = flow::submit, enabled = !checking && !locked, showDots = !locked)
+                PinPad(state = pinPad, onPin = flow::submit, enabled = !checking && !locked, showDots = !locked, compact = ember && snug)
             }
         }
     }
 
-    Box(Modifier.height(48.dp), contentAlignment = Alignment.Center) {
+    // Ember says "Checking…" with its mark in the status line, so the keys get this room.
+    val ember = emberUi()
+    if (!ember) Box(Modifier.height(48.dp), contentAlignment = Alignment.Center) {
         if (checking) BusyIndicator(Modifier.size(40.dp))
     }
     // Quiet text buttons; the fingerprint keeps its tonal pill, and works during a wait.
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         if (flow.fingerprintOffered) {
-            VaultTonalButton(onClick = flow::useFingerprint, enabled = !checking) {
+            val short = LocalShortPage.current
+            if (ember && !short) Spacer(Modifier.height(4.dp))
+            VaultTonalButton(onClick = flow::useFingerprint, enabled = !checking, modifier = if (ember) Modifier.heightIn(min = 48.dp) else Modifier) {
                 Icon(VaultIcons.Fingerprint, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.size(8.dp))
                 Text("Use ${com.cairnlabs.core.unlock.BiometricWords.now.name}")
             }
-            Spacer(Modifier.height(4.dp))
+            if (!ember || !short) Spacer(Modifier.height(4.dp))
         }
         // Spec v2 §2 (W-15): always here, in every install, so it says nothing about which areas exist.
-        QuietAction(if (pattern) "Use a PIN instead" else "Use a pattern instead", flow::switchKind, enabled = !checking)
-        QuietAction("Forgot your $what?", { onRepair(RepairReason.FORGOT) })
+        val links: @Composable () -> Unit = {
+            QuietAction(if (pattern) "Use a PIN instead" else "Use a pattern instead", flow::switchKind, enabled = !checking)
+            QuietAction("Forgot your $what?", { onRepair(RepairReason.FORGOT) })
+        }
+        if (ember) LockLinks(links) else links()
     }
 }
+
+/** P36.1: the cat, or the disguise's mark, on a short page. */
+internal val SHORT_MARK = 56.dp
 
 
 @Composable
 private fun Problem(icon: ImageVector, title: String, body: String, onRepair: () -> Unit, onBack: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.arrive()) {
-        Spacer(Modifier.height(40.dp))
-        HeroIcon(icon, tone = Tone.ERROR)
-        Spacer(Modifier.height(24.dp))
-        Title(title)
-        Body(body)
-        Spacer(Modifier.height(20.dp))
-        PrimaryAction(USE_RECOVERY_WORDS, onRepair, icon = VaultIcons.Key)
-        QuietAction("Back", onBack)
+        StepPage(icon, title, Tone.ERROR, actions = {
+            PrimaryAction(USE_RECOVERY_WORDS, onRepair, icon = VaultIcons.Key)
+            QuietAction("Back", onBack)
+        }) { StepWords(body) }
     }
 }
 
@@ -286,24 +319,16 @@ private fun Working(title: String) {
 @Composable
 private fun Consent(flow: RepairFlow, onCancel: () -> Unit) {
     val n = flow.unreadableCount
-    Spacer(Modifier.height(40.dp))
-    HeroIcon(VaultIcons.Warning, tone = Tone.ERROR)
-    Spacer(Modifier.height(24.dp))
-    Title(repairConsentTitle(n))
-    Body(repairConsentBody(n))
-    Spacer(Modifier.height(20.dp))
-    PrimaryAction(repairConsentButton(n), flow::agreeToLeaveOut)
-    QuietAction("Cancel", onCancel)
+    StepPage(VaultIcons.Warning, repairConsentTitle(n), Tone.ERROR, barred = true, actions = {
+        PrimaryAction(repairConsentButton(n), flow::agreeToLeaveOut)
+        QuietAction("Cancel", onCancel)
+    }) { StepWords(repairConsentBody(n)) }
 }
 
 @Composable
 private fun RepairFailed(flow: RepairFlow, onCancel: () -> Unit) {
-    Spacer(Modifier.height(40.dp))
-    HeroIcon(VaultIcons.Error, tone = Tone.ERROR)
-    Spacer(Modifier.height(24.dp))
-    Title(REPAIR_FAILED_TITLE)
-    Body(repairFailedText(flow.error, flow.unrepairableReason == VaultUnrepairableException.Reason.HEADER_TOO_DAMAGED))
-    Spacer(Modifier.height(20.dp))
-    if (flow.error != RepairError.UNREPAIRABLE) PrimaryAction("Try again", flow::retry, icon = VaultIcons.RestartAlt)
-    QuietAction(if (flow.error == RepairError.UNREPAIRABLE) "Back" else "Cancel", onCancel)
+    StepPage(VaultIcons.Error, REPAIR_FAILED_TITLE, Tone.ERROR, actions = {
+        if (flow.error != RepairError.UNREPAIRABLE) PrimaryAction("Try again", flow::retry, icon = VaultIcons.RestartAlt)
+        QuietAction(if (flow.error == RepairError.UNREPAIRABLE) "Back" else "Cancel", onCancel)
+    }) { StepWords(repairFailedText(flow.error, flow.unrepairableReason == VaultUnrepairableException.Reason.HEADER_TOO_DAMAGED)) }
 }

@@ -1,5 +1,6 @@
 package com.cairnlabs.core.ui.onboarding
 
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 
@@ -37,6 +38,27 @@ internal object WebColors {
     val desk = Color(0xFF8A5A3C)
     val rim = Color(0xFFFFBE8D)
 }
+
+/**
+ * The scene colours that carry the accent, or sit straight on the page: the website's by default. Android's Ember look
+ * provides its own (its accent, the colour on it, its text colours), so the drawings keep their shapes and timing.
+ */
+internal data class ScenePalette(
+    val accent: Color,
+    val accentFrom: Color,
+    val accentTo: Color,
+    /** What is drawn on the accent: a tick, a shield, a lock. */
+    val onAccent: Color,
+    /** Words and lines drawn straight on the page (the backup's captions and dashed ways). */
+    val onGround: Color,
+    /** Quiet line drawings on the page (the vault's photo and cloud marks). */
+    val quietOnGround: Color,
+)
+
+internal val WEB_SCENE = ScenePalette(WebColors.ember, WebColors.emberFrom, WebColors.emberTo, WebColors.onEmber, WebColors.onEmber, WebColors.umber2)
+
+/** The palette the scenes draw with; the website's unless the screen provides another. */
+internal val LocalScenePalette = staticCompositionLocalOf { WEB_SCENE }
 
 /** What a welcome page stands on, and the words' colours on it. */
 internal data class Ground(val paper: Color, val ink: Color, val ink2: Color)

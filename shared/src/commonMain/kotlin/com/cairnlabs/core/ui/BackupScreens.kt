@@ -26,6 +26,7 @@ import com.cairnlabs.core.backup.RestoreError
 import com.cairnlabs.core.backup.RestoreFlow
 import com.cairnlabs.core.backup.RestoreStep
 import com.cairnlabs.core.engine.upgrade.RestoreResultV2
+import com.cairnlabs.core.ui.ember.emberUi
 import com.cairnlabs.core.ui.theme.VaultIcons
 import com.cairnlabs.core.ui.theme.tabular
 
@@ -68,87 +69,66 @@ fun RestoreScreen(
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.arrive()) {
                 when (flow.step) {
                     RestoreStep.START -> {
-                        Spacer(Modifier.height(24.dp))
-                        HeroIcon(VaultIcons.Shield)
-                        Spacer(Modifier.height(24.dp))
                         // P27.6 (S19): the title says what this is; "Welcome back." is the line under it.
-                        Title(RESTORE_TITLE)
-                        Body(RESTORE_WELCOME)
-                        flow.error?.let {
-                            NoticeCard(restoreErrorText(it, flow.neededBytes, flow.availableBytes), tone = Tone.ERROR, modifier = Modifier.padding(bottom = 12.dp))
-                        }
-                        Body(RESTORE_START_TEXT)
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            RESTORE_WHERE,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 8.dp),
-                        )
-                        // P27.6 (S19): the two usual places first; a single file is the odd one out, under "Other".
-                        ListGroup {
-                            ListRow(RESTORE_FOLDER, icon = VaultIcons.Folder, detail = RESTORE_FOLDER_DETAIL, end = RowEnd.Chevron, onClick = flow::chooseFolder)
-                            if (flow.canRestoreFromDrive) {
-                                ListRow("Google Drive", icon = VaultIcons.Cloud, detail = "The account it was backed up to", end = RowEnd.Chevron, onClick = flow::chooseDrive)
+                        StepPage(VaultIcons.Shield, RESTORE_TITLE, top = 24.dp, barred = true, gap = 12.dp, actions = { QuietAction("Back", onCancel) }) {
+                            StepWords(RESTORE_WELCOME)
+                            flow.error?.let {
+                                NoticeCard(restoreErrorText(it, flow.neededBytes, flow.availableBytes), tone = Tone.ERROR, modifier = Modifier.padding(bottom = 12.dp))
+                            }
+                            StepWords(RESTORE_START_TEXT)
+                            Spacer(Modifier.height(12.dp))
+                            StepLabel(RESTORE_WHERE)
+                            // P27.6 (S19): the two usual places first; a single file is the odd one out, under "Other".
+                            ListGroup {
+                                ListRow(RESTORE_FOLDER, icon = VaultIcons.Folder, detail = RESTORE_FOLDER_DETAIL, end = RowEnd.Chevron, onClick = flow::chooseFolder)
+                                if (flow.canRestoreFromDrive) {
+                                    ListRow("Google Drive", icon = VaultIcons.Cloud, detail = "The account it was backed up to", end = RowEnd.Chevron, onClick = flow::chooseDrive)
+                                }
+                            }
+                            StepLabel(RESTORE_OTHER, top = 12.dp)
+                            ListGroup {
+                                ListRow(RESTORE_FILE, icon = VaultIcons.Description, end = RowEnd.Chevron, onClick = flow::chooseFile)
                             }
                         }
-                        Text(
-                            RESTORE_OTHER,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 12.dp, bottom = 8.dp),
-                        )
-                        ListGroup {
-                            ListRow(RESTORE_FILE, icon = VaultIcons.Description, end = RowEnd.Chevron, onClick = flow::chooseFile)
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        QuietAction("Back", onCancel)
                     }
                     RestoreStep.NEEDS_SCREEN_LOCK -> {
-                        Spacer(Modifier.height(40.dp))
-                        HeroIcon(VaultIcons.Lock)
-                        Spacer(Modifier.height(24.dp))
-                        Title("Set a screen lock first")
-                        Body(
-                            "Your vault's key is kept in this phone's secure hardware, which relies on the phone's own screen lock. " +
-                                "Set a PIN, pattern or password for the phone, then come back.",
-                        )
-                        Spacer(Modifier.height(20.dp))
-                        PrimaryAction("Open settings", flow::openScreenLockSettings)
-                        QuietAction("I've set one, continue", flow::chooseAgain)
-                        QuietAction("Back", onCancel)
+                        StepPage(VaultIcons.Lock, "Set a screen lock first", actions = {
+                            PrimaryAction("Open settings", flow::openScreenLockSettings)
+                            QuietAction("I've set one, continue", flow::chooseAgain)
+                            QuietAction("Back", onCancel)
+                        }) {
+                            StepWords(
+                                "Your vault's key is kept in this phone's secure hardware, which relies on the phone's own screen lock. " +
+                                    "Set a PIN, pattern or password for the phone, then come back.",
+                            )
+                        }
                     }
                     RestoreStep.OPENING -> Creating(if (flow.fromDrive) "Looking for backups on Google Drive…" else RESTORE_OPENING)
                     RestoreStep.CHOOSE_SET -> {
-                        Spacer(Modifier.height(16.dp))
-                        Title("Choose a backup")
-                        Body("This Google account has more than one backup. The newest is first.")
-                        Spacer(Modifier.height(12.dp))
-                        val at = now()
-                        ListGroup {
-                            flow.driveSets.forEachIndexed { i, set ->
-                                ListRow(
-                                    driveSetText(set.lastUploadAt, set.bytes, at),
-                                    icon = VaultIcons.Shield,
-                                    value = if (i == 0) "Latest" else null,
-                                    valueTone = Tone.INFO,
-                                    end = RowEnd.Chevron,
-                                    onClick = { flow.chooseSet(set) },
-                                )
+                        StepPage(null, "Choose a backup", top = 16.dp, barred = true, gap = 8.dp, actions = { QuietAction("Back", flow::backToStart) }) {
+                            StepWords("This Google account has more than one backup. The newest is first.")
+                            Spacer(Modifier.height(12.dp))
+                            val at = now()
+                            ListGroup {
+                                flow.driveSets.forEachIndexed { i, set ->
+                                    ListRow(
+                                        driveSetText(set.lastUploadAt, set.bytes, at),
+                                        icon = VaultIcons.Shield,
+                                        value = if (i == 0) "Latest" else null,
+                                        // Ember keeps orange for what makes something new.
+                                        valueTone = if (emberUi()) Tone.NEUTRAL else Tone.INFO,
+                                        end = RowEnd.Chevron,
+                                        onClick = { flow.chooseSet(set) },
+                                    )
+                                }
                             }
                         }
-                        Spacer(Modifier.height(8.dp))
-                        QuietAction("Back", flow::backToStart)
                     }
                     RestoreStep.OFFER_COPY -> {
-                        Spacer(Modifier.height(40.dp))
-                        HeroIcon(VaultIcons.Info)
-                        Spacer(Modifier.height(24.dp))
-                        Title(RESTORE_COPY_TITLE)
-                        Body(RESTORE_COPY_OFFER)
-                        Spacer(Modifier.height(20.dp))
-                        PrimaryAction(RESTORE_COPY, flow::copyToPhone)
-                        QuietAction(RESTORE_CHOOSE_ANOTHER, flow::declineCopy)
+                        StepPage(VaultIcons.Info, RESTORE_COPY_TITLE, barred = true, actions = {
+                            PrimaryAction(RESTORE_COPY, flow::copyToPhone)
+                            QuietAction(RESTORE_CHOOSE_ANOTHER, flow::declineCopy)
+                        }) { StepWords(RESTORE_COPY_OFFER) }
                     }
                     RestoreStep.COPYING -> {
                         Spacer(Modifier.height(72.dp))
@@ -162,25 +142,23 @@ fun RestoreScreen(
                         Body(RESTORE_COPYING_BODY)
                     }
                     RestoreStep.OTHER_PHONES -> {
-                        Spacer(Modifier.height(16.dp))
-                        Title("Are you still using another phone with this backup?")
-                        Spacer(Modifier.height(20.dp))
-                        ListGroup {
-                            ListRow(
-                                "Yes, keep both in step",
-                                detail = "This phone joins the backup. Photos and changes show up on both phones.",
-                                end = RowEnd.Chevron,
-                                onClick = { flow.chooseReplaceOthers(false) },
-                            )
-                            ListRow(
-                                "No, use only this phone",
-                                detail = "Any other phone stops backing up and keeps what it has.",
-                                end = RowEnd.Chevron,
-                                onClick = { flow.chooseReplaceOthers(true) },
-                            )
+                        StepPage(null, "Are you still using another phone with this backup?", top = 16.dp, barred = true, gap = 8.dp, actions = { QuietAction("Back", { flow.back() }) }) {
+                            Spacer(Modifier.height(if (emberUi()) 10.dp else 20.dp))
+                            ListGroup {
+                                ListRow(
+                                    "Yes, keep both in step",
+                                    detail = "This phone joins the backup. Photos and changes show up on both phones.",
+                                    end = RowEnd.Chevron,
+                                    onClick = { flow.chooseReplaceOthers(false) },
+                                )
+                                ListRow(
+                                    "No, use only this phone",
+                                    detail = "Any other phone stops backing up and keeps what it has.",
+                                    end = RowEnd.Chevron,
+                                    onClick = { flow.chooseReplaceOthers(true) },
+                                )
+                            }
                         }
-                        Spacer(Modifier.height(8.dp))
-                        QuietAction("Back", { flow.back() })
                     }
                     RestoreStep.PHRASE -> {
                         EntryTitle(RESTORE_WORDS_TITLE)
@@ -225,24 +203,16 @@ fun RestoreScreen(
                         ProofChip(keySetText(flow.choice.kind), VaultIcons.Check)
                     }
                     RestoreStep.CONSENT -> {
-                        Spacer(Modifier.height(40.dp))
-                        HeroIcon(VaultIcons.Warning, tone = Tone.ERROR)
-                        Spacer(Modifier.height(24.dp))
-                        Title(RESTORE_CONSENT_TITLE)
-                        Body(restoreConsentText(flow.unreadableItems, flow.missingThumbnails, flow.fileVerified))
-                        Spacer(Modifier.height(20.dp))
-                        PrimaryAction(RESTORE_THE_REST, flow::agreeToPartial)
-                        QuietAction("Cancel", onCancel)
+                        StepPage(VaultIcons.Warning, RESTORE_CONSENT_TITLE, Tone.ERROR, barred = true, actions = {
+                            PrimaryAction(RESTORE_THE_REST, flow::agreeToPartial)
+                            QuietAction("Cancel", onCancel)
+                        }) { StepWords(restoreConsentText(flow.unreadableItems, flow.missingThumbnails, flow.fileVerified)) }
                     }
                     RestoreStep.FAILED -> {
-                        Spacer(Modifier.height(40.dp))
-                        HeroIcon(VaultIcons.Error, tone = Tone.ERROR)
-                        Spacer(Modifier.height(24.dp))
-                        Title(RESTORE_FAILED_TITLE)
-                        Body(restoreErrorText(flow.error ?: RestoreError.FAILED, flow.neededBytes, flow.availableBytes))
-                        Spacer(Modifier.height(20.dp))
-                        if (flow.canRetry) PrimaryAction("Try again", flow::retry, icon = VaultIcons.RestartAlt)
-                        QuietAction("Back", onCancel)
+                        StepPage(VaultIcons.Error, RESTORE_FAILED_TITLE, Tone.ERROR, actions = {
+                            if (flow.canRetry) PrimaryAction("Try again", flow::retry, icon = VaultIcons.RestartAlt)
+                            QuietAction("Back", onCancel)
+                        }) { StepWords(restoreErrorText(flow.error ?: RestoreError.FAILED, flow.neededBytes, flow.availableBytes)) }
                     }
                 }
             }
@@ -313,17 +283,26 @@ fun RestoredScreen(
     unlockKind: com.cairnlabs.core.unlock.UnlockKind? = null,
 ) {
     StepColumn(modifier, actions = { PrimaryAction(RESTORED_OPEN, onOpen) }) {
-        Spacer(Modifier.height(40.dp))
-        HeroIcon(VaultIcons.CheckCircle, modifier = Modifier.arrive())
-        Spacer(Modifier.height(24.dp))
-        Title(RESTORED_TITLE, Modifier.arrive(1))
+        val ember = emberUi()
         val from = summary.backupCreatedAt.takeIf { it > 0 }?.let { restoredFrom(formatDate(it)) }
-        Body(listOfNotNull(from, restoredBody(summary.skipped)).joinToString(" "), modifier = Modifier.arrive(1))
+        val counted = listOfNotNull(from, restoredBody(summary.skipped)).joinToString(" ")
+        if (ember) {
+            Column(Modifier.arrive()) {
+                StepHead(VaultIcons.CheckCircle, RESTORED_TITLE, Tone.OK)
+                StepWords(counted)
+            }
+        } else {
+            Spacer(Modifier.height(40.dp))
+            HeroIcon(VaultIcons.CheckCircle, modifier = Modifier.arrive())
+            Spacer(Modifier.height(24.dp))
+            Title(RESTORED_TITLE, Modifier.arrive(1))
+            Body(counted, modifier = Modifier.arrive(1))
+        }
         Spacer(Modifier.height(12.dp))
         androidx.compose.material3.Surface(
             color = MaterialTheme.colorScheme.surfaceContainer,
             shape = MaterialTheme.shapes.large,
-            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            border = if (ember) null else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.fillMaxWidth().arrive(2),
         ) {
             Column {

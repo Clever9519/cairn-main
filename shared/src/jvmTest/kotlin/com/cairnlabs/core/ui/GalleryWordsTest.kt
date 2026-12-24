@@ -18,9 +18,9 @@ class GalleryWordsTest {
     @Test
     fun androidSentencesAreTheSame() {
         for (sentence in listOf(
-            GalleryWords.EMPTY_VAULT, GalleryWords.EMPTY_VAULT_LINE, GalleryWords.IN_ALBUMS, GalleryWords.IN_ALBUMS_LINE,
+            GalleryWords.IN_ALBUMS, GalleryWords.IN_ALBUMS_LINE,
             GalleryWords.NO_FIT, GalleryWords.NO_FAVOURITES, GalleryWords.NO_FAVOURITES_LINE, GalleryWords.NOTHING_MATCHES,
-            GalleryWords.EMPTY_ALBUM, GalleryWords.EMPTY_ALBUM_LINE, GalleryWords.CHANGE_FAILED, GalleryWords.KEPT_30_DAYS,
+            GalleryWords.EMPTY_ALBUM, GalleryWords.CHANGE_FAILED, GalleryWords.KEPT_30_DAYS,
             GalleryWords.DELETE_ALBUM_LINE, GalleryWords.DELETED_WAIT, GalleryWords.NOTHING_HERE, GalleryWords.GONE_FOR_GOOD,
             GalleryWords.GONE_FOR_GOOD_ONE, GalleryWords.NOT_SHOWN, GalleryWords.TOO_LARGE,
         )) {
@@ -42,6 +42,14 @@ class GalleryWordsTest {
         assertEquals("Share 3 items?", GalleryWords.shareTitle(3, video = false))
         assertEquals("Preparing 2 of 5", GalleryWords.preparing(1, 5))
         assertEquals("Preparing the copy", GalleryWords.preparing(0, 1))
+    }
+
+    /** P33.22: the empty vault is the iPhone's own, since it names Apple's Photos. */
+    @Test
+    fun theEmptyVaultNamesPhotos() {
+        assertEquals("Nothing here yet", GalleryWords.EMPTY_VAULT)
+        assertEquals("Take private photos, or bring them in from Photos. Originals stay in Photos until you delete them.", GalleryWords.EMPTY_VAULT_LINE)
+        assertEquals("Take photos into it, or bring some in from Photos.", GalleryWords.EMPTY_ALBUM_LINE)
     }
 
     @Test

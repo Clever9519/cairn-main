@@ -151,6 +151,10 @@ internal class IosBackups(
     fun lastSuccessAt(vault: UnlockedVaultV2): Long =
         if (statusOf(vault) != SetStatus.OWNED) 0L else runCatching { states.read().lastSuccessAt }.getOrDefault(0L)
 
+    /** P33.22, for Get Started: automatic backup to a folder is on, and it is this area's. False for any other. */
+    fun folderOn(vault: UnlockedVaultV2): Boolean =
+        statusOf(vault) == SetStatus.OWNED && runCatching { states.read().folder != null }.getOrDefault(false)
+
     fun trouble(vault: UnlockedVaultV2): BackupTrouble? =
         runCatching { autoBackupTroubleFor(statusOf(vault), { states.read() }, now()) }.getOrNull()
 

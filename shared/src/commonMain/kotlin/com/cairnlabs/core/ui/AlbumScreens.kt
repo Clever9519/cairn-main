@@ -65,6 +65,16 @@ import com.cairnlabs.core.ui.theme.VaultIcons
 import com.cairnlabs.core.ui.theme.largeText
 import com.cairnlabs.core.ui.theme.pressScale
 import com.cairnlabs.core.ui.theme.tabular
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.TextFieldColors
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberCircleButton
+import com.cairnlabs.core.ui.ember.EmberKeys
+import com.cairnlabs.core.ui.ember.EmberShapes
+import com.cairnlabs.core.ui.ember.emberOrigin
+import com.cairnlabs.core.ui.ember.emberUi
 
 /**
  * Wraps a text field so the keyboard does not learn what is typed (P16.1):
@@ -87,6 +97,10 @@ internal fun AlbumRow(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    if (emberUi()) {
+        EmberAlbumRow(model, modifier)
+        return
+    }
     Column(modifier) {
         Row(Modifier.fillMaxWidth().padding(horizontal = GRID_INSET), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -123,6 +137,116 @@ internal fun AlbumRow(
 }
 
 private val CARD_WIDTH = 104.dp
+private val EMBER_CARD_WIDTH = 92.dp
+
+/**
+ * Ember's album row (components.md 5 "Recents carousel", 7): a section title with the count beside it in tertiary
+ * grey, then the cards. Each card is a container-transform origin: its album's grid grows
+ * out of it ([EmberKeys.album]).
+ */
+@Composable
+private fun EmberAlbumRow(model: GalleryModel<ImageBitmap>, modifier: Modifier) {
+    val c = Ember.colors
+    Column(modifier) {
+        // P36.6: "New album" is in the ⋮ menu, so the heading is one low line.
+        Row(
+            Modifier.fillMaxWidth().padding(start = GRID_INSET + 3.dp, end = GRID_INSET, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                Modifier.weight(1f).semantics(mergeDescendants = true) {
+                    contentDescription = "Albums, ${model.albums.size}"
+                    heading()
+                },
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                Text("Albums", style = Ember.type.sectionTitle, color = c.textPrimary)
+                Spacer(Modifier.width(6.dp))
+                Text(model.albums.size.toString(), style = Ember.type.count.tabular(), color = c.textTertiary, modifier = Modifier.padding(bottom = 1.dp))
+            }
+        }
+        if (model.albums.isNotEmpty()) {
+            LazyRow(
+                contentPadding = PaddingValues(start = GRID_INSET + 3.dp, end = GRID_INSET + 3.dp, top = 0.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                items(model.albums, key = { it.album.id.toHex() }) { tile ->
+                    EmberAlbumCard(tile, model, onOpen = { model.openAlbum(tile.album.id) })
+                }
+            }
+        }
+        Spacer(Modifier.size(2.dp))
+    }
+}
+
+/** An album card: the cover in a 16 dp rounded square (a coral tint with no cover), the name, the count. */
+@Composable
+private fun EmberAlbumCard(tile: AlbumTile, model: GalleryModel<ImageBitmap>, onOpen: () -> Unit) {
+    val c = Ember.colors
+    val tint = c.tints.coral
+    val width = if (largeText()) EMBER_CARD_WIDTH * LARGE_TEXT else EMBER_CARD_WIDTH
+    Column(
+        Modifier
+            .width(width)
+            .pressScale(delayMs = TILE_PRESS_DELAY_MS, pressed = TILE_PRESSED_SCALE)
+            .clip(EmberShapes.Md)
+            .clickable(onClick = onOpen),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .emberOrigin(EmberKeys.album(tile.album.id.toHex()), corner = 16.dp)
+                .clip(EmberShapes.Md)
+                .background(if (tile.cover?.thumbId != null) c.placeholder else tint.container)
+                .border(1.dp, c.hairline, EmberShapes.Md),
+            contentAlignment = Alignment.Center,
+        ) {
+            val cover = tile.cover
+            if (cover?.thumbId != null) {
+                CoverImage(cover.id, cover.thumbId, model)
+            } else {
+                Icon(VaultIcons.PhotoLibrary, contentDescription = null, tint = tint.content, modifier = Modifier.size(28.dp))
+            }
+        }
+        Text(
+            tile.album.name,
+            style = Ember.type.label,
+            color = c.textPrimary,
+            // Two lines before it is cut: the Ember card is narrow (P36.7).
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 8.dp, start = 2.dp),
+        )
+        Text(
+            itemCount(tile.count),
+            style = Ember.type.meta.tabular(),
+            color = c.textTertiary,
+            modifier = Modifier.padding(start = 2.dp, bottom = 4.dp),
+        )
+    }
+}
+
+/** Ember's text field (components.md 28): a 2 dp focus ring in the focus colour, an outline at rest. */
+@Composable
+internal fun emberFieldColors(): TextFieldColors {
+    val c = Ember.colors
+    return OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = c.focus,
+        unfocusedBorderColor = c.outline,
+        focusedLabelColor = c.focus,
+        unfocusedLabelColor = c.textSecondary,
+        cursorColor = c.textPrimary,
+        focusedTextColor = c.textPrimary,
+        unfocusedTextColor = c.textPrimary,
+        focusedSupportingTextColor = c.textTertiary,
+        unfocusedSupportingTextColor = c.textTertiary,
+        errorBorderColor = c.danger,
+        errorLabelColor = c.danger,
+        errorSupportingTextColor = c.danger,
+        errorCursorColor = c.danger,
+    )
+}
 
 @Composable
 private fun AlbumCard(tile: AlbumTile, model: GalleryModel<ImageBitmap>, onOpen: () -> Unit) {
@@ -200,11 +324,13 @@ internal fun EmptyAlbum() {
     StepColumn {
         Spacer(Modifier.size(24.dp))
         EmptyState(
-            CatPose.Peeking(),
+            catPose(CatPose.Peeking(), CatMood.NOTHING_FOUND),
             EMPTY_ALBUM_TITLE,
             body = EMPTY_ALBUM_BODY,
             bubble = VaultIcons.PhotoLibrary,
         )
+        // Room to scroll the words clear of the floating buttons and the tab bar.
+        Spacer(Modifier.size(160.dp))
     }
 }
 
@@ -257,6 +383,7 @@ internal fun AlbumNameDialog(
                     }
                 },
                 shape = MaterialTheme.shapes.small,
+                colors = if (emberUi()) emberFieldColors() else OutlinedTextFieldDefaults.colors(),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { submit() }),
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
@@ -346,17 +473,30 @@ internal fun MoreMenu(
     entries: List<Pair<String, (() -> Unit)?>>,
     enabled: Boolean = true,
     tint: Color = Color.Unspecified,
+    /** Ember only: the button is a 48 dp raised circle, as in a tab's top cluster (components.md 1). */
+    circle: Boolean = false,
 ) {
     var open by remember { mutableStateOf(false) }
+    val ember = emberUi()
     Box {
-        VaultIconButton(onClick = { open = true }, enabled = enabled) {
-            if (tint == Color.Unspecified) {
-                Icon(VaultIcons.MoreVert, contentDescription = "More")
-            } else {
-                Icon(VaultIcons.MoreVert, contentDescription = "More", tint = tint)
+        if (ember && circle) {
+            EmberCircleButton(VaultIcons.MoreVert, "More", { open = true }, enabled = enabled)
+        } else {
+            VaultIconButton(onClick = { open = true }, enabled = enabled) {
+                if (tint == Color.Unspecified) {
+                    Icon(VaultIcons.MoreVert, contentDescription = "More")
+                } else {
+                    Icon(VaultIcons.MoreVert, contentDescription = "More", tint = tint)
+                }
             }
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        // Ember: the menu is a raised card with 16 dp corners.
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            shape = if (ember) EmberShapes.Md else MenuDefaults.shape,
+            containerColor = if (ember) emberMenuColor() else MenuDefaults.containerColor,
+        ) {
             for ((label, action) in entries) {
                 if (action == null) continue
                 DropdownMenuItem(text = { Text(label) }, onClick = {
@@ -367,6 +507,10 @@ internal fun MoreMenu(
         }
     }
 }
+
+/** Ember's menu card: surface2 on dark, white on light (floating chrome, tokens.md 6). */
+@Composable
+internal fun emberMenuColor(): Color = Ember.colors.let { c -> if (c.isDark) c.surface2 else c.surface1 }
 
 /**
  * The album actions a screen offers on [ids] (P16.1), with the dialogs they

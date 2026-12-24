@@ -3,7 +3,7 @@ import SwiftUI
 
 /*
  * P33.13: the Vault tab, on `IosVaultTab`, as the approved board (docs/design/ios/board-2-*.jpg): the status card with
- * its one button, then the rows. Each row pushes a page. The pages that take a PIN or show the words (`SecretPages`)
+ * its cat and one button (P33.22), then the rows. Each row pushes a page. The pages that take a PIN or show the words (`SecretPages`)
  * hide the bars and own their Back. The rows are the same in every vault: nothing says whether another one exists.
  */
 
@@ -12,7 +12,7 @@ nonisolated(unsafe) let V = VaultWords.shared
 
 /// A page of the Vault tab.
 enum VaultPage: Hashable {
-    case backup, lock, privacy, storage, deleted, history, about
+    case backup, lock, privacy, storage, deleted, history, about, help
     case changeSecret, words, decoySetup, decoy, decoyFind, duressSetup, duress
 }
 
@@ -23,6 +23,8 @@ struct VaultScreen: View {
     let asksForLockPage: Bool
     /// The backup card on Photos asks for Backup and Recovery.
     let asksForBackupPage: Bool
+    /// Get Started asks for the recovery words (P33.22).
+    let asksForWordsPage: Bool
     @State private var path: [VaultPage] = []
 
     private var tab: IosVaultTab { box.session }
@@ -42,6 +44,11 @@ struct VaultScreen: View {
         .onChange(of: asksForBackupPage, initial: true) { _, asks in
             guard asks else { return }
             path = [.backup]
+            gallery.groupOpened()
+        }
+        .onChange(of: asksForWordsPage, initial: true) { _, asks in
+            guard asks else { return }
+            path = [.words]
             gallery.groupOpened()
         }
         // A page that closed may have changed what a row says.
@@ -72,6 +79,7 @@ struct VaultScreen: View {
                 VaultRow(title: V.DELETED, symbol: "trash.fill", value: tab.deletedValue, page: .deleted)
                 VaultRow(title: V.HISTORY, symbol: "clock.fill", value: tab.historyValue, page: .history)
                 VaultRow(title: V.ABOUT, symbol: "checkmark.shield.fill", value: nil, page: .about)
+                VaultRow(title: V.HELP, symbol: "envelope.fill", value: nil, page: .help)
             }
         }
         .modifier(BackupFollower(backup: tab.backup, always: false))
@@ -79,37 +87,38 @@ struct VaultScreen: View {
         .toolbar { ToolbarItem(placement: .topBarTrailing) { LockButton(gallery: gallery) } }
     }
 
+    /// The Backup page's ring in words, with the same cat.
     private var statusCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: tab.statusSealed ? "checkmark.shield.fill" : tab.statusWarns ? "exclamationmark.shield.fill" : "shield.lefthalf.filled")
-                    .font(.title2)
-                    .foregroundStyle(tab.statusSealed ? Palette.green : tab.statusWarns ? Palette.amberText : Palette.muted)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(tab.statusTitle).font(.headline)
-                    Text(tab.statusLine).font(.subheadline).foregroundStyle(Palette.muted)
-                }
-            }
-            .accessibilityElement(children: .combine)
-            if let button = tab.statusButton {
-                MainButton(title: button) {
-                    if tab.statusBacksUp { tab.backup.backUpNow() } else { path.append(tab.statusSavesWords ? .words : .backup) }
-                }
+        let card: IphoneBackupCard = tab.card
+        return VStack(alignment: .leading, spacing: 14) {
+            StatusWords(title: card.title, line: card.line, cat: card.cat)
+            if let button = card.button {
+                MainButton(title: button) { take(card.step) }
             }
         }
         .padding(.vertical, 8)
     }
 
+    private func take(_ step: IphoneBackupStep) {
+        if step == IphoneBackupStep.backUp {
+            tab.backup.runMain()
+        } else if step == IphoneBackupStep.words {
+            path.append(.words)
+        } else if step == IphoneBackupStep.page {
+            path.append(.backup)
+        }
+    }
+
     @ViewBuilder private func destination(_ page: VaultPage) -> some View {
         switch page {
-        case .backup: BackupPage(gallery: gallery, box: box)
+        case .backup: BackupPage(gallery: gallery, box: box, onWords: { path.append(.words) })
         case .lock: LockPage(gallery: gallery, box: box)
         case .privacy: PrivacyPage(gallery: gallery, box: box)
         case .storage: StoragePage(gallery: gallery, box: box)
         case .deleted: DeletedScreen(gallery: gallery, open: { tab.openDeleted() }, onGone: { tab.refresh() })
         case .history: HistoryPage(gallery: gallery, box: box)
         case .about: AboutPage(gallery: gallery, box: box)
+        case .help: HelpPage(gallery: gallery, box: box)
         case .changeSecret: ChangeSecretPage(tab: tab, onDone: { pop() })
         case .words: OwnWordsPage(tab: tab, onDone: { pop() })
         case .decoySetup: DecoySetupPage(tab: tab, onDone: { pop() })
@@ -122,6 +131,31 @@ struct VaultScreen: View {
 
     private func pop() {
         if !path.isEmpty { path.removeLast() }
+    }
+}
+
+/// The cat beside the card's title and line; above them at accessibility text sizes.
+private struct StatusWords: View {
+    let title: String
+    let line: String
+    let cat: CatMood
+
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        let layout = textSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+        layout {
+            MoodCat(mood: cat).frame(width: 80, height: 80)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.headline)
+                if !line.isEmpty { Text(line).font(.subheadline).foregroundStyle(Palette.muted) }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }
 

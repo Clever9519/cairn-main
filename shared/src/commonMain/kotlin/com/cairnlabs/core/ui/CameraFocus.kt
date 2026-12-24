@@ -41,6 +41,11 @@ import androidx.compose.ui.unit.dp
 import com.cairnlabs.core.camera.CameraModel
 import com.cairnlabs.core.ui.theme.Brand
 import com.cairnlabs.core.ui.theme.tabular
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.foundation.border
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberMotion
+import com.cairnlabs.core.ui.ember.emberUi
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
@@ -120,9 +125,13 @@ internal fun FocusOverlay(model: CameraModel, mark: FocusMark, cover: PreviewCov
     val at = mark.at ?: return
     val ringScale = remember { Animatable(1.4f) }
     val alpha = remember { Animatable(0f) }
-    val spring = VaultMotion.snappy<Float>()
-    val comeIn = VaultMotion.fadeIn<Float>()
-    val goOut = VaultMotion.fadeOut<Float>()
+    // Ember (Android only): a white ring that settles on the menu spring, coral while focus is locked; fades on Standard.
+    val ember = emberUi()
+    val spring: FiniteAnimationSpec<Float> = if (ember) EmberMotion.springMenu() else VaultMotion.snappy()
+    val comeIn: FiniteAnimationSpec<Float> = if (ember) EmberMotion.quick() else VaultMotion.fadeIn()
+    val goOut: FiniteAnimationSpec<Float> = if (ember) EmberMotion.quick(EmberMotion.ThemeMs) else VaultMotion.fadeOut()
+    val ringColor = if (ember) (if (model.focusLocked) Ember.colors.coralText else Color.White) else Brand.Amber
+    val knobColor = if (ember) Color.White else Brand.Amber
     LaunchedEffect(mark.taps) {
         ringScale.snapTo(1.4f)
         ringScale.animateTo(1f, spring)
@@ -144,14 +153,19 @@ internal fun FocusOverlay(model: CameraModel, mark: FocusMark, cover: PreviewCov
         val shown = alpha.value.coerceIn(0f, 1f)
         val half = sizes.ring / 2
         scale(ringScale.value, where.ring) {
-            drawRoundRect(
-                Brand.Amber,
-                Offset(where.ring.x - half, where.ring.y - half),
-                Size(sizes.ring, sizes.ring),
-                CornerRadius(18.dp.toPx()),
-                style = Stroke(2.dp.toPx()),
-                alpha = shown,
-            )
+            if (ember) {
+                // Ember: small and interactive is a circle (adapting.md, "Shape").
+                drawCircle(ringColor, half, where.ring, alpha = shown, style = Stroke(2.dp.toPx()))
+            } else {
+                drawRoundRect(
+                    Brand.Amber,
+                    Offset(where.ring.x - half, where.ring.y - half),
+                    Size(sizes.ring, sizes.ring),
+                    CornerRadius(18.dp.toPx()),
+                    style = Stroke(2.dp.toPx()),
+                    alpha = shown,
+                )
+            }
         }
         if (!model.canExpose) return@Canvas
         val line = Color.White.copy(alpha = 0.6f)
@@ -160,7 +174,7 @@ internal fun FocusOverlay(model: CameraModel, mark: FocusMark, cover: PreviewCov
         val zero = where.lineTop + sizes.line * exposureFraction(0, model.exposureMin, model.exposureMax)
         drawLine(line, Offset(where.lineX - 6.dp.toPx(), zero), Offset(where.lineX + 6.dp.toPx(), zero), 2.dp.toPx(), StrokeCap.Round, alpha = shown)
         val knob = where.lineTop + sizes.line * exposureFraction(model.exposure, model.exposureMin, model.exposureMax)
-        drawCircle(Brand.Amber, 7.dp.toPx(), Offset(where.lineX, knob), alpha = shown)
+        drawCircle(knobColor, 7.dp.toPx(), Offset(where.lineX, knob), alpha = shown)
     }
     if (!model.canExpose) return
 
@@ -194,8 +208,8 @@ internal fun FocusOverlay(model: CameraModel, mark: FocusMark, cover: PreviewCov
         // The value, on the side of the line away from the ring.
         Text(
             exposureLabel(model.exposure, model.exposureStepEv),
-            color = Brand.Amber,
-            style = MaterialTheme.typography.labelMedium.tabular(),
+            color = if (ember) Color.White else Brand.Amber,
+            style = (if (ember) Ember.type.caption else MaterialTheme.typography.labelMedium).tabular(),
             maxLines = 1,
             modifier = Modifier
                 .layout { measurable, constraints ->
@@ -212,7 +226,8 @@ internal fun FocusOverlay(model: CameraModel, mark: FocusMark, cover: PreviewCov
                         placeable.place(left.roundToInt(), top.roundToInt())
                     }
                 }
-                .background(ZoomGlass, CircleShape)
+                .background(if (ember) EmberCameraGlass else ZoomGlass, CircleShape)
+                .then(if (ember) Modifier.border(1.dp, Ember.colors.hairline, CircleShape) else Modifier)
                 .padding(horizontal = 8.dp, vertical = 3.dp),
         )
     }

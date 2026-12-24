@@ -1,5 +1,12 @@
 package com.cairnlabs.core.ui
 
+import com.cairnlabs.core.ui.ember.EmberBarButtons
+import com.cairnlabs.core.ui.ember.emberTabButtons
+import com.cairnlabs.core.ui.ember.emberTabPage
+import com.cairnlabs.core.ui.ember.EmberMove
+import com.cairnlabs.core.ui.ember.EmberPlace
+import com.cairnlabs.core.ui.ember.EmberStage
+import com.cairnlabs.core.ui.ember.emberChildMove
 import com.cairnlabs.core.ui.theme.IdCard
 import com.cairnlabs.core.ui.theme.Heart
 import com.cairnlabs.core.ui.theme.Cash
@@ -88,6 +95,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Shape
@@ -102,6 +110,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
@@ -124,7 +133,27 @@ import com.cairnlabs.core.files.fileKindOf
 import com.cairnlabs.core.files.fileSize
 import com.cairnlabs.core.format.v2.ItemV2
 import com.cairnlabs.core.share.OpenInAppModel
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberCircleButton
+import com.cairnlabs.core.ui.ember.EmberEmptyState
+import com.cairnlabs.core.ui.ember.EmberMotion
+import com.cairnlabs.core.files.FilesShow
+import com.cairnlabs.core.files.FilesSort
+import com.cairnlabs.core.gallery.TimerActions
+import com.cairnlabs.core.ui.ember.EmberKeys
+import com.cairnlabs.core.ui.ember.EmberTint
+import com.cairnlabs.core.ui.ember.EmberTintCircle
+import com.cairnlabs.core.ui.ember.GroupPos
+import com.cairnlabs.core.ui.ember.emberFloating
+import com.cairnlabs.core.ui.ember.emberOrigin
+import com.cairnlabs.core.ui.ember.emberReduced
+import com.cairnlabs.core.ui.ember.emberUi
+import com.cairnlabs.core.ui.ember.LocalOpenItem
+import com.cairnlabs.core.ui.ember.emberListEdge
+import com.cairnlabs.core.ui.ember.emberReadable
+import com.cairnlabs.core.ui.ember.groupPos
 import com.cairnlabs.core.ui.theme.Brand
+import com.cairnlabs.core.ui.theme.DarkChrome
 import com.cairnlabs.core.ui.theme.VaultIcons
 import com.cairnlabs.core.ui.theme.largeText
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -339,6 +368,8 @@ internal fun FilesScreen(
     onScan: (() -> Unit)? = null,
     /** P26.6 (M6): a starter folder's example chip opens Doc scan named for it, saving here; null: the chips only say it. */
     onScanNamed: ((String) -> Unit)? = null,
+    /** A tap on a file. P36.13: beside an open one, the caller closes that first. */
+    onOpen: (ItemV2) -> Unit = tab::open,
     /** The list's place and the folder it last showed, kept by the caller so both outlive this screen (P22 B2). */
     files: LazyListState = rememberLazyListState(),
     shownFolder: ShownScope = remember { ShownScope() },
@@ -349,6 +380,8 @@ internal fun FilesScreen(
 ) {
     val library = tab.library
     val folder = library.openFolder
+    // Android's Ember look (docs/android-ember-plan.md); every other platform keeps the look below unchanged.
+    val ember = emberUi()
     var getPro by remember { mutableStateOf(false) }
     if (getPro) ProSheet(ProReason.None) { getPro = false }
     val onGetPro = proUpsell { getPro = true }
@@ -358,7 +391,7 @@ internal fun FilesScreen(
     // Another folder, or the open one gone, starts at the top, as an album does on Photos.
     if (shownFolder.startsAtTop(folder?.id)) files.requestScrollToItem(0)
     val import = tab.import
-    val selecting = tab.selecting
+    val selecting = tab.choosing
     val appBar = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val importShown = import.running || import.finished
@@ -366,37 +399,111 @@ internal fun FilesScreen(
     val empty = library.total == 0 && library.folders.isEmpty() && notice == null && !importShown && tab.notDeleted == null &&
         tab.problem == null && !openInApp.running && openProblem == null && deleteFailures == 0
 
+    // P36.1: while searching only the field, its filters and the results show. Selecting keeps its own bar.
+    val searching = search?.open == true && !selecting
+    val results = remember(search?.open == true) { LazyListState() }
+    val shownList = if (search?.open == true) results else files
+    // P36.7: Doc scan and "+" slide away while scrolling down, as on Photos.
+    val buttons = rememberFloatingHide(shownList, folder?.id)
+    fun countLine(): String {
+        // Ember's filter menu has the kinds too, so any filter counts there, as on Photos.
+        val filtered = library.favouritesOnly || library.withNoteOnly || search?.active == true || (ember && library.chip != FilesChip.ALL)
+        return when {
+            folder != null && !filtered -> countOf(library.rows.size, "file")
+            filtered -> "${library.rows.size} of ${countOf(library.total, "file")}"
+            else -> countOf(library.total, "file")
+        }
+    }
+    val heading: @Composable () -> Unit = { EmberGalleryTitle(folder?.name ?: "Files", countLine().takeIf { folder != null || library.total > 0 }, inset = 0.dp) }
+    // The menu lines of a folder, and of the top of the tab; the same in both looks.
+    val folderLines: List<Pair<String, (() -> Unit)?>> = if (folder != null) {
+        listOf("Rename folder" to { folders.renaming = folder }, "Delete folder" to { folders.deleting = folder })
+    } else {
+        listOf("New folder" to { folders.newWith = emptyList() })
+    }
+
+    // P36.13: rows stay readable in a wide window.
+    val edge = emberListEdge(twoSides = true)
+
+    // Search, Lock and the ⋮, the same in both looks.
+    val topButtons: @Composable (List<Pair<String, (() -> Unit)?>>) -> Unit = { entries ->
+        if (search != null && !search.open) {
+            VaultIconButton(onClick = search::openSearch, modifier = Modifier.emberOrigin(EmberKeys.search(VaultTab.FILES), corner = 24.dp)) {
+                Icon(VaultIcons.Search, contentDescription = "Search")
+            }
+        }
+        LockButton(onLock = onLock, onLockdown = onLockdown)
+        MoreMenu(entries = entries)
+    }
     Box(
         modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-            .nestedScroll(appBar.nestedScrollConnection),
+            .then(if (searching || ember) Modifier else Modifier.nestedScroll(appBar.nestedScrollConnection)),
     ) {
         val titleFade = VaultMotion.fade().together
-        Column(Modifier.fillMaxSize().glassSource()) {
-            LargeFlexibleTopAppBar(
+        // Ember: a folder is a page of its own (P36.4).
+        EmberStage(
+            EmberPlace.FOLDER,
+            key = folder?.id?.toHex() ?: "",
+            move = { from, to -> emberChildMove(from, to, open = EmberMove.PUSH, close = EmberMove.BACK) },
+        ) { Column(Modifier.fillMaxSize().emberTabPage().aboveKeyboard(searching).glassSource()) {
+            val chosenTimers = if (selecting) timerEntries(tab.selectedItems) else emptyList()
+            if (ember && !searching) {
+                val places = LocalTabPlaces.current
+                val chosen = tab.selectedItems
+                EmberPhotosTopRow(
+                    selected = if (selecting) tab.selection.size else null,
+                    navigation = {
+                        val edge = Modifier.padding(start = 16.dp, end = 12.dp)
+                        if (selecting) {
+                            EmberCircleButton(VaultIcons.Close, "Cancel selection", tab::clearSelection, edge)
+                        } else if (folder != null) {
+                            EmberCircleButton(VaultIcons.ArrowBack, "All files", library::closeFolder, edge)
+                        }
+                    },
+                    actions = { EmberBarButtons {
+                        if (selecting) {
+                            // Share, Favourite, Folder and Delete are in the bar at the bottom; the rest is here.
+                            val rest: List<Pair<String, (() -> Unit)?>> = listOf(
+                                // Export saves one file at a time, through the system's "save as".
+                                "Export" to chosen.singleOrNull()?.let { one -> { tab.clearSelection(); onExport(one) } },
+                                "Remove from folder" to (if (folder != null && chosen.isNotEmpty()) ({ tab.removeFromFolder(chosen.map { it.id }) }) else null),
+                            ) + chosenTimers.filterNot { it.first == TimerActions.DELETE_AFTER }
+                            if (rest.any { it.second != null }) MoreMenu(entries = rest)
+                        } else {
+                            topButtons(
+                                tabMenu(
+                                    select = if (library.rows.isNotEmpty()) tab::startChoosing else null,
+                                    own = folderLines,
+                                    places = places,
+                                    settings = settingsEntry(),
+                                    inFolder = folder != null,
+                                ),
+                            )
+                        }
+                    } },
+                )
+                if (selecting) {
+                    EmberChoosingPills(
+                        all = library.rows.isNotEmpty() && tab.selection.size >= library.rows.size,
+                        busy = false,
+                        onAll = tab::selectAll,
+                        onNone = tab::clearSelection,
+                        deleteAfter = chosenTimers.firstOrNull { it.first == TimerActions.DELETE_AFTER }?.second,
+                        hasTimers = LocalTimerActions.current != null,
+                    )
+                }
+            } else if (search != null && searching) SearchTopBar(search, onLock, onLockdown, originKey = EmberKeys.search(VaultTab.FILES)) else LargeFlexibleTopAppBar(
                 title = {
                     AnimatedContent(selecting, transitionSpec = { titleFade }, label = "title") { sel ->
-                        if (!sel && search?.open == true) {
-                            SearchField(search.query, { search.query = it }, search::close)
-                        } else {
-                            Text(if (sel) "${tab.selection.size} selected" else folder?.name ?: "Files", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+                        Text(if (sel) "${tab.selection.size} selected" else folder?.name ?: "Files", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 },
                 subtitle = {
-                    val filtered = library.favouritesOnly || search?.active == true
-                    Text(
-                        when {
-                            selecting -> "Tap to add or remove"
-                            folder != null && !filtered -> countOf(library.rows.size, "file")
-                            filtered -> "${library.rows.size} of ${countOf(library.total, "file")}"
-                            else -> countOf(library.total, "file")
-                        },
-                        maxLines = if (largeText()) 2 else 1,
-                    )
+                    Text(if (selecting) "Tap to add or remove" else countLine(), maxLines = if (largeText()) 2 else 1)
                 },
-                navigationIcon = {
+                navigationIcon = { EmberBarButtons {
                     if (selecting) {
                         VaultIconButton(onClick = tab::clearSelection) {
                             Icon(VaultIcons.Close, contentDescription = "Cancel selection")
@@ -407,8 +514,8 @@ internal fun FilesScreen(
                             Icon(VaultIcons.ArrowBack, contentDescription = "All files")
                         }
                     }
-                },
-                actions = {
+                }},
+                actions = { EmberBarButtons {
                     if (selecting) {
                         val chosen = tab.selectedItems
                         VaultIconButton(onClick = { onShare(chosen) }, enabled = chosen.isNotEmpty()) {
@@ -432,58 +539,43 @@ internal fun FilesScreen(
                                 folderMoveLabel(inFolder = folder != null, chosen.size) to
                                     (if (chosen.isNotEmpty()) ({ folders.addTo = chosen.map { it.id } }) else null),
                                 "Remove from folder" to (if (folder != null && chosen.isNotEmpty()) ({ tab.removeFromFolder(chosen.map { it.id }) }) else null),
-                            ) + timerEntries(chosen),
+                            ) + chosenTimers,
                         )
                     } else {
-                        if (search != null && !search.open) {
-                            VaultIconButton(onClick = search::openSearch) {
-                                Icon(VaultIcons.Search, contentDescription = "Search")
-                            }
-                        }
-                        LockButton(onLock = onLock, onLockdown = onLockdown)
-                        // Settings moved to the Vault tab (P21.3, plan D3); P26.4 (H9): the ⋮ ends with a way back to them.
-                        MoreMenu(
-                            entries = (if (folder != null) {
-                                listOf(
-                                    "Rename folder" to { folders.renaming = folder },
-                                    "Delete folder" to { folders.deleting = folder },
-                                )
-                            } else {
-                                listOf(
-                                    "New folder" to { folders.newWith = emptyList() },
-                                )
-                            }) + settingsEntry(),
-                        )
+                        topButtons(folderLines + settingsEntry())
                     }
-                },
+                }},
                 scrollBehavior = appBar,
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    // Ember: no bar fill when the list scrolls under the title; the canvas stays quiet.
+                    scrolledContainerColor = if (ember) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainer,
                 ),
             )
             if (search?.active == true) Box(Modifier.fadeArrive()) { searchExtras() }
-            if (empty) {
+            if (empty && !searching) {
+                if (ember) Box(Modifier.padding(horizontal = edge)) { heading() }
                 NoFiles()
             } else {
                 BringImportCardIntoView(import, importShown) { files.scrollToItem(0) }
-                ShowTopRowsAfterSelecting(selecting, { files.firstVisibleItemIndex }) { files.requestScrollToItem(0) }
+                ShowTopRowsAfterSelecting(selecting, { shownList.firstVisibleItemIndex }) { shownList.requestScrollToItem(0) }
                 LazyColumn(
-                    state = files,
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = navBottom + TABS_HEIGHT + 104.dp),
+                    state = shownList,
+                    contentPadding = PaddingValues(start = edge, end = edge, bottom = listBottom(searching, navBottom + tabsHeight() + 104.dp)),
                     // Folders and files sit 2 dp apart, as the rows of one card; everything else has its own padding.
                     verticalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().nestedScroll(buttons.connection),
                 ) {
+                    if (ember && !searching && !selecting) item(key = "title") { heading() }
                     val cardPadding = Modifier.padding(vertical = 4.dp)
-                    if (notice != null) {
+                    if (notice != null && !searching) {
                         item(key = "notice") { NoticeCard(notice, onDismiss = onDismissNotice, modifier = cardPadding) }
                     }
                     // Phase 11 §4.2: past 80 % of the free files limit, on the whole list only.
-                    if (counter != null && folder == null && !selecting && !counterHidden) {
+                    if (counter != null && folder == null && !selecting && !searching && !counterHidden) {
                         item(key = "pro-counter") { ProCounterCard(counter, onGetPro, cardPadding, onDismiss = { counterHidden = true }) }
                     }
-                    if (importShown) {
+                    if (importShown && !searching) {
                         item(key = "import") { FilesImportStatus(tab, cardPadding, onGetPro) }
                     }
                     tab.notDeleted?.let { names ->
@@ -517,34 +609,51 @@ internal fun FilesScreen(
                     }
                     if (deleteFailures > 0) {
                         item(key = "delete-failures") {
-                            NoticeCard("$deleteFailures could not be deleted. Try again.", tone = Tone.ERROR, modifier = cardPadding)
+                            NoticeCard(deleteFailedText(deleteFailures), tone = Tone.ERROR, modifier = cardPadding)
                         }
                     }
                     if (!selecting && library.total > 0) {
-                        item(key = "chips") { FileChips(library.chip, library.favouritesOnly, onSelect = library::select, onFavourites = { library.setFavouritesOnly(!library.favouritesOnly) }) }
+                        item(key = "chips") {
+                            if (ember) {
+                                EmberListControls(
+                                    shows = FilesShow.entries,
+                                    show = library.show,
+                                    showLabel = { it.label },
+                                    onShow = library::setShow,
+                                    orders = FilesSort.entries,
+                                    order = library.sort,
+                                    orderLabel = { it.label },
+                                    orderShort = { it.short },
+                                    onOrder = library::setSort,
+                                )
+                            } else {
+                                FileChips(library.chip, library.favouritesOnly, onSelect = library::select, onFavourites = { library.setFavouritesOnly(!library.favouritesOnly) })
+                            }
+                        }
                     }
                     // P20.4: the folders, at the top of the tab, as the album row on Photos.
-                    val showFolderSection = !selecting && library.looseOnly && (library.folders.isNotEmpty() || library.total > 0)
+                    val showFolderSection = !selecting && !searching && library.looseOnly && (library.folders.isNotEmpty() || library.total > 0)
                     // P23.6: while the two starter folders are both there and empty.
                     if (showFolderSection && folder == null && onCloseTip != null && com.cairnlabs.core.files.StarterFolders.startersEmpty(library.folders)) {
                         item(key = "folders-tip") { FoldersTip(onCloseTip, cardPadding) }
                     }
                     if (showFolderSection) {
-                        item(key = "folders-head") { FoldersHeader(onNew = { folders.newWith = emptyList() }) }
+                        item(key = "folders-head") { FoldersHeader(onNew = { folders.newWith = emptyList() }, count = library.folders.size) }
                         itemsIndexed(library.folders, key = { _, f -> "folder-" + f.folder.id.toHex() }) { index, f ->
                             FolderRowCard(
                                 f,
                                 shape = groupShape(index, library.folders.size),
                                 onClick = { library.openFolder(f.folder.id) },
                                 modifier = Modifier.animateItem(),
+                                pos = groupPos(index, library.folders.size),
                             )
                         }
                     }
-                    if (library.rows.isEmpty() && library.total > 0 && (library.favouritesOnly || search?.active == true)) {
+                    if (library.rows.isEmpty() && (library.total > 0 || searching) && (library.favouritesOnly || library.withNoteOnly || search?.active == true)) {
                         item(key = "nothing-matches") {
                             NothingMatches(
-                                onClear = { library.setFavouritesOnly(false); library.select(FilesChip.ALL); search?.close() },
-                                why = noMatch(search?.active == true, library.favouritesOnly, otherFilter = library.chip != FilesChip.ALL),
+                                onClear = { library.setShow(FilesShow.ALL); search?.close() },
+                                why = noMatch(search?.active == true, library.favouritesOnly, otherFilter = library.chip != FilesChip.ALL || library.withNoteOnly),
                                 searchWords = search?.terms?.joinToString(" ").orEmpty(),
                                 onClearSearch = { search?.close() },
                             )
@@ -555,8 +664,13 @@ internal fun FilesScreen(
                             if (library.chip == FilesChip.ALL && starter != null) {
                                 StarterFolderEmpty(starter, onScanNamed)
                             } else if (library.chip == FilesChip.ALL) {
-                                Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.TopCenter) {
-                                    EmptyState(CatPose.Peeking(), EMPTY_FOLDER_TITLE, body = EMPTY_FOLDER_BODY, bubble = VaultIcons.Folder, rises = false)
+                                if (ember) {
+                                    // Ember: the folder's empty state, still (it shares the screen with the list).
+                                    EmberEmptyState(VaultIcons.Folder, EMPTY_FOLDER_TITLE, Modifier.padding(vertical = 24.dp), body = EMPTY_FOLDER_BODY, pose = CatPose.Mood(CatMood.ON_GUARD))
+                                } else {
+                                    Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.TopCenter) {
+                                        EmptyState(CatPose.Peeking(), EMPTY_FOLDER_TITLE, body = EMPTY_FOLDER_BODY, bubble = VaultIcons.Folder, rises = false)
+                                    }
                                 }
                             } else {
                                 FilesLine("No files of this kind here.")
@@ -568,7 +682,7 @@ internal fun FilesScreen(
                         item(key = "nothing-here") { FilesLine("No files of this kind.") }
                     }
                     if (showFolderSection && library.rows.isNotEmpty()) {
-                        item(key = "files-head") { GroupLabel("Files") }
+                        item(key = "files-head") { if (ember) EmberLibraryHeader("Files", library.rows.size) else GroupLabel("Files") }
                     }
                     itemsIndexed(library.rows, key = { _, row -> row.item.id.toHex() }) { index, row ->
                         val selected = row.item.id in tab.selection
@@ -578,38 +692,60 @@ internal fun FilesScreen(
                             selected = selected,
                             selecting = selecting,
                             opening = tab.opening?.id == row.item.id,
-                            onClick = { if (selecting) tab.toggle(row.item.id) else tab.open(row.item) },
+                            onClick = { if (selecting) tab.toggle(row.item.id) else onOpen(row.item) },
                             onLongClick = { tab.toggle(row.item.id) },
                             menu = actions.menu(row.item, onExport, { tab.setFavourite(listOf(it.id), !it.favourite) }, onShare, timerEntries(listOf(row.item)), { folders.addTo = listOf(it.id) }, folder != null, scanTools),
                             modifier = Modifier.animateItem(),
+                            pos = groupPos(index, library.rows.size),
                         )
                     }
                 }
             }
-        }
+        } }
+        EmberSearchBack(search?.open == true, EmberKeys.search(VaultTab.FILES))
 
         // P20.4, P21.7: the gradient Scan (the camera in scan mode; a scan made in a folder goes into it), with the
         // small + beside it. Hidden while an import runs.
         val pop = VaultMotion.pop()
         AnimatedVisibility(
-            visible = !selecting && canAdd,
-            enter = pop.enter,
-            exit = pop.exit,
-            modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding()
-                .padding(end = 16.dp, bottom = FLOATING_GAP + TABS_HEIGHT),
+            visible = !selecting && canAdd && !searching && buttons.shown,
+            enter = if (ember) EmberMotion.riseUp(emberReduced()) else pop.enter,
+            exit = if (ember) EmberMotion.dropDown() else pop.exit,
+            modifier = Modifier.align(Alignment.BottomEnd).emberTabButtons().navigationBarsPadding()
+                .padding(end = edge, bottom = FLOATING_GAP + tabsHeight()),
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                SquareButton(VaultIcons.NoteAdd, "Add files from this phone", onClick = onAdd)
+            Row(horizontalArrangement = Arrangement.spacedBy(if (ember) 8.dp else 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (ember) EmberAddButton("Add files from this phone", onAdd) else SquareButton(VaultIcons.NoteAdd, "Add files from this phone", onClick = onAdd)
                 if (onScan != null) GradientPill(VaultIcons.DocumentScanner, "Doc scan", onScan)
             }
         }
         val bar = VaultMotion.bar()
         AnimatedVisibility(
-            visible = !selecting,
+            visible = !selecting && !searching,
             enter = bar.enter,
             exit = bar.exit,
             modifier = Modifier.align(Alignment.BottomCenter),
         ) { tabs(Modifier) }
+        AnimatedVisibility(
+            visible = ember && selecting,
+            enter = bar.enter,
+            exit = bar.exit,
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+        ) {
+            val chosen = tab.selectedItems
+            val allFavourite = chosen.isNotEmpty() && chosen.all { it.favourite }
+            EmberChosenBar(
+                filesActions(
+                    chosen = chosen.size,
+                    allFavourite = allFavourite,
+                    folderDescription = folderMoveLabel(inFolder = folder != null, chosen.size),
+                    onShare = { onShare(chosen) },
+                    onFavourite = { tab.setFavourite(chosen.map { it.id }, !allFavourite) },
+                    onFolder = { folders.addTo = chosen.map { it.id } },
+                    onDelete = { actions.deleting = chosen to true },
+                ),
+            )
+        }
     }
 
     if (tab.offerOriginals) DeleteOriginalsDialog(onDelete = tab::deleteTheOriginals, onKeep = tab::keepTheOriginals)
@@ -662,7 +798,8 @@ internal fun starterTint(starter: com.cairnlabs.core.files.StarterFolder): andro
         com.cairnlabs.core.files.StarterFolder.IDS -> scheme.tertiary
         com.cairnlabs.core.files.StarterFolder.HEALTH -> scheme.error
         com.cairnlabs.core.files.StarterFolder.MONEY -> com.cairnlabs.core.ui.theme.LocalVaultAccents.current.ok
-        com.cairnlabs.core.files.StarterFolder.WORK -> scheme.secondary
+        // Ember's second colour is a surface, which would not show as an icon (P36.7).
+        com.cairnlabs.core.files.StarterFolder.WORK -> if (emberUi()) scheme.onSurfaceVariant else scheme.secondary
     }
 }
 
@@ -675,14 +812,20 @@ internal fun scanNameFor(example: String): String =
 private fun StarterFolderEmpty(starter: com.cairnlabs.core.files.StarterFolder, onScanNamed: ((String) -> Unit)? = null) {
     val scheme = MaterialTheme.colorScheme
     val tint = starterTint(starter)
+    val ember = emberUi()
     Column(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(96.dp).background(tint.copy(alpha = 0.14f), RoundedCornerShape(30.dp)), contentAlignment = Alignment.Center) {
-            Icon(
-                starterIcon(starter),
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(40.dp),
-            )
+        if (ember) {
+            // Ember: the cat on guard over an empty starter folder (P36.5).
+            Cat(CatPose.Mood(CatMood.ON_GUARD), Modifier.size(120.dp))
+        } else {
+            Box(Modifier.size(96.dp).background(tint.copy(alpha = 0.14f), RoundedCornerShape(30.dp)), contentAlignment = Alignment.Center) {
+                Icon(
+                    starterIcon(starter),
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(40.dp),
+                )
+            }
         }
         Text(
             starter.heading,
@@ -698,7 +841,8 @@ private fun StarterFolderEmpty(starter: com.cairnlabs.core.files.StarterFolder, 
                         Row(
                             Modifier
                                 .weight(1f)
-                                .clip(MaterialTheme.shapes.medium)
+                                // Ember: small and tappable, so a pill.
+                                .clip(if (ember) CircleShape else MaterialTheme.shapes.medium)
                                 .background(scheme.surfaceContainer)
                                 // P26.6 (M6): an action chip: it opens Doc scan named for it, saving into this folder.
                                 .then(
@@ -732,6 +876,14 @@ private fun StarterFolderEmpty(starter: com.cairnlabs.core.files.StarterFolder, 
 
 @Composable
 private fun NoFiles() {
+    if (emberUi()) {
+        // Ember: the empty tab (adapting.md "Empty states"): the documents tint circle and the same words.
+        StepColumn {
+            Spacer(Modifier.height(48.dp))
+            EmberEmptyState(VaultIcons.Description, NO_FILES_TITLE, Modifier.arrive(), body = NO_FILES_BODY, tint = Ember.colors.tints.blue)
+        }
+        return
+    }
     StepColumn {
         Spacer(Modifier.height(24.dp))
         EmptyState(CatPose.Peeking(Glance.LEFT), NO_FILES_TITLE, body = NO_FILES_BODY, bubble = VaultIcons.Description)
@@ -821,6 +973,10 @@ private fun kindColors(kind: FileKind): Pair<Color, Color> {
  */
 @Composable
 private fun KindTile(kind: FileKind, name: String, selected: Boolean = false) {
+    if (emberUi()) {
+        EmberKindCircle(kind, selected)
+        return
+    }
     val (container, content) = kindColors(kind)
     val scheme = MaterialTheme.colorScheme
     Box(
@@ -845,6 +1001,98 @@ private fun KindTile(kind: FileKind, name: String, selected: Boolean = false) {
     }
 }
 
+/** Ember: a kind's tint (tokens.md "Category tints"): PDFs coral, scans green, text blue, any other file amber. */
+@Composable
+private fun emberKindTint(kind: FileKind): EmberTint {
+    val tints = Ember.colors.tints
+    return when (kind) {
+        FileKind.PDF -> tints.coral
+        FileKind.SCAN -> tints.green
+        FileKind.TEXT -> tints.blue
+        FileKind.OTHER -> tints.amber
+    }
+}
+
+/**
+ * Ember: a file's kind as a 40 dp tint circle; chosen, it becomes the inverse circle with a tick (adapting.md
+ * "Multi-select"), so selection never rests on colour alone.
+ */
+@Composable
+private fun EmberKindCircle(kind: FileKind, selected: Boolean) {
+    if (selected) {
+        val c = Ember.colors
+        Box(Modifier.size(40.dp).background(c.inverse, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(VaultIcons.Check, contentDescription = "Selected", tint = c.onInverse, modifier = Modifier.size(22.dp))
+        }
+    } else {
+        EmberTintCircle(kindIcon(kind), emberKindTint(kind))
+    }
+}
+
+/**
+ * Ember: a file as a grouped row (components.md 7): the kind's circle, the name and its line, then ⋮. A chosen row
+ * fills with surface4. The reader grows out of the row (container transform, key `file:<id>`).
+ */
+@Composable
+private fun EmberFileRow(
+    row: FileRow,
+    pos: GroupPos,
+    selected: Boolean,
+    selecting: Boolean,
+    opening: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    menu: List<Pair<String, (() -> Unit)?>>,
+    modifier: Modifier,
+) {
+    val c = Ember.colors
+    EmberLibraryCard(pos, modifier.emberOrigin(EmberKeys.file(row.item.id.toHex())), selected = selected || LocalOpenItem.current == row.item.id) {
+        Row(
+            Modifier.fillMaxWidth()
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Select")
+                .heightIn(min = 72.dp)
+                .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            KindTile(row.kind, row.name, selected)
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        row.name,
+                        style = Ember.type.listTitle,
+                        color = c.textPrimary,
+                        maxLines = if (largeText()) 2 else 1,
+                        overflow = if (largeText()) TextOverflow.Ellipsis else TextOverflow.MiddleEllipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (row.item.favourite) {
+                        Spacer(Modifier.size(6.dp))
+                        Icon(VaultIcons.StarFilled, contentDescription = "Favourite", tint = c.textSecondary, modifier = Modifier.size(16.dp))
+                    }
+                    if (row.item.hasTimer) {
+                        Spacer(Modifier.size(6.dp))
+                        TimerMark()
+                    }
+                }
+                Text(
+                    row.line,
+                    style = Ember.type.meta,
+                    color = c.textSecondary,
+                    maxLines = if (largeText()) 3 else 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            when {
+                opening -> BusyIndicator(Modifier.padding(horizontal = 8.dp).size(32.dp))
+                selecting -> Spacer(Modifier.size(48.dp))
+                else -> MoreMenu(entries = menu)
+            }
+        }
+    }
+}
+
 @Composable
 private fun FileRowCard(
     row: FileRow,
@@ -856,7 +1104,13 @@ private fun FileRowCard(
     onLongClick: () -> Unit,
     menu: List<Pair<String, (() -> Unit)?>>,
     modifier: Modifier = Modifier,
+    /** Where the row sits in the list (Ember's grouped rows); unused by the old look. */
+    pos: GroupPos = GroupPos.Single,
 ) {
+    if (emberUi()) {
+        EmberFileRow(row, pos, selected, selecting, opening, onClick, onLongClick, menu, modifier)
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     Surface(
         color = if (selected) scheme.secondaryContainer else scheme.surfaceContainer,
@@ -969,6 +1223,7 @@ internal fun RenameFileDialog(item: ItemV2, onRename: (String) -> Unit, onDismis
                 label = { Text("Name") },
                 supportingText = { Text("Only in the vault. The file itself is not changed.") },
                 shape = MaterialTheme.shapes.small,
+                colors = libraryDialogFieldColors(),
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { submit() }),
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
@@ -985,7 +1240,10 @@ private const val MAX_NAME_CHARS = 255
 internal fun FileDetailsSheet(details: List<Pair<String, String>>, onDismiss: () -> Unit, item: ItemV2? = null) {
     VaultSheet(onDismiss = onDismiss, title = "Details") {
         // P18.9: the last row says when a timer deletes it.
-        val facts = fileFacts(details, item?.let { timerLine(it) })
+        // P36.7 (Ember): one form of date everywhere, by the phone's 12 or 24 hour setting.
+        val date = viewerDates()
+        val rows = if (emberUi() && item != null) details.map { if (it.first == "Added") it.first to date(item.addedAt) else it } else details
+        val facts = fileFacts(rows, item?.let { timerLine(it) })
         ListGroup {
             for (fact in facts) DetailRow(fact)
         }
@@ -1063,6 +1321,36 @@ private fun ReaderBar(item: ItemV2, subtitle: String, onClose: () -> Unit, onSha
 }
 
 /**
+ * Ember: a reader's floating chrome (components.md 1): the back circle, the file's name centred over what it is, and
+ * a pill holding Share and ⋮. No bar fill. Closing is the same instant close as before.
+ */
+@Composable
+private fun EmberReaderBar(item: ItemV2, subtitle: String, onClose: () -> Unit, onShare: () -> Unit, menu: List<Pair<String, (() -> Unit)?>>) {
+    val c = Ember.colors
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        EmberCircleButton(VaultIcons.ArrowBack, "Close", onClose)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                displayName(item.originalName),
+                style = Ember.type.listTitle,
+                color = c.textPrimary,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.MiddleEllipsis,
+            )
+            Text(subtitle, style = Ember.type.caption, color = c.textSecondary, textAlign = TextAlign.Center, maxLines = 1)
+        }
+        Row(Modifier.height(48.dp).emberFloating(CircleShape).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            VaultIconButton(onClick = onShare) { Icon(VaultIcons.Share, contentDescription = "Share") }
+            MoreMenu(entries = menu)
+        }
+    }
+}
+
+/**
  * The page numbers along the bottom of the PDF reader (P21.7): the page in view is ringed in Ember, and a tap goes
  * to a page. Blank pages with their numbers: no page is drawn for a thumbnail, so nothing more is rendered or held.
  */
@@ -1071,6 +1359,8 @@ private fun PageThumbs(pageCount: Int, current: Int, onPick: (Int) -> Unit) {
     val row = rememberLazyListState()
     LaunchedEffect(current) { row.animateScrollToItem((current - 2).coerceAtLeast(0)) }
     val scheme = MaterialTheme.colorScheme
+    // Ember: the page in view is ringed in the text colour, as a picked card (components.md 31), not in the accent.
+    val ring = if (emberUi()) Ember.colors.textPrimary else scheme.primary
     LazyRow(
         state = row,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
@@ -1083,7 +1373,7 @@ private fun PageThumbs(pageCount: Int, current: Int, onPick: (Int) -> Unit) {
                 Modifier.width(48.dp).height(62.dp)
                     .clip(MaterialTheme.shapes.extraSmall)
                     .background(Color.White.copy(alpha = if (on) 1f else 0.5f))
-                    .border(if (on) 2.dp else 1.dp, if (on) scheme.primary else scheme.outlineVariant, MaterialTheme.shapes.extraSmall)
+                    .border(if (on) 2.dp else 1.dp, if (on) ring else scheme.outlineVariant, MaterialTheme.shapes.extraSmall)
                     .selectable(selected = on, role = Role.Button) { onPick(index) }
                     .semantics { contentDescription = "Go to page ${index + 1}" },
                 contentAlignment = Alignment.Center,
@@ -1109,6 +1399,24 @@ internal fun PdfReaderScreen(
     notice: String? = null,
     onDismissNotice: () -> Unit = {},
 ) {
+    if (emberUi()) {
+        // Ember: pages read on black in both themes (adapting.md "Media viewer"), with the dark chrome over them.
+        DarkChrome { PdfReader(open, onClose, onShare, menu, notice, onDismissNotice) }
+        return
+    }
+    PdfReader(open, onClose, onShare, menu, notice, onDismissNotice)
+}
+
+/** [PdfReaderScreen]'s body. Nothing in it animates away: a lock or Back removes it in one frame. */
+@Composable
+private fun PdfReader(
+    open: OpenFile.Pdf,
+    onClose: () -> Unit,
+    onShare: () -> Unit,
+    menu: List<Pair<String, (() -> Unit)?>>,
+    notice: String?,
+    onDismissNotice: () -> Unit,
+) {
     val pages = open.pages
     val list = rememberLazyListState()
     var scale by remember(open.pages) { mutableFloatStateOf(1f) }
@@ -1124,7 +1432,11 @@ internal fun PdfReaderScreen(
     val scope = rememberCoroutineScope()
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            ReaderBar(open.item, readerSubtitle(open.item, pages.pageCount), onClose, onShare, menu)
+            if (emberUi()) {
+                EmberReaderBar(open.item, readerSubtitle(open.item, pages.pageCount), onClose, onShare, menu)
+            } else {
+                ReaderBar(open.item, readerSubtitle(open.item, pages.pageCount), onClose, onShare, menu)
+            }
             if (notice != null) NoticeCard(notice, onDismiss = onDismissNotice, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
             BoxWithConstraints(
                 Modifier.weight(1f).fillMaxWidth().clipToBounds().background(MaterialTheme.colorScheme.surfaceDim),
@@ -1263,6 +1575,10 @@ internal fun TextReaderScreen(
     notice: String? = null,
     onDismissNotice: () -> Unit = {},
 ) {
+    if (emberUi()) {
+        EmberTextReader(open, onClose, onShare, menu, notice, onDismissNotice)
+        return
+    }
     val blocks = remember(open.content) { textBlocks(open.content.text) }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -1281,3 +1597,45 @@ internal fun TextReaderScreen(
         }
     }
 }
+
+/**
+ * Ember: the text reader on the theme's own canvas (adapting.md "Media viewer", light or dark for text). The text
+ * scrolls under the floating chrome and fades out beneath it; as before it cannot be selected, and it leaves in one frame.
+ */
+@Composable
+private fun EmberTextReader(
+    open: OpenFile.Text,
+    onClose: () -> Unit,
+    onShare: () -> Unit,
+    menu: List<Pair<String, (() -> Unit)?>>,
+    notice: String?,
+    onDismissNotice: () -> Unit,
+) {
+    val c = Ember.colors
+    val blocks = remember(open.content) { textBlocks(open.content.text) }
+    Surface(Modifier.fillMaxSize(), color = c.bg) {
+        Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+            LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = READER_CHROME, bottom = 24.dp), modifier = Modifier.fillMaxSize().emberReadable()) {
+                if (notice != null) {
+                    item(key = "notice") { NoticeCard(notice, onDismiss = onDismissNotice, modifier = Modifier.padding(vertical = 4.dp)) }
+                }
+                if (open.content.truncated) {
+                    item(key = "truncated") { NoticeCard(TEXT_TRUNCATED, tone = Tone.NEUTRAL, modifier = Modifier.padding(vertical = 4.dp)) }
+                }
+                items(blocks.size) { index ->
+                    Text(blocks[index], style = Ember.type.body, color = c.textPrimary)
+                }
+            }
+            // The edge scrim: text fades under the chrome instead of running into it.
+            Box(
+                Modifier.fillMaxWidth().height(READER_CHROME).background(
+                    Brush.verticalGradient(0f to c.bg, 0.7f to c.bg.copy(alpha = 0.85f), 1f to c.bg.copy(alpha = 0f)),
+                ),
+            )
+            EmberReaderBar(open.item, readerSubtitle(open.item), onClose, onShare, menu)
+        }
+    }
+}
+
+/** Ember: the floating chrome's zone at the top of a reader (64 dp, and 8 dp below it). */
+private val READER_CHROME = 72.dp

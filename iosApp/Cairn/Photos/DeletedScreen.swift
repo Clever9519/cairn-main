@@ -76,7 +76,7 @@ private struct DeletedGrid: View {
                     .padding(.horizontal, 16)
                     .padding(.bottom, 10)
                 if tiles.isEmpty {
-                    EmptyMessage(title: W.NOTHING_HERE)
+                    EmptyMessage(title: W.NOTHING_HERE, mood: CatMood.asleep)
                 } else {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
                         ForEach(tiles, id: \.key) { tile in

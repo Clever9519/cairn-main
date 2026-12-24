@@ -28,6 +28,16 @@ interface AppHost {
     fun lockNow()
 
     /**
+     * P36.1: opens the phone's mail app with a new message to [com.cairnlabs.core.ui.SUPPORT_EMAIL], subject
+     * [com.cairnlabs.core.ui.SUPPORT_SUBJECT] and nothing else. False when there is no mail app. No grace (rule 5):
+     * leaving locks the vault as always.
+     */
+    fun emailUs(): Boolean = false
+
+    /** The installed version's name, such as "0.2.0"; empty where the host cannot tell. */
+    val appVersion: String get() = ""
+
+    /**
      * Lockdown and the restart rule (P15.3, plan D5, D6): [lockdownModel] holds the rules and the three
      * settings they touch; the host builds it over its own settings, fingerprint and lock.
      */
@@ -375,6 +385,9 @@ interface AppHost {
     /** Keeps the screen on, or lets it sleep again (P16.7's slideshow). Holds nothing else. */
     fun setKeepScreenOn(on: Boolean)
 
+    /** Keeps the window upright while the camera or the scanner is open (P36.13); a phone's always is. */
+    fun setKeepUpright(on: Boolean) {}
+
     /** The Recently deleted screen for an open vault (P16.2). */
     fun newRecentlyDeleted(vault: UnlockedVaultV2): com.cairnlabs.core.gallery.RecentlyDeletedModel<androidx.compose.ui.graphics.ImageBitmap>
 
@@ -459,6 +472,12 @@ interface AppHost {
     fun asksAboutOriginals(): Boolean? = null
 
     fun changeAsksAboutOriginals(on: Boolean) {}
+
+    /**
+     * P33.22: the host draws the page after the first camera itself (iPhone: the proof only, no shortcut and no price, then
+     * Photos with nothing said). Android never sets it: there Ember draws the pages.
+     */
+    val startPagesElsewhere: Boolean get() = false
 
     /** P33.12: true when the host does [action] on a tab it draws itself; false leaves it to the shared screens. */
     fun firstActionElsewhere(action: com.cairnlabs.core.ui.FirstAction): Boolean = false
@@ -649,6 +668,36 @@ interface AppHost {
      */
     val brandFont: androidx.compose.ui.text.font.FontFamily? get() = null
 
+    /**
+     * The Ember redesign (docs/android-ember-plan.md): true only on Android, so every other platform keeps the
+     * original look. Each Ember branch in the UI reads `emberUi()`, which follows this.
+     */
+    val emberUi: Boolean get() = false
+
+    /** Ember's Light / Dark / System choice. Only the Ember app stores one; elsewhere the theme follows the phone. */
+    fun themeMode(): com.cairnlabs.core.ui.ember.ThemeMode = com.cairnlabs.core.ui.ember.ThemeMode.SYSTEM
+
+    fun setThemeMode(mode: com.cairnlabs.core.ui.ember.ThemeMode) {}
+
+    /** Ember's calmer motion (Settings > Appearance > Reduce motion): short fades in place of slides. */
+    fun reduceMotion(): Boolean = false
+
+    fun setReduceMotion(on: Boolean) {}
+
+    /**
+     * P36.10: one item's picture for the page right after the first capture, decrypted into memory only: the photo
+     * itself, else its thumbnail. [onLoaded] runs on the main thread, null if there is none. The answer lets go of the
+     * picture and wipes it, and is called as the page goes; a lock wipes it at once.
+     */
+    fun pictureOf(
+        vault: UnlockedVaultV2,
+        item: com.cairnlabs.core.format.v2.ItemV2,
+        onLoaded: (androidx.compose.ui.graphics.ImageBitmap?) -> Unit,
+    ): () -> Unit {
+        onLoaded(null)
+        return {}
+    }
+
     /** Phase 31: the welcome's bundled pictures, loaded as it draws them. Null (tests) draws plain blocks. */
     fun newOnboardingImages(): com.cairnlabs.core.ui.onboarding.OnboardingImages? = null
 
@@ -677,7 +726,7 @@ interface AppHost {
 
     /**
      * P22.4: what Android 14's predictive Back gesture draws while the finger is still down, for the owner of
-     * Back that has something under it to show (only the viewer has). [setBackHandler] clears it, so a new owner
+     * Back that has something to show (the viewer, and Ember's pages, P36.4). [setBackHandler] clears it, so a new owner
      * of Back never inherits one; set it after the handler. Below Android 14 nothing calls it, and Back simply
      * commits through the handler.
      */
@@ -693,10 +742,13 @@ enum class BackEdge { LEFT, RIGHT, NONE }
 /**
  * P22.4: the predictive Back gesture as it happens (Android 14 and later). [started] when the finger leaves the
  * edge, [progress] from 0 to 1 as it moves, and [cancelled] if it goes back; a commit arrives as the Back handler
- * itself. Main thread.
+ * itself, and then [committed]. Main thread.
  */
 interface BackPreview {
     fun started(edge: BackEdge)
     fun progress(fraction: Float)
     fun cancelled()
+
+    /** P36.4: the Back handler has just run. An owner whose handler did not leave puts its page back. */
+    fun committed() {}
 }

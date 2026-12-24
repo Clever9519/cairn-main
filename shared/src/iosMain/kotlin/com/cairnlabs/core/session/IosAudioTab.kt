@@ -232,10 +232,11 @@ class IosAudioTab internal constructor(private val host: IosAppHost, private val
  * the screen while it records saves it; only [discard] throws it away, after the question. Main thread.
  */
 class IosRecorder internal constructor(host: IosAppHost, vault: UnlockedVaultV2, onSaved: () -> Unit) {
+    private val area = vault.area
     private val model = host.newAudioRecorder(
         vault,
         onSaved = { onSaved() },
-        onLost = { host.nav.notice = recorderProblemText(RecorderProblem.LOCKED) },
+        onLost = { host.nav.sayLate(area, recorderProblemText(RecorderProblem.LOCKED)) },
     )
     private var closed = false
 

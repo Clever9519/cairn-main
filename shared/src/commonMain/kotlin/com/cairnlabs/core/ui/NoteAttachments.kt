@@ -49,6 +49,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberGroupGap
+import com.cairnlabs.core.ui.ember.EmberShapes
+import com.cairnlabs.core.ui.ember.GroupPos
+import com.cairnlabs.core.ui.ember.emberClickable
+import com.cairnlabs.core.ui.ember.emberUi
+import com.cairnlabs.core.ui.ember.groupPos
+import com.cairnlabs.core.ui.ember.groupShape
 import com.cairnlabs.core.engine.ThumbnailLease
 import com.cairnlabs.core.format.ObjectId
 import com.cairnlabs.core.format.v2.ItemV2
@@ -125,15 +135,21 @@ internal fun NoteAttachmentsSection(
 ) {
     var choosing by remember { mutableStateOf(false) }
     val shown = model.attached()
+    // Ember (Android): the attachments are one grouped list, rows 2 dp apart (components.md 7).
+    val ember = emberUi()
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (showCards && shown.isNotEmpty()) {
-            Column(Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (item in shown) {
+            Column(
+                Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(if (ember) EmberGroupGap else 8.dp),
+            ) {
+                for ((index, item) in shown.withIndex()) {
                     val name = host.nameOf(item)
                     AttachmentRow(
                         item, host.gallery, name,
                         onOpen = if (item.mediaType == ItemV2.MEDIA_PHOTO || item.mediaType == ItemV2.MEDIA_VIDEO) ({ host.onOpenMedia(item) }) else null,
                         onRemove = { model.detach(item.id) },
+                        pos = groupPos(index, shown.size),
                     )
                 }
             }
@@ -141,9 +157,9 @@ internal fun NoteAttachmentsSection(
     }
     if (adding) {
         VaultSheet(onDismiss = { onAdding(false) }, title = "Attach") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(if (ember) 8.dp else 10.dp)) {
                 for (row in ATTACH_OPTIONS.chunked(3)) {
-                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(if (ember) 8.dp else 10.dp)) {
                         for (option in row) {
                             AttachTile(option, Modifier.weight(1f).fillMaxHeight()) {
                                 onAdding(false)
@@ -157,7 +173,7 @@ internal fun NoteAttachmentsSection(
             Text(
                 ATTACH_NOTE,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (ember) Ember.colors.textTertiary else MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
             )
@@ -177,6 +193,10 @@ internal fun NoteAttachmentsSection(
 
 @Composable
 private fun AttachTile(option: AttachOption, modifier: Modifier, onClick: () -> Unit) {
+    if (emberUi()) {
+        EmberAttachTile(option, modifier, onClick)
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     Column(
         modifier
@@ -195,6 +215,25 @@ private fun AttachTile(option: AttachOption, modifier: Modifier, onClick: () -> 
     }
 }
 
+/** Ember's add-sheet tile (components.md 10): `surface2`, 16 dp corners, at least 88 dp, a 24 dp icon over a 15 sp label. */
+@Composable
+private fun EmberAttachTile(option: AttachOption, modifier: Modifier, onClick: () -> Unit) {
+    val c = Ember.colors
+    Column(
+        modifier
+            .emberClickable(EmberShapes.Md, onClick = onClick)
+            .background(c.surface2)
+            .semantics(mergeDescendants = true) { contentDescription = option.description }
+            .heightIn(min = 88.dp)
+            .padding(horizontal = 8.dp, vertical = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+    ) {
+        Icon(optionIcon(option.source), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(24.dp))
+        Text(option.label, style = Ember.type.label, color = c.textPrimary, textAlign = TextAlign.Center, modifier = Modifier.clearAndSetSemantics { })
+    }
+}
+
 /** A small square: the picture of a photo or video, or the kind's icon. */
 @Composable
 private fun AttachmentTile(item: ItemV2, kind: AttachKind, gallery: GalleryModel<ImageBitmap>, size: Dp) {
@@ -210,8 +249,12 @@ private fun AttachmentTile(item: ItemV2, kind: AttachKind, gallery: GalleryModel
             }
         }
     }
+    // Ember: an 8 dp thumbnail on the placeholder colour (tokens.md "Shape", xs).
+    val ember = emberUi()
     Box(
-        Modifier.size(size).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        Modifier.size(size)
+            .clip(if (ember) EmberShapes.Xs else RoundedCornerShape(10.dp))
+            .background(if (ember) Ember.colors.placeholder else MaterialTheme.colorScheme.surfaceContainerHigh),
         contentAlignment = Alignment.Center,
     ) {
         val image = lease?.value
@@ -224,8 +267,20 @@ private fun AttachmentTile(item: ItemV2, kind: AttachKind, gallery: GalleryModel
 }
 
 @Composable
-private fun AttachmentRow(item: ItemV2, gallery: GalleryModel<ImageBitmap>, name: String, onOpen: (() -> Unit)?, onRemove: () -> Unit) {
+private fun AttachmentRow(
+    item: ItemV2,
+    gallery: GalleryModel<ImageBitmap>,
+    name: String,
+    onOpen: (() -> Unit)?,
+    onRemove: () -> Unit,
+    /** Ember: where the row sits in its group, for its corners. */
+    pos: GroupPos = GroupPos.Single,
+) {
     val kind = Attachments.kindOf(item) ?: return
+    if (emberUi()) {
+        EmberAttachmentRow(item, kind, gallery, name, onOpen, onRemove, pos)
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     Surface(
         color = scheme.surfaceContainer,
@@ -251,6 +306,60 @@ private fun AttachmentRow(item: ItemV2, gallery: GalleryModel<ImageBitmap>, name
             VaultIconButton(onClick = onRemove) {
                 Icon(VaultIcons.Close, contentDescription = "Take $name off this note", modifier = Modifier.size(20.dp))
             }
+        }
+    }
+}
+
+/** Ember's attachment row (components.md 7): `surface2`, grouped corners, thumbnail, title and `meta`, a quiet ✕. */
+@Composable
+private fun EmberAttachmentRow(
+    item: ItemV2,
+    kind: AttachKind,
+    gallery: GalleryModel<ImageBitmap>,
+    name: String,
+    onOpen: (() -> Unit)?,
+    onRemove: () -> Unit,
+    pos: GroupPos,
+) {
+    val c = Ember.colors
+    val shape = groupShape(pos)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(c.surface2)
+            .then(if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier)
+            .padding(start = 8.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AttachmentTile(item, kind, gallery, 44.dp)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(name, style = Ember.type.listTitle, color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                kind.label + " · " + Attachments.detailOf(item, kind),
+                style = Ember.type.meta,
+                color = c.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        VaultIconButton(onClick = onRemove) {
+            Icon(VaultIcons.Close, contentDescription = "Take $name off this note", tint = c.textTertiary, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+/** Ember's mark for a picked row (adapting.md "Grid gallery and multi-select"): a 24 dp circle, `inverse` with a tick when on. */
+@Composable
+private fun EmberPickMark(on: Boolean) {
+    val c = Ember.colors
+    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+        if (on) {
+            Box(Modifier.size(24.dp).background(c.inverse, CircleShape), contentAlignment = Alignment.Center) {
+                Icon(VaultIcons.Check, contentDescription = null, tint = c.onInverse, modifier = Modifier.size(16.dp))
+            }
+        } else {
+            Box(Modifier.size(24.dp).border(1.5.dp, c.toggleOffEdge, CircleShape))
         }
     }
 }
@@ -291,7 +400,7 @@ private fun AttachFromVaultSheet(
                         .padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Checkbox(checked = on, onCheckedChange = null)
+                    if (emberUi()) EmberPickMark(on) else Checkbox(checked = on, onCheckedChange = null)
                     Spacer(Modifier.size(12.dp))
                     AttachmentTile(item, k, gallery, 44.dp)
                     Column(Modifier.padding(start = 12.dp)) {

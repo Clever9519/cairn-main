@@ -35,7 +35,8 @@ struct AppRoot: View {
 
     /// Which layer and screen is up; a change of it is drawn at once.
     private var screenKey: String {
-        "\(app.firstRun.screen.name)-\(app.firstRun.swiftUIShown)-\(app.gallery.photosShown)-\(app.gallery.cameraKey)-\(app.gallery.cameraPhotoKey ?? "")"
+        let proof: Bool = app.gallery.proof != nil
+        return "\(app.firstRun.screen.name)-\(app.firstRun.swiftUIShown)-\(app.gallery.photosShown)-\(proof)-\(app.gallery.cameraKey)-\(app.gallery.cameraPhotoKey ?? "")"
     }
 
     /// SwiftUI draws the whole screen: the Compose layer under it is hidden, so the phone does not draw it too.
@@ -51,7 +52,12 @@ struct AppRoot: View {
                 FirstRunScreens(app: app)
                     .background(Palette.page.ignoresSafeArea())
             } else {
-                if app.gallery.photosShown {
+                // P33.22: once, after the first shot of a new vault, instead of the tabs. A lock ends it with them.
+                if let proof = app.gallery.proof {
+                    ProofPage(proof: proof, gallery: app.gallery, watch: app.watch)
+                        .background(Palette.page.ignoresSafeArea())
+                        .accessibilityHidden(app.gallery.cameraKey != 0)
+                } else if app.gallery.photosShown {
                     PhotosHome(gallery: app.gallery, watch: app.watch)
                         .background(Palette.page.ignoresSafeArea())
                         .accessibilityHidden(app.gallery.cameraKey != 0 || app.gallery.cameraPhotoKey != nil)

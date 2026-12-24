@@ -120,10 +120,39 @@ class IosGallery internal constructor(private val host: IosAppHost) {
         host.firstActionNow
         nav.notice
         nav.home.group
+        nav.home.wordsAsked
         nav.fingerprintBackDue
+        nav.home.start?.step
         faceIdBackBusy
         return null
     }
+
+    // ---- P33.22: the proof, once, after the first shot of a new vault ----
+
+    private var proofFor: com.cairnlabs.core.ui.StartPages? = null
+    private var proofMade: IosProof? = null
+
+    /**
+     * The proof page while it is due, else null: the same object until it is over. Only setup's first camera leads here
+     * (`startPagesAfter`), and only once its shot is in the vault; a lock ends it for good (`HomeNav.locked`).
+     */
+    val proof: IosProof?
+        get() {
+            val start = nav.home.start?.takeIf { it.step == com.cairnlabs.core.ui.StartStep.PROOF && nav.screen == AppScreen.HOME }
+            val shot = start?.shot
+            val vault = host.openVault()
+            if (start == null || shot == null || vault == null) {
+                // No locked vault stays reachable from here.
+                proofFor = null
+                proofMade = null
+                return null
+            }
+            if (start !== proofFor) {
+                proofFor = start
+                proofMade = IosProof(host, vault, start, shot)
+            }
+            return proofMade
+        }
 
     // ---- P33.11: the camera, over everything while it is open ----
 
@@ -181,9 +210,13 @@ class IosGallery internal constructor(private val host: IosAppHost) {
     /** The backup card on Photos asked for Backup and Recovery (P33.14a). */
     val asksForBackupPage: Boolean get() = nav.home.group == com.cairnlabs.core.ui.VaultGroup.BACKUP
 
+    /** Get Started's "Save your recovery words" asked for the words page (P33.22). */
+    val asksForWordsPage: Boolean get() = nav.home.wordsAsked
+
     /** The Vault tab has opened the page asked for; it keeps its own place from here. */
     fun groupOpened() {
         nav.home.group = null
+        nav.home.wordsAsked = false
     }
 
     /** P15.3: "Turn Face ID back on?" is due, once, after a lockdown and the next PIN unlock. */
@@ -364,6 +397,9 @@ class IosPhotosTab internal constructor(private val host: IosAppHost, private va
         host.importsOpen(import)
     }
 
+    /** P33.22: Get Started, first on Photos. */
+    val guide = IosGuide(host, model)
+
     /** P33.10b: sharing as stored, through Apple's share sheet. */
     private val share = host.newShare(vault)
 
@@ -413,6 +449,7 @@ class IosPhotosTab internal constructor(private val host: IosAppHost, private va
         exportNote
         model.trouble
         model.backupDue
+        guide.watched()
         return null
     }
 
@@ -942,6 +979,7 @@ class IosPhotosTab internal constructor(private val host: IosAppHost, private va
         import.cancel()
         host.importsClosed(import)
         share.dispose()
+        guide.close()
         model.endAlbumFill()
         model.dispose()
     }

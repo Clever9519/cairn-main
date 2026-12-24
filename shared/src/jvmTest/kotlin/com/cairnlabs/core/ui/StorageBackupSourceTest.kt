@@ -35,7 +35,7 @@ class StorageBackupSourceTest {
 
     @Test
     fun noQuestionOrSheetPassesASecurePolicy() {
-        for (name in listOf("StorageScreen.kt", "RecentlyDeletedScreen.kt", "BackupScreens.kt", "AutoBackupScreen.kt")) {
+        for (name in listOf("StorageScreen.kt", "RecentlyDeletedScreen.kt", "BackupScreens.kt", "AutoBackupScreen.kt", "BackupEmber.kt")) {
             val text = ui(name)
             for (term in listOf("SecureOff", "securePolicy", "SecureFlagPolicy", "AlertDialog(")) assertFalse(term in text, "$name uses $term")
         }
@@ -65,5 +65,36 @@ class StorageBackupSourceTest {
         val auto = ui("AutoBackupScreen.kt")
         assertEquals(1, Regex("PrimaryAction\\(").findAll(auto).count())
         assertTrue("PrimaryAction(" in auto.substringAfter("private fun DriveNoticeSheet("))
+    }
+
+    /** P36.8: the one page draws the parts the tested list names, through the rows the old look uses too. */
+    @Test
+    fun theOneBackupPageDrawsEveryPart() {
+        val page = ui("BackupEmber.kt").substringAfter("internal fun EmberBackupPage(").substringBefore("private val NOTICES")
+        val always = mapOf(BackupPart.DRIVE to "DriveRow(model, now, wordsSaved, onDriveOff)", BackupPart.FOLDER to "FolderRow(model, now, wordsSaved, onFolderOff)", BackupPart.RESTORE to "SettingsWords.RESTORE_TITLE")
+        for (part in BackupPart.entries) assertTrue((always[part] ?: "BackupPart.${part.name} in parts") in page, part.name)
+        for (text in listOf("BACKUP_INTRO", "DRIVE_NOTE", "RESTORE_ELSEWHERE", "VaultGroup.BACKUP.intro")) assertTrue("Help($text)" in page, text)
+        // Every question stays in the flow both looks share, after the page.
+        val shared = ui("AutoBackupScreen.kt").substringAfter("if (model.showingDriveNotice) {").substringBefore("internal fun DriveRow(")
+        for (asked in listOf("DriveNoticeSheet(", "DevicesSheet(", "DriveOffDialog(", "Remove the old backup?", "Turn off automatic backup?", "Photo quality on Drive")) {
+            assertTrue(asked in shared, asked)
+        }
+        // The cat with a tick on its shield, and the happy one, only beside a whole ring.
+        assertTrue("if (ring.kind != RingKind.SAFE) Cat(CatPose.Mood(CatMood.CAREFUL), cat)" in ui("BackupEmber.kt"))
+        // Nothing on it depends on which area is open, and it never holds the words.
+        for (term in listOf("decoy", "recoveryWords()", "wordsKept")) assertFalse(term in page, term)
+        assertTrue("backupIsOnePage = autoBackupDetail != null" in ui("SettingsScreens.kt"))
+    }
+
+    /** P36.8: opened from the Backup page too, the words' page has no picture behind it and no Back preview. */
+    @Test
+    fun theWordsPageHasNoBackPreview() {
+        val app = code(main.resolve("VaultApp.kt"))
+        val words = app.substringAfter("private fun RecoveryWords(").substringBefore("private fun ChangeSecret(")
+        assertTrue("setBackHandler" in words)
+        assertFalse("setBackPreview" in words || "pageBack()" in words)
+        assertTrue("onWords = { app.openRecoveryWords(from = Page.AUTO_BACKUP) }" in app)
+        val open = code(main.resolve("AppNav.kt")).substringAfter("fun openRecoveryWords(from: Page) {", "").substringBefore("\n    }")
+        assertTrue("wordsBack = from" in open && "home.page = Page.RECOVERY_WORDS" in open)
     }
 }

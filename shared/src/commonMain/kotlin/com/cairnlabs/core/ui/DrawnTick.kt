@@ -22,6 +22,8 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.emberUi
 import com.cairnlabs.core.ui.theme.animationsOn
 
 /** How far a drawn tick is: 0 is the bare ring, 1 the filled disc with its tick. */
@@ -105,13 +107,26 @@ internal fun VaultCheckbox(checked: Boolean, onCheckedChange: (Boolean) -> Unit,
             .toggleable(value = checked, role = androidx.compose.ui.semantics.Role.Checkbox, onValueChange = onCheckedChange),
         contentAlignment = androidx.compose.ui.Alignment.Center,
     ) {
-        DrawnTick(
-            done = checked,
-            doneColor = scheme.primary,
-            ringColor = if (checked) scheme.primary else scheme.onSurfaceVariant,
-            checkColor = scheme.onPrimary,
-            size = 24.dp,
-            square = true,
-        )
+        if (emberUi()) {
+            // Ember: an inverse box with its tick in the canvas colour; the empty box's edge is the toggles' grey.
+            val c = Ember.colors
+            DrawnTick(
+                done = checked,
+                doneColor = c.inverse,
+                ringColor = if (checked) c.inverse else c.toggleOffEdge,
+                checkColor = c.onInverse,
+                size = 24.dp,
+                square = true,
+            )
+        } else {
+            DrawnTick(
+                done = checked,
+                doneColor = scheme.primary,
+                ringColor = if (checked) scheme.primary else scheme.onSurfaceVariant,
+                checkColor = scheme.onPrimary,
+                size = 24.dp,
+                square = true,
+            )
+        }
     }
 }

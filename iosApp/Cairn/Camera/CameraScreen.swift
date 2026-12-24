@@ -40,7 +40,7 @@ struct CameraScreen: View {
         .overlay { if camera.screenFlash { Color.white.ignoresSafeArea() } }
         .tint(.white)
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .onCameraCaptureEvent(isEnabled: camera.shutterEnabled && !camera.scan.reviewing) { event in
+        .onCameraCaptureEvent(isEnabled: camera.shutterEnabled && !camera.scan.reviewing && !camera.scan.pickerOpen) { event in
             if event.phase == .ended { press(camera) }
         }
         .onChange(of: camera.shots) { old, new in
@@ -59,36 +59,58 @@ struct CameraScreen: View {
         }
         .onChange(of: camera.recording) { _, _ in settings = false }
         .onChange(of: camera.scanning) { _, _ in settings = false }
+        // Here, not at the "+": turning the phone makes the row below anew, and the list would close with it.
+        .sheet(isPresented: vaultList) { VaultPhotosSheet(box: box) }
         .onAppear { if firstCorner == nil { firstCorner = .some(camera.cornerKey) } }
         .onChange(of: camera.cornerKey) { _, key in sayWhereItWent(camera, key) }
     }
 
+    /// Doc Scan's "From the Vault" list; a swipe down closes it as Cancel does.
+    private var vaultList: Binding<Bool> {
+        let scan = box.camera.scan
+        return Binding(get: { scan.choosingFromVault }, set: { open in
+            if !open && scan.choosingFromVault { scan.closeVaultList() }
+        })
+    }
+
     // MARK: - Layouts
 
+    /// Every button stands at one place in every mode (Owner, build 18: "not aligned properly"): the bars are measured from
+    /// the top and the bottom, and only the picture between them changes. A tall picture (Video, 16:9) keeps the full width
+    /// and runs on behind the bottom buttons, as Apple's Camera does; it was made narrow, with black at both sides.
     private func upright(_ camera: IosCamera, _ size: CGSize) -> some View {
-        let small = size.height < 700
-        // What the bars and buttons need; the preview has the rest, in its own shape.
-        let bars: CGFloat = small ? 214 : 230
-        let scanRow: CGFloat = camera.scanning ? 32 : 0
-        let controls: CGFloat = bars + scanRow
+        let small: Bool = size.height < 700
+        let edge: CGFloat = small ? 4 : 8
+        let bar: CGFloat = 44 + edge * 2
+        let note: CGFloat = small ? 30 : 36
+        let bottom: CGFloat = 44 + 8 + 80 + note
         let aspect: CGFloat = CGFloat(max(camera.aspect, 0.3))
-        let height: CGFloat = max(120, min(size.width / aspect, size.height - controls))
-        return VStack(spacing: 0) {
-            top(camera).padding(.horizontal, 16).padding(.vertical, small ? 4 : 8)
-            finder(camera, CGSize(width: min(size.width, height * aspect), height: height))
+        let tall: Bool = aspect < 0.65 && !camera.scanning
+        let room: CGFloat = max(120, size.height - bar - (tall ? 0 : bottom))
+        let height: CGFloat = min(size.width / aspect, room)
+        // How far the picture runs on behind the bottom buttons.
+        let under: CGFloat = max(0, bar + height - (size.height - bottom))
+        return ZStack(alignment: .top) {
+            finder(camera, CGSize(width: min(size.width, height * aspect), height: height), under: under)
                 .frame(maxWidth: .infinity)
-            Spacer(minLength: 8)
-            if camera.recording { Color.clear.frame(height: 44) } else { modes(camera) }
-            Spacer(minLength: 8)
-            shutterRow(camera).padding(.horizontal, 28)
-            if camera.scanning {
-                Text(camera.scan.captureNote)
-                    .font(.footnote).foregroundStyle(.white.opacity(0.7))
-                    .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
-                    .padding(.horizontal, 20).padding(.top, 6)
+                .padding(.top, bar)
+            VStack(spacing: 0) {
+                top(camera).padding(.horizontal, 16).padding(.vertical, edge)
+                Spacer(minLength: 0)
+                ZStack { if !camera.recording { modes(camera) } }.frame(height: 44)
+                shutterRow(camera).padding(.horizontal, 16).padding(.top, 8)
+                ZStack {
+                    if camera.scanning {
+                        Text(camera.scan.captureNote)
+                            .font(.footnote).foregroundStyle(.white.opacity(0.7))
+                            .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.6)
+                            .padding(.horizontal, 20)
+                    }
+                }
+                .frame(height: note)
             }
-            Spacer(minLength: small ? 6 : 16)
         }
+        .frame(width: size.width, height: size.height, alignment: .top)
     }
 
     /// The phone held sideways: the preview on the left, everything else in a column beside it.
@@ -196,12 +218,20 @@ struct CameraScreen: View {
 
     // MARK: - The preview and what lies on it
 
-    private func finder(_ camera: IosCamera, _ size: CGSize) -> some View {
+    private func finder(_ camera: IosCamera, _ size: CGSize, under: CGFloat = 0) -> some View {
         CameraFinder(box: box, size: size, toast: $toast)
             .overlay { Color.black.opacity(blink).allowsHitTesting(false).accessibilityHidden(true) }
+            // Dark behind the buttons that lie on the picture, so they can be read on a bright one.
+            .overlay(alignment: .bottom) {
+                if under > 0 {
+                    LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom)
+                        .frame(height: under + 40).allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
             .overlay { if let notice = camera.notice { noticeCard(camera, notice) } }
             .overlay(alignment: .top) { lines(camera).padding(.top, camera.scanning ? 72 : 12).padding(.horizontal, 16) }
-            .overlay(alignment: .bottom) { if camera.zoomOffered && !camera.recording { zooms(camera).padding(.bottom, 14) } }
+            .overlay(alignment: .bottom) { if camera.zoomOffered && !camera.recording { zooms(camera).padding(.bottom, under + 14) } }
+            .overlay(alignment: .bottom) { pageUndo(camera).padding(.bottom, under + (camera.zoomOffered ? 66 : 14)) }
             .overlay {
                 if settings {
                     // A tap outside the panel closes it and does nothing else.
@@ -211,13 +241,30 @@ struct CameraScreen: View {
             }
             .overlay(alignment: .top) {
                 if settings {
-                    CameraPanel(box: box, room: size.height - 16)
+                    CameraPanel(box: box, room: size.height - under - 16)
                         .padding(.horizontal, 12).padding(.top, 8)
                         .transition(.opacity)
                 }
             }
             .frame(width: size.width, height: size.height)
             .clipped()
+    }
+
+    /// Doc Scan's only page was deleted (P33.22): it can be taken back for a moment, over the picture and above the zoom
+    /// buttons, so no button moves. Never under a picker.
+    @ViewBuilder
+    private func pageUndo(_ camera: IosCamera) -> some View {
+        let scan = camera.scan
+        if camera.scanning && !scan.pickerOpen, let words = scan.cameraUndoText {
+            UndoBar(
+                text: words,
+                onUndo: { if let said = scan.undoChange() { AccessibilityNotification.Announcement(said).post() } },
+                onTimeout: { scan.undoOver() }
+            )
+            .padding(.leading, 16)
+            .environment(\.colorScheme, .dark)
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        }
     }
 
     private func noticeCard(_ camera: IosCamera, _ words: String) -> some View {
@@ -240,17 +287,47 @@ struct CameraScreen: View {
     /// What the camera has to say, over the picture, moving nothing.
     private func lines(_ camera: IosCamera) -> some View {
         VStack(spacing: 8) {
-            if camera.firstCamera {
-                Text("Vault ready. Take your first private photo.").modifier(CameraPill())
+            if camera.firstCamera { firstShot(camera) }
+            Group {
+                if camera.focusLocked {
+                    Label("Focus Locked", systemImage: "lock.fill").modifier(CameraPill())
+                }
+                if let line = camera.statusLine(proof: proof) {
+                    Text(line).modifier(CameraPill())
+                }
             }
-            if camera.focusLocked {
-                Label("Focus Locked", systemImage: "lock.fill").modifier(CameraPill())
-            }
-            if let line = camera.statusLine(proof: proof) {
-                Text(line).modifier(CameraPill())
-            }
+            .allowsHitTesting(false)
         }
-        .allowsHitTesting(false)
+    }
+
+    /// Right after setup, once (P33.22): what to do here, inside the picture, and Skip under the buttons at the top right,
+    /// whose places are taken. Skip leaves as the X does; a touch anywhere else still goes to the picture.
+    private func firstShot(_ camera: IosCamera) -> some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 0) {
+                Spacer(minLength: 0)
+                Button { camera.leave() } label: {
+                    Text(IphoneFirstRunWords.shared.SKIP).font(.body.weight(.medium)).foregroundStyle(.white)
+                        .lineLimit(1).fixedSize()
+                        .padding(.horizontal, 18).frame(minHeight: 44)
+                        .background(.black.opacity(0.7), in: .capsule)
+                        .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+            }
+            VStack(spacing: 2) {
+                Text(IphoneFirstRunWords.shared.CAMERA_TITLE).font(.subheadline.weight(.semibold))
+                Text(IphoneFirstRunWords.shared.CAMERA_LINE).font(.footnote)
+            }
+            .foregroundStyle(.white)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .frame(maxWidth: .infinity)
+            .background(.black.opacity(0.7), in: .rect(cornerRadius: 18))
+            .accessibilityElement(children: .combine)
+            .allowsHitTesting(false)
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
 
     private func zooms(_ camera: IosCamera) -> some View {
@@ -280,20 +357,23 @@ struct CameraScreen: View {
     private func modes(_ camera: IosCamera) -> some View {
         let labels = camera.modeLabels
         let chosen = Int(camera.modeIndex)
-        return HStack(spacing: 4) {
+        // Equal columns, so the middle one (Photo) stands exactly over the shutter.
+        return HStack(spacing: 0) {
             ForEach(Array(labels.enumerated()), id: \.offset) { i, label in
                 Button { camera.chooseMode(index: Int32(i)) } label: {
-                    Text(iphoneCase(label)).font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize()
+                    Text(iphoneCase(label)).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
                         .foregroundStyle(i == chosen ? Palette.onEmber : .white)
-                        .padding(.horizontal, 16).frame(minHeight: 44)
+                        .padding(.horizontal, 14).frame(minHeight: 44)
                         .background { if i == chosen { Capsule().fill(Palette.emberFill).padding(.vertical, 5) } }
-                        .contentShape(.capsule)
+                        .frame(maxWidth: .infinity)
+                        .contentShape(.rect)
                 }
                 .accessibilityAddTraits(i == chosen ? .isSelected : [])
             }
         }
         .buttonStyle(.plain)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .frame(maxWidth: 330)
         .frame(height: 44)
         .opacity(camera.previewing ? 1 : 0)
         .disabled(!camera.previewing || camera.taking)
@@ -459,47 +539,5 @@ private struct AutoRing: View {
             .rotationEffect(.degrees(-90))
             .frame(width: 72, height: 72)
             .accessibilityHidden(true)
-    }
-}
-
-/// The pages taken so far, stacked, with their count; a tap opens them.
-private struct PageStack: View {
-    let box: CameraBox
-
-    var body: some View {
-        let _ = box.watch.tick
-        let scan = box.camera.scan
-        let pages = scan.stack
-        if pages.isEmpty {
-            RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(.white.opacity(0.4), style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
-                .frame(width: 44, height: 56)
-                .accessibilityHidden(true)
-        } else {
-            Button { scan.review() } label: {
-                ZStack {
-                    ForEach(Array(pages.enumerated()), id: \.element.id) { i, page in
-                        Color(.secondarySystemFill)
-                            .overlay { if let picture = page.picture { Image(uiImage: picture).resizable().scaledToFill() } }
-                            .frame(width: 44, height: 56)
-                            .clipShape(.rect(cornerRadius: 8))
-                            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.8), lineWidth: 1) }
-                            .rotationEffect(.degrees(Double(i - pages.count + 1) * 6))
-                    }
-                }
-                .overlay(alignment: .topTrailing) {
-                    Text("\(scan.pageTotal)").font(.caption.weight(.bold).monospacedDigit()).foregroundStyle(Palette.onEmber)
-                        .frame(minWidth: 22, minHeight: 22)
-                        .background(Palette.emberFill, in: .capsule)
-                        .offset(x: 8, y: -8)
-                        .dynamicTypeSize(...DynamicTypeSize.large)
-                }
-                .privacySensitive()
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Pages Taken")
-            .accessibilityValue("\(scan.pageTotal)")
-        }
     }
 }

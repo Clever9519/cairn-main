@@ -195,9 +195,13 @@ kotlin {
         getByName("androidDeviceTest") {
             // The committed test vectors, readable from the device as Java resources.
             resources.srcDir(testVectorsDir)
+            // tools/show.sh (ScreenShowDeviceTest): the app's fonts, read as resources; the test APK only.
+            resources.srcDir(rootProject.layout.projectDirectory.dir("androidApp/src/main/assets/fonts"))
             dependencies {
                 implementation(libs.androidx.test.runner)
                 implementation(libs.androidx.test.ext.junit)
+                // ScreenShowDeviceTest's activity; the app already ships it.
+                implementation(libs.androidx.activity.compose)
             }
         }
     }

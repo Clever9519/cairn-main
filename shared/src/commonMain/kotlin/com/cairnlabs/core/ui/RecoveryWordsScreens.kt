@@ -1,5 +1,8 @@
 package com.cairnlabs.core.ui
 
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberShapes
+import com.cairnlabs.core.ui.ember.emberUi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,8 +24,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -122,6 +127,8 @@ internal fun RecoveryWordsPanel(
     /** Another explanation under the title (decoy setup, P19.6); null: the usual one. */
     title: String = RecoveryWordsText.TITLE,
     body: String? = null,
+    /** False where the page's main button shows them (Ember: [ShowOrWroteDown]). */
+    showHere: Boolean = !emberUi(),
 ) {
     val scheme = MaterialTheme.colorScheme
     // Tight, so that the words, their note and the buttons under them fit one screen at the usual text size (F26).
@@ -137,8 +144,9 @@ internal fun RecoveryWordsPanel(
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         val cells = wordCells(words, revealed)
         Surface(
-            color = scheme.surfaceContainer,
-            shape = MaterialTheme.shapes.extraLarge,
+            // Ember (Android): the words on a surface-1 card with 24 dp corners; else the old container.
+            color = if (emberUi()) Ember.colors.surface1 else scheme.surfaceContainer,
+            shape = if (emberUi()) EmberShapes.Lg else MaterialTheme.shapes.extraLarge,
             modifier = Modifier
                 .fillMaxWidth()
                 .then(if (revealed) Modifier else Modifier.clearAndSetSemantics { contentDescription = RecoveryWordsText.HIDDEN }),
@@ -166,7 +174,7 @@ internal fun RecoveryWordsPanel(
                 }
             }
         }
-        if (!revealed) {
+        if (!revealed && showHere) {
             TonalAction(RecoveryWordsText.SHOW, onReveal, Modifier.widthIn(max = 280.dp).padding(horizontal = 24.dp), icon = VaultIcons.Visibility)
         }
     }
@@ -185,6 +193,7 @@ internal fun RecoveryWordsPanel(
 @Composable
 internal fun RecoveryWordsActions(
     revealed: Boolean,
+    onReveal: () -> Unit,
     onWroteDown: () -> Unit,
     onSaveFile: () -> Unit,
     onSkip: (() -> Unit)? = null,
@@ -198,7 +207,8 @@ internal fun RecoveryWordsActions(
     dontKeepLabel: String = RecoveryWordsText.DONT_KEEP,
 ) {
     // DESIGN principle 2: the one gradient button. The other ways are quiet, side by side when they fit.
-    PrimaryAction(RecoveryWordsText.WROTE_DOWN, onWroteDown, icon = VaultIcons.Check, enabled = wroteDownEnabled(revealed, busy))
+    if (emberUi()) ShowOrWroteDown(revealed, busy, onReveal, onWroteDown)
+    else PrimaryAction(RecoveryWordsText.WROTE_DOWN, onWroteDown, icon = VaultIcons.Check, enabled = wroteDownEnabled(revealed, busy))
     var confirming by remember { mutableIntStateOf(0) }
     FlowRow(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.Center) {
         QuietAction(if (busy) "Saving…" else RecoveryWordsText.SAVE_FILE, onSaveFile, enabled = !busy, color = MaterialTheme.colorScheme.primary)
@@ -226,6 +236,22 @@ internal fun SkipWordsDialog(onSkip: () -> Unit, onBack: () -> Unit, text: Strin
     )
 }
 
+/**
+ * Ember's one main button under the words (P36.10): "Show the words", then "I've written them down". A tap by mistake
+ * does nothing: each waits a moment after it comes up. The PIN pad's OK was where this button is, so a quick extra tap
+ * there would show the words by itself.
+ */
+@Composable
+internal fun ShowOrWroteDown(shown: Boolean, busy: Boolean, onReveal: () -> Unit, onWroteDown: () -> Unit) {
+    var settled by remember(shown) { mutableStateOf(false) }
+    LaunchedEffect(shown) {
+        kotlinx.coroutines.delay(WROTE_DOWN_WAIT_MS)
+        settled = true
+    }
+    if (shown) PrimaryAction(RecoveryWordsText.WROTE_DOWN, onWroteDown, enabled = settled && wroteDownEnabled(shown, busy))
+    else PrimaryAction(RecoveryWordsText.SHOW, onReveal, enabled = settled && !busy)
+}
+
 /** The steps of [RecoveryWordsScreen] that show the words themselves: nothing arrives there (a secret screen). */
 internal fun wordsOnScreen(step: WordsStep): Boolean = step == WordsStep.SHOW || step == WordsStep.SAVING_FILE
 
@@ -247,6 +273,7 @@ fun RecoveryWordsScreen(
         {
             RecoveryWordsActions(
                 revealed = flow.wordsShown,
+                onReveal = flow::showWords,
                 onWroteDown = flow::wroteDown,
                 onSaveFile = flow::saveAsFile,
                 onDontKeep = flow::dontKeep,

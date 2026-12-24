@@ -477,6 +477,17 @@ class IosCameraEngine(
         }
     }
 
+    /**
+     * The shape the new mode will have, told before the camera has changed over: for about a second the picture kept the
+     * old mode's shape, then jumped (build 18). [reportAbilities] says the real size after. Main thread.
+     */
+    private fun expectShape() {
+        if (uprightSize == null) return
+        val wide = if (mode == CaptureMode.VIDEO) videoOptions.quality != VideoQuality.SD else ratio == PhotoRatio.SIXTEEN_NINE
+        uprightSize = if (wide) 1080 to 1920 else 1440 to 1920
+        tellPreviewSize()
+    }
+
     /** The preview's size as it is on screen now: lying down when the phone is held sideways. Main thread. */
     private fun tellPreviewSize() {
         val (short, long) = uprightSize ?: return
@@ -803,7 +814,16 @@ class IosCameraEngine(
     override fun setMode(mode: CaptureMode) {
         if (this.mode == mode) return
         this.mode = mode
+        expectShape()
         rebind()
+    }
+
+    /**
+     * The microphone joins the session at a bind, and Video was bound before the owner answered: the first recording had no
+     * sound, and nothing said so. Bound again now. Not under a recording, which a change to the session would end.
+     */
+    override fun microphoneAllowed() {
+        if (mode == CaptureMode.VIDEO && recordingEvents == null) rebind()
     }
 
     override fun setRatio(ratio: PhotoRatio) {

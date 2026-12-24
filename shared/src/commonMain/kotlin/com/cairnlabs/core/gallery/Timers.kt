@@ -96,10 +96,10 @@ object Timers {
     }
 
     /** The line under the picked day: the exact time it starts, and a word when that is soon (M10). */
-    fun pickedLine(epochDay: Int, now: Long, zoneOffsetMs: (Long) -> Int): String {
+    fun pickedLine(epochDay: Int, now: Long, zoneOffsetMs: (Long) -> Int, clock: (String) -> String = { it }): String {
         val at = startOfDay(epochDay, zoneOffsetMs)
         val soon = if (at - now < 3_600_000L) " That is less than an hour from now." else ""
-        return "Deleted for good on ${describe(at, zoneOffsetMs(at))}.$soon"
+        return "Deleted for good on ${clock(describe(at, zoneOffsetMs(at)))}.$soon"
     }
 
     /** The one-time card after a sweep that deleted something (plan F9). */

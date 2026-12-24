@@ -131,6 +131,15 @@ class TimersTest {
         assertEquals("25 Nov 2026, 04:30", Timers.describe(at, -10 * 3_600_000))
     }
 
+    @Test
+    fun theTimerLineFollowsThePhonesTwelveHourSetting() {
+        val utc: (Long) -> Int = { 0 }
+        val day = 20_000
+        val line = Timers.pickedLine(day, 0L, utc) { com.cairnlabs.core.ui.clockStamp(it, is24 = false) }
+        assertTrue(line.endsWith(", 12:00 am."), line)
+        assertTrue(Timers.pickedLine(day, 0L, utc).endsWith(", 00:00."))
+    }
+
     // ---- the cards ----
 
     @Test

@@ -190,12 +190,13 @@ struct NotesScreen: View {
     private var notes: some View {
         if tab.cards.isEmpty {
             if tab.total > 0 {
-                EmptyMessage(title: W.NOTHING_MATCHES, button: W.CLEAR_SEARCH, action: {
+                EmptyMessage(title: W.NOTHING_MATCHES, mood: CatMood.nothingFound, button: W.CLEAR_SEARCH, action: {
                     searchText = ""
                     tab.setShow(index: 0)
                 })
             } else {
-                EmptyMessage(title: T.NO_NOTES, line: T.NO_NOTES_LINE, button: T.NEW_NOTE, action: { start(0) })
+                // No button: New Note floats below.
+                EmptyMessage(title: T.NO_NOTES, line: T.NO_NOTES_LINE, mood: CatMood.hello)
             }
         } else {
             // Build 15 (Owner: notes looked too small): one wide card a row on the phone, two on a wide screen.
@@ -258,12 +259,12 @@ struct NotesScreen: View {
         let days = tab.days
         if days.isEmpty {
             if tab.journalShowIndex != 0 {
-                EmptyMessage(title: W.NOTHING_MATCHES, button: W.SHOW_EVERYTHING, action: {
+                EmptyMessage(title: W.NOTHING_MATCHES, mood: CatMood.nothingFound, button: W.SHOW_EVERYTHING, action: {
                     searchText = ""
                     tab.setJournalShow(index: 0)
                 })
             } else {
-                EmptyMessage(title: tab.journalEmptyTitle, line: tab.journalEmptyLine)
+                EmptyMessage(title: tab.journalEmptyTitle, line: tab.journalEmptyLine, mood: CatMood.hello)
             }
         }
         ForEach(days, id: \.day) { day in

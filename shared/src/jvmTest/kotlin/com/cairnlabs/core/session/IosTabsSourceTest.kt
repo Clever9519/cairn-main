@@ -44,6 +44,15 @@ class IosTabsSourceTest {
         }
     }
 
+    /** What a lock lost goes through `AppNav.sayLate`, which holds it for its own vault: a decoy never shows it. */
+    @Test
+    fun noIphoneCodeWritesTheNoticeItself() {
+        val dir = root.resolve("shared/src/iosMain/kotlin")
+        val writes = dir.walkTopDown().filter { it.name.endsWith(".kt") }
+            .flatMap { f -> Regex("""nav\.notice = (?!null)""").findAll(f.readText()).map { f.name } }.toList()
+        assertEquals(emptyList(), writes)
+    }
+
     @Test
     fun everyKotlinNameTheScreensUseExists() {
         val audio = kotlinClass("IosAudioTab", "IosAudioTab")

@@ -61,8 +61,6 @@ class FirstRunWordsTest {
     fun theIphoneNamesItsOwnParts() {
         assertTrue(IphoneFirstRunWords.CREATING_TASKS.any { "Secure Enclave" in it })
         assertTrue("Face ID & Passcode" in IphoneFirstRunWords.NO_PASSCODE_BODY)
-        assertTrue("Airplane Mode" in IphoneFirstRunWords.WELCOME_3_PROOF)
-        assertTrue("iCloud" in IphoneFirstRunWords.WELCOME_3_BODY)
         assertEquals("Forgot PIN?", IphoneFirstRunWords.forgot(pattern = false))
         assertEquals("Use Pattern", IphoneFirstRunWords.useOther(pattern = false))
         for (line in IphoneFirstRunWords.CREATING_TASKS + IphoneFirstRunWords.NO_PASSCODE_BODY) {

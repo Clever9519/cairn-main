@@ -54,6 +54,12 @@ import com.cairnlabs.core.camera.VideoQuality
 import com.cairnlabs.core.ui.theme.DarkChrome
 import com.cairnlabs.core.ui.theme.animationsOn
 import com.cairnlabs.core.ui.theme.tabular
+import androidx.compose.animation.core.FiniteAnimationSpec
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberMotion
+import com.cairnlabs.core.ui.ember.EmberSheetHandle
+import com.cairnlabs.core.ui.ember.emberReduced
+import com.cairnlabs.core.ui.ember.emberUi
 import kotlin.math.roundToInt
 
 /** The sheet's groups, in order (P21.6): each is a small capitals label over a card of rows. */
@@ -77,10 +83,12 @@ private val SheetColor = Color(0xFF15110F)
  */
 @Composable
 internal fun CameraSettingsSheet(model: CameraModel, onClose: () -> Unit) = DarkChrome {
+    // Ember (Android only): Ember's dark sheet (bgSheet, its handle, screenTitle, grouped cards); else the old one.
+    val ember = emberUi()
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.55f))
+            .background(if (ember) Ember.colors.scrimSheet else Color.Black.copy(alpha = 0.55f))
             // Takes every touch, so none reaches the preview underneath; a tap above the sheet closes it.
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose),
     ) {
@@ -92,21 +100,25 @@ internal fun CameraSettingsSheet(model: CameraModel, onClose: () -> Unit) = Dark
                 // The sheet rises. It leaves as the camera does, with no motion of its own.
                 .riseFromBelow()
                 .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                .background(SheetColor)
+                .background(if (ember) Ember.colors.bgSheet else SheetColor)
                 // Touches on the sheet stay on it.
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {}),
         ) {
-            Box(
-                Modifier
-                    .padding(top = 12.dp)
-                    .align(Alignment.CenterHorizontally)
-                    .size(width = 40.dp, height = 5.dp)
-                    .background(Color.White.copy(alpha = 0.14f), RoundedCornerShape(3.dp)),
-            )
+            if (ember) {
+                EmberSheetHandle(Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp))
+            } else {
+                Box(
+                    Modifier
+                        .padding(top = 12.dp)
+                        .align(Alignment.CenterHorizontally)
+                        .size(width = 40.dp, height = 5.dp)
+                        .background(Color.White.copy(alpha = 0.14f), RoundedCornerShape(3.dp)),
+                )
+            }
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "Camera settings",
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = if (ember) Ember.type.screenTitle else MaterialTheme.typography.headlineSmall,
                     // Said, because the camera has no surface under it to give the words their colour.
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f).semantics { heading() },
@@ -167,11 +179,7 @@ internal fun CameraSettingsSheet(model: CameraModel, onClose: () -> Unit) = Dark
                             .map { it to it.label },
                         selected = model.videoOptions.quality,
                         onSelect = model::selectVideoQuality,
-                        hint = if (model.videoAbilities.qualities.isEmpty()) {
-                            "The sizes this camera can record show once Video has been opened on it. 4K is about three times the size of 1080p."
-                        } else {
-                            "4K is about three times the size of 1080p, in the vault and in backups, and takes longer to encrypt when you stop."
-                        },
+                        hint = videoQualityHint(model.videoAbilities.qualities),
                     )
                     if (model.videoAbilities.stabilisation) {
                         Toggle("Stabilisation", "Steadier video; the picture is cropped a little.", model.videoOptions.stabilised) { model.toggleStabilisation() }
@@ -239,7 +247,8 @@ internal fun CameraSettingsSheet(model: CameraModel, onClose: () -> Unit) = Dark
 private fun Modifier.riseFromBelow(): Modifier {
     val moving = animationsOn()
     val below = remember { Animatable(if (moving) 1f else 0f) }
-    val spec = VaultMotion.move<Float>()
+    // Ember (Android only): the sheet's own open, 360 ms on the Ease curve, never a bounce (motion.md "Sheets").
+    val spec: FiniteAnimationSpec<Float> = if (emberUi()) EmberMotion.ease(EmberMotion.SheetMs, reduced = emberReduced()) else VaultMotion.move()
     LaunchedEffect(Unit) { below.animateTo(0f, spec) }
     return graphicsLayer { translationY = below.value * size.height }
 }
@@ -247,6 +256,17 @@ private fun Modifier.riseFromBelow(): Modifier {
 /** A small capitals label, then a [ListGroup] card of rows. */
 @Composable
 private fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
+    if (emberUi()) {
+        // Ember: a quiet sentence-case label over the card (components.md "Settings group").
+        Text(
+            title,
+            style = Ember.type.sectionLabel,
+            color = Ember.colors.textLabel,
+            modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 12.dp).semantics { heading() },
+        )
+        ListGroup(content = content)
+        return
+    }
     Text(
         title.uppercase(),
         style = MaterialTheme.typography.labelSmall,
@@ -260,15 +280,25 @@ private fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
 @Composable
 private fun <T> ChoiceRow(title: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit, hint: String? = null) {
     val scheme = MaterialTheme.colorScheme
+    val ember = emberUi()
     Column(
-        Modifier.fillMaxWidth().background(scheme.surfaceContainer).padding(start = 16.dp, top = 12.dp, end = 12.dp, bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        Modifier
+            .fillMaxWidth()
+            .background(if (ember) Ember.colors.surface1 else scheme.surfaceContainer)
+            .padding(start = 16.dp, top = if (ember) 16.dp else 12.dp, end = 12.dp, bottom = if (ember) 16.dp else 12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (ember) 12.dp else 10.dp),
     ) {
-        Text(title, style = MaterialTheme.typography.titleSmall, color = scheme.onSurface)
+        Text(title, style = if (ember) Ember.type.rowTitle else MaterialTheme.typography.titleSmall, color = scheme.onSurface)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             options.forEach { (value, label) -> VaultChip(label, selected = value == selected, onClick = { onSelect(value) }) }
         }
-        if (hint != null) Text(hint, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+        if (hint != null) {
+            Text(
+                hint,
+                style = if (ember) Ember.type.help else MaterialTheme.typography.bodySmall,
+                color = if (ember) Ember.colors.textTertiary else scheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -283,13 +313,14 @@ private fun Toggle(title: String, subtitle: String, checked: Boolean, onChange: 
 private fun JpegQuality(model: CameraModel) {
     val scheme = MaterialTheme.colorScheme
     var shown by remember(model.photoOptions.jpegQuality) { mutableStateOf(model.photoOptions.jpegQuality.toFloat()) }
-    Column(Modifier.fillMaxWidth().background(scheme.surfaceContainer).padding(start = 16.dp, top = 12.dp, end = 12.dp, bottom = 12.dp)) {
+    val ember = emberUi()
+    Column(Modifier.fillMaxWidth().background(if (ember) Ember.colors.surface1 else scheme.surfaceContainer).padding(start = 16.dp, top = 12.dp, end = 12.dp, bottom = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Photo quality", style = MaterialTheme.typography.titleSmall, color = scheme.onSurface, modifier = Modifier.weight(1f))
+            Text("Photo quality", style = if (ember) Ember.type.rowTitle else MaterialTheme.typography.titleSmall, color = scheme.onSurface, modifier = Modifier.weight(1f))
             Text(
                 "${shown.roundToInt()}",
-                style = MaterialTheme.typography.bodySmall.tabular(),
-                color = scheme.onSurfaceVariant,
+                style = if (ember) Ember.type.meta.tabular() else MaterialTheme.typography.bodySmall.tabular(),
+                color = if (ember) Ember.colors.textSecondary else scheme.onSurfaceVariant,
                 modifier = Modifier.width(44.dp),
                 textAlign = TextAlign.End,
             )
@@ -299,10 +330,26 @@ private fun JpegQuality(model: CameraModel) {
             onValueChange = { shown = it },
             onValueChangeFinished = { model.setJpegQuality(shown.roundToInt()) },
             valueRange = PhotoOptions.MIN_JPEG_QUALITY.toFloat()..100f,
-            colors = SliderDefaults.colors(thumbColor = scheme.primary, activeTrackColor = scheme.primary, inactiveTrackColor = scheme.surfaceContainerHighest),
+            // Ember: progress is textPrimary, never coral (adapting.md "Progress"); the empty track is textTertiary (3:1 on the dark card).
+            colors = if (ember) {
+                SliderDefaults.colors(thumbColor = Ember.colors.textPrimary, activeTrackColor = Ember.colors.textPrimary, inactiveTrackColor = Ember.colors.textTertiary)
+            } else {
+                SliderDefaults.colors(thumbColor = scheme.primary, activeTrackColor = scheme.primary, inactiveTrackColor = scheme.surfaceContainerHighest)
+            },
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Photo quality" },
         )
         Spacer(Modifier.height(2.dp))
-        Text("JPEG quality. 95 is the camera's usual; 100 makes much larger files for little gain.", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+        Text(
+            "JPEG quality. 95 is the camera's usual; 100 makes much larger files for little gain.",
+            style = if (ember) Ember.type.help else MaterialTheme.typography.bodySmall,
+            color = if (ember) Ember.colors.textTertiary else scheme.onSurfaceVariant,
+        )
     }
+}
+
+/** Under the video qualities. P36.1: 4K is explained only on a camera known to offer it; [qualities] empty: not yet known. */
+internal fun videoQualityHint(qualities: Set<VideoQuality>): String? = when {
+    qualities.isEmpty() -> "The sizes this camera can record show once Video has been opened on it."
+    VideoQuality.UHD in qualities -> "4K is about three times the size of 1080p, in the vault and in backups, and takes longer to encrypt when you stop."
+    else -> null
 }

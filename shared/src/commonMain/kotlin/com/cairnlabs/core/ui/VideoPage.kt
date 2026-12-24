@@ -16,6 +16,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.ui.graphics.Brush
 import com.cairnlabs.core.ui.theme.VaultIcons
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -31,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -54,6 +56,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.cairnlabs.core.format.v2.ItemV2
 import com.cairnlabs.core.gallery.ThumbnailRequests
+import com.cairnlabs.core.ui.ember.Ember
+import com.cairnlabs.core.ui.ember.EmberMotion
+import com.cairnlabs.core.ui.ember.emberClickable
+import com.cairnlabs.core.ui.ember.emberReduced
+import com.cairnlabs.core.ui.ember.emberUi
 import com.cairnlabs.core.ui.theme.DarkChrome
 import com.cairnlabs.core.ui.theme.pressScale
 import com.cairnlabs.core.ui.theme.tabular
@@ -117,8 +124,11 @@ internal fun VideoPage(
         if (state == VideoState.ERROR) {
             Note("This video can't be played.", Modifier.align(Alignment.BottomCenter))
         }
-        val pop = VaultMotion.pop()
-        val bar = VaultMotion.bar()
+        val ember = emberUi()
+        val reduced = emberReduced()
+        // Ember: the play button pops, the seek bar fades with the viewer's chrome.
+        val pop = if (ember) VaultTransition(EmberMotion.popIn(reduced), EmberMotion.popOut()) else VaultMotion.pop()
+        val bar = if (ember) VaultTransition(EmberMotion.appear(reduced), EmberMotion.vanish()) else VaultMotion.bar()
         val barFade = VaultMotion.fade()
         AnimatedVisibility(
             visible = controls && state != VideoState.ERROR,
@@ -126,12 +136,16 @@ internal fun VideoPage(
             exit = pop.exit,
             modifier = Modifier.align(Alignment.Center),
         ) {
-            PlayButton(playing = video.playing, onClick = video::toggle, modifier = Modifier)
+            if (ember) {
+                EmberPlayButton(playing = video.playing, onClick = video::toggle)
+            } else {
+                PlayButton(playing = video.playing, onClick = video::toggle, modifier = Modifier)
+            }
         }
         AnimatedVisibility(
             visible = controls && state != VideoState.ERROR,
-            enter = barFade.enter + bar.enter,
-            exit = barFade.exit + bar.exit,
+            enter = if (ember) bar.enter else barFade.enter + bar.enter,
+            exit = if (ember) bar.exit else barFade.exit + bar.exit,
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
             val duration = video.durationMs.coerceAtLeast(1)
@@ -154,8 +168,9 @@ internal fun VideoPage(
                         valueRange = 0f..duration.toFloat(),
                         enabled = video.engine != null,
                         modifier = Modifier.semantics { contentDescription = "Seek" },
+                        colors = if (ember) emberSeekColors() else SliderDefaults.colors(),
                     )
-                    val times = MaterialTheme.typography.labelMedium.tabular()
+                    val times = if (ember) Ember.type.caption.tabular() else MaterialTheme.typography.labelMedium.tabular()
                     Row(Modifier.fillMaxWidth()) {
                         Text(duration(position).takeIf { position > 0 || video.engine != null } ?: "0:00", color = Color.White, style = times)
                         Box(Modifier.weight(1f))
@@ -210,6 +225,47 @@ private fun PlayButton(playing: Boolean, onClick: () -> Unit, modifier: Modifier
                 contentDescription = null,
                 tint = Color.White,
                 modifier = Modifier.size(40.dp),
+            )
+        }
+    }
+}
+
+/** Ember's seek bar over a video: white on a faint white track, no tick marks. */
+@Composable
+private fun emberSeekColors() = SliderDefaults.colors(
+    thumbColor = Color.White,
+    activeTrackColor = Color.White,
+    inactiveTrackColor = Color.White.copy(alpha = 0.3f),
+    activeTickColor = Color.Transparent,
+    inactiveTickColor = Color.Transparent,
+    disabledThumbColor = Color.White.copy(alpha = 0.5f),
+    disabledActiveTrackColor = Color.White.copy(alpha = 0.5f),
+    disabledInactiveTrackColor = Color.White.copy(alpha = 0.2f),
+)
+
+/** Ember's play or pause: a 72 dp dark circle with a hairline, Ember's press, the icon swapping with a fade. */
+@Composable
+private fun EmberPlayButton(playing: Boolean, onClick: () -> Unit) {
+    val reduced = emberReduced()
+    Box(
+        Modifier
+            .size(72.dp)
+            .emberClickable(CircleShape, onClick = onClick)
+            .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+            .semantics { contentDescription = if (playing) "Pause" else "Play" },
+        contentAlignment = Alignment.Center,
+    ) {
+        AnimatedContent(
+            playing,
+            transitionSpec = { EmberMotion.appear(reduced) togetherWith EmberMotion.vanish() },
+            label = "play icon",
+        ) { isPlaying ->
+            Icon(
+                if (isPlaying) VaultIcons.PauseFilled else VaultIcons.PlayArrowFilled,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(36.dp),
             )
         }
     }

@@ -5,7 +5,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.cairnlabs.core.camera.CameraHandoff
 import com.cairnlabs.core.camera.CameraStatus
+import com.cairnlabs.core.engine.v2.UnlockedVaultV2
+import com.cairnlabs.core.format.v2.ItemV2
 import com.cairnlabs.core.gallery.AlbumNames
+import com.cairnlabs.core.gallery.ThumbnailRequests
+import com.cairnlabs.core.notes.AttachKind
+import com.cairnlabs.core.notes.Attachments
 import com.cairnlabs.core.scan.CardStep
 import com.cairnlabs.core.scan.CleanUp
 import com.cairnlabs.core.scan.IosScanImage
@@ -17,11 +22,15 @@ import com.cairnlabs.core.scan.ScanPage
 import com.cairnlabs.core.scan.ScanPoint
 import com.cairnlabs.core.scan.ScanQuad
 import com.cairnlabs.core.scan.ScanQuality
+import com.cairnlabs.core.scan.ScanSession
 import com.cairnlabs.core.scan.ScanStep
 import com.cairnlabs.core.scan.ScanView
 import com.cairnlabs.core.scan.ScanWatermark
 import com.cairnlabs.core.scan.Signature
+import com.cairnlabs.core.ui.IphoneScanEditor
+import com.cairnlabs.core.ui.ScanToolKind
 import com.cairnlabs.core.ui.UNDO_MOST
+import com.cairnlabs.core.ui.attachCountLabel
 import com.cairnlabs.core.ui.markupHint
 import com.cairnlabs.core.ui.markupTitle
 import com.cairnlabs.core.ui.resizedBox
@@ -33,12 +42,36 @@ import platform.UIKit.UIImage
 /** A point, for Swift. */
 class IosPoint internal constructor(val x: Double, val y: Double)
 
-/** One page of the scan as its card shows it. */
+/** One page of the scan as the strip shows it. */
 class IosScanPage internal constructor(
     val id: Int,
     val number: Int,
     /** The page as it will be saved, small, or the shot until that is drawn; null before either. */
     val picture: UIImage?,
+    val marked: Boolean,
+    /** Quarter turns clockwise to draw [picture] with, until a new one is drawn. */
+    val pictureTurns: Int,
+    /** No edges were found and none are set yet: the yellow mark. */
+    val noEdges: Boolean,
+    /** Ringed: the open page, or every page while All is chosen. */
+    val chosen: Boolean,
+    /** For VoiceOver. */
+    val label: String,
+    val canMoveEarlier: Boolean,
+    val canMoveLater: Boolean,
+)
+
+/**
+ * A tool under the page. [kind]: 0 Edges, 1 Look, 2 Turn, 3 Mark Up, 4 Retake, 5 Delete. Not [enabled]: drawn grey but still
+ * tapped, since [IosScan.tapTool] then says why.
+ */
+class IosScanTool internal constructor(
+    val kind: Int,
+    val name: String,
+    /** For VoiceOver. */
+    val spoken: String,
+    val enabled: Boolean,
+    val chosen: Boolean,
     val marked: Boolean,
 )
 
@@ -63,7 +96,12 @@ class IosMark internal constructor(
  * and a wiped picture draws black. Points are in shares (0 to 1) of the page as it is shown, already turned, so Swift
  * only multiplies by the size it draws at. Main thread.
  */
-class IosScan internal constructor(private val handoff: CameraHandoff) {
+class IosScan internal constructor(
+    private val handoff: CameraHandoff,
+    private val vault: UnlockedVaultV2,
+    /** The camera's own pictures, for the vault's photos in "From the Vault". */
+    private val pictures: ThumbnailRequests<UIImage>,
+) {
     private val model = handoff.scan
 
     /** What the camera's screen shows of the scan. */
@@ -77,7 +115,11 @@ class IosScan internal constructor(private val handoff: CameraHandoff) {
         model.card
         model.retakingId
         model.pickNote
+        model.picking
+        model.choosing
         model.autoCapture
+        model.hasCamera
+        model.undo
         model.session.pages.forEach { it.cover }
     }
 
@@ -90,10 +132,15 @@ class IosScan internal constructor(private val handoff: CameraHandoff) {
             p.picked
             p.marks
             p.turns
+            p.edgesMissing
             p.cover
         }
         model.selectedId
         model.view
+        model.allPages
+        model.undo
+        model.redraw
+        model.leftAlone
         model.error
         model.notice
         model.largeWarning
@@ -107,7 +154,10 @@ class IosScan internal constructor(private val handoff: CameraHandoff) {
         model.saved
         model.preview
         model.previewing
+        model.previewTurns
+        model.previewLook
         model.looks
+        model.looksTurns
         model.signature
         model.watermark
         return null
@@ -124,11 +174,12 @@ class IosScan internal constructor(private val handoff: CameraHandoff) {
     /** The scanner's pages are up, over the camera. */
     val reviewing: Boolean get() = model.reviewing
 
-    /** 0 camera, 1 pages, 2 edit, 3 mark up, 4 save, 5 sealing, 6 saved. */
+    /** 0 camera, 2 edit (every page, one window), 3 mark up, 4 save, 5 sealing, 6 saved. 1, the old Pages page, never comes. */
     val step: Int get() = model.step.ordinal
 
     val captureTitle: String get() = com.cairnlabs.core.ui.captureTitle(model.pageCount)
-    val captureNote: String get() = com.cairnlabs.core.ui.CAPTURE_NOTE
+    val captureNote: String
+        get() = if (model.hasGallery && !retaking && !model.isFull) com.cairnlabs.core.ui.CAPTURE_NOTE_GALLERY else com.cairnlabs.core.ui.CAPTURE_NOTE
 
     /** The outline of the page the camera sees, four corners in shares of the whole preview; empty when none is seen. */
     val outline: List<IosPoint> get() = model.track?.quad?.points?.map { IosPoint(it.x.toDouble(), it.y.toDouble()) } ?: emptyList()
@@ -190,28 +241,81 @@ class IosScan internal constructor(private val handoff: CameraHandoff) {
 
     fun review() = model.review()
 
+    /** The only page was deleted and the camera is back: what its Undo bar says ([undoChange]), or null. */
+    val cameraUndoText: String? get() = IphoneScanEditor.cameraUndo(model)
+
+    /** The bar's time is up: the deleted page is wiped. */
+    fun undoOver() {
+        if (model.step == ScanStep.CAMERA) model.endUndo()
+    }
+
+    // ---- "+": photos already taken, from Apple's Photos or from the vault ------------------------------
+
+    /** "+" can be used: not while retaking, full, or with a picker open. */
+    val canPick: Boolean get() = model.canPickPhotos
+
+    /** A picker is over the camera: the volume buttons take nothing. */
+    val pickerOpen: Boolean get() = model.picking || model.choosing
+
+    fun pickFromPhotos() = model.pickPhotos()
+
+    /** The vault open now (a decoy's own, in a decoy) holds a photo. */
+    val vaultHasPhotos: Boolean
+        get() = !vault.isLocked && vault.items.any { Attachments.kindOf(it) == AttachKind.PHOTO }
+
+    val choosingFromVault: Boolean get() = model.choosing
+
+    /** The photos the list shows, by key; only while it is open. */
+    private var offered: Map<String, ItemV2> = emptyMap()
+
+    fun openVaultList() = model.chooseFromVault(true)
+
+    fun closeVaultList() {
+        offered = emptyMap()
+        model.chooseFromVault(false)
+    }
+
+    /** Every photo of the vault, newest first. Read once, as the list opens. */
+    fun vaultPhotoKeys(): List<String> {
+        if (vault.isLocked || !model.choosing) return emptyList()
+        offered = Attachments.candidates(vault.items, setOf(AttachKind.PHOTO)).associateBy { it.id.toHex() }
+        return offered.keys.toList()
+    }
+
+    fun loadVaultPhoto(key: String, onReady: (UIImage?) -> Unit): IosCancel = lease(pictures, offered[key]?.id, onReady)
+
+    /** How many more pages fit. */
+    val roomLeft: Int get() = (ScanSession.MAX_PAGES - model.pageCount).coerceAtLeast(0)
+    val noRoomLine: String get() = "One scan holds ${ScanSession.MAX_PAGES} pages."
+
+    fun addLabel(count: Int): String = attachCountLabel(count)
+
+    /** The chosen photos become pages, in the order chosen; the photos in the vault stay as they are. */
+    fun addFromVault(keys: List<String>) {
+        val items = keys.mapNotNull { offered[it] }
+        offered = emptyMap()
+        model.addVaultPhotos(items)
+    }
+
     // ---- The pages ------------------------------------------------------------------------------------
 
     val pages: List<IosScanPage>
         get() = model.session.pages.mapIndexed { i, p ->
-            IosScanPage(p.id, i + 1, picture(p.cover) ?: picture(p.thumbnail), p.marks.isNotEmpty())
+            val cover = picture(p.cover)
+            val marked = p.marks.isNotEmpty()
+            IosScanPage(
+                p.id, i + 1, cover ?: picture(p.thumbnail), marked,
+                pictureTurns = IphoneScanEditor.turnsSince(p, if (cover != null) p.coverTurns else 0),
+                noEdges = p.edgesMissing,
+                chosen = model.allPages || p.id == model.selectedId,
+                label = IphoneScanEditor.pageLabel(i + 1, marked, p.edgesMissing),
+                canMoveEarlier = i > 0,
+                canMoveLater = i < model.session.pages.lastIndex,
+            )
         }
 
-    val pagesTitle: String get() = com.cairnlabs.core.ui.PAGES_TITLE
-    val pagesLine: String get() = com.cairnlabs.core.ui.PAGES_SUBTITLE
-
-    /** What the Pages page has to say under the pages, or null. */
-    val pagesNote: String?
-        get() = when {
-            model.arriving -> com.cairnlabs.core.ui.ADDING_PAGE
-            model.failed == 1 -> "1 page could not be kept."
-            model.failed > 1 -> "${model.failed} pages could not be kept."
-            model.hasCamera && model.isFull -> com.cairnlabs.core.scan.ScanSession.LIMIT_TEXT
-            else -> null
-        }
-    val nextLabel: String get() = com.cairnlabs.core.ui.pagesNextLabel(model.session.pages.size)
-    val canAdd: Boolean get() = model.hasCamera && !model.isFull
-    val canGoOn: Boolean get() = model.session.pages.isNotEmpty() && !model.arriving
+    val canAdd: Boolean get() = IphoneScanEditor.canAdd(model)
+    val canGoOn: Boolean get() = IphoneScanEditor.canGoOn(model)
 
     fun requestCovers() = model.requestCovers()
 
@@ -220,21 +324,67 @@ class IosScan internal constructor(private val handoff: CameraHandoff) {
 
     fun addPage() = model.backToCamera()
 
-    fun edit(id: Int) = model.edit(id)
-
     fun move(from: Int, to: Int) {
         val last = model.session.pages.lastIndex
         if (from in 0..last && to in 0..last && from != to) model.move(from, to)
     }
 
-    fun remove(id: Int) = model.remove(id)
+    fun moveEarlier(id: Int) = numberOf(id).let { if (it > 0) move(it - 1, it - 2) }
+
+    fun moveLater(id: Int) = numberOf(id).let { if (it > 0) move(it - 1, it) }
+
+    val moveEarlierLabel: String get() = IphoneScanEditor.MOVE_EARLIER
+    val moveLaterLabel: String get() = IphoneScanEditor.MOVE_LATER
 
     fun toSave() = model.toSave()
 
-    /** One step back; with none behind, the camera's own way out. */
+    /** One step back (Mark Up to the editor, Save to the editor, the editor to the camera); with none behind, the camera's own way out. */
     fun back() {
         if (model.step == ScanStep.SAVED) handoff.finish(null) else if (!model.back()) handoff.close()
     }
+
+    // ---- The one window (P33.22 B): its top, "All", the tools and the lines ----------------------------------
+
+    val windowTitle: String get() = IphoneScanEditor.title(model)
+    val windowNext: String get() = IphoneScanEditor.NEXT
+
+    /** The window's Undo has something to take back. Mark Up's own is [canUndo]. */
+    val canUndoChange: Boolean get() = IphoneScanEditor.canUndo(model)
+
+    /** Takes back the last change, whatever it was; the words for VoiceOver to say, or null if there was none. */
+    fun undoChange(): String? = IphoneScanEditor.undo(model)
+
+    /** Not with one page only. */
+    val allOffered: Boolean get() = IphoneScanEditor.allOffered(model)
+    val allChosen: Boolean get() = model.allPages
+    val allLabel: String get() = IphoneScanEditor.allLabel(model)
+
+    /** All tapped: every page, or, tapped again, back to the open one. */
+    fun chooseAll() = model.chooseAll(!model.allPages)
+
+    fun choosePage(id: Int) = model.openPage(id)
+
+    val tools: List<IosScanTool>
+        get() = IphoneScanEditor.tools(model).map { IosScanTool(it.kind.ordinal, it.name, it.spoken, it.enabled, it.chosen, it.marked) }
+
+    /** A tool was tapped, grey or not: it is done (null), or these words say why not. */
+    fun tapTool(kind: Int): String? = ScanToolKind.entries.getOrNull(kind)?.let { IphoneScanEditor.tap(model, it) }
+
+    /** Lines in amber: marks to check, a page still arriving or lost, pages left alone for their marks. */
+    val warningLines: List<String> get() = IphoneScanEditor.warnings(model)
+
+    /** "Updating pages · 2 of 4", or null. */
+    val progressLine: String? get() = IphoneScanEditor.progress(model)
+
+    /** What was just done ("Turned all 4 pages"), until it is undone or the next change. */
+    val doneLine: String? get() = model.undo?.text
+
+    /** A new number for each change, to announce [doneLine] again when its words are the same; 0 with none. */
+    val doneNumber: Int get() = model.undo?.token ?: 0
+
+    /** What the tool is for, or null; [hintWarns]: in amber. */
+    val hintLine: String? get() = IphoneScanEditor.hint(model)
+    val hintWarns: Boolean get() = IphoneScanEditor.hintWarns(model)
 
     // ---- The editor --------------------------------------------------------------------------------------
 
@@ -243,24 +393,11 @@ class IosScan internal constructor(private val handoff: CameraHandoff) {
     val pageId: Int get() = page?.id ?: 0
     private val pageIndex: Int get() = model.session.pages.indexOfFirst { it.id == page?.id }
 
-    val editTitle: String get() = com.cairnlabs.core.ui.editTitle(pageIndex, model.session.pages.size)
-    val pagerText: String get() = "${pageIndex + 1} of ${model.session.pages.size}"
-    val hasPrevious: Boolean get() = pageIndex > 0
-    val hasNext: Boolean get() = pageIndex >= 0 && pageIndex < model.session.pages.lastIndex
-
     /** An ID card's sheet: already flat, so it has no edges to fix. */
     val flat: Boolean get() = page?.flat == true
 
-    /** The Look half of the editor's switch is up. */
+    /** The page is shown as it will be saved, with the looks under it; else its photo and corners. */
     val onLook: Boolean get() = flat || model.view == ScanView.RESULT
-
-    fun showLook(look: Boolean) {
-        if (!look && flat) return
-        model.showView(if (look) ScanView.RESULT else ScanView.CORNERS)
-    }
-
-    val edgesLabel: String get() = com.cairnlabs.core.ui.scanViewLabel(ScanView.CORNERS)
-    val lookLabel: String get() = com.cairnlabs.core.ui.scanViewLabel(ScanView.RESULT)
 
     /** The shot, unturned; [turns] quarter turns clockwise show it as the page stands. */
     val shot: UIImage? get() = picture(page?.image)
@@ -297,18 +434,20 @@ class IosScan internal constructor(private val handoff: CameraHandoff) {
 
     private var dragFrom: ScanQuad? = null
 
-    /** A corner or an edge was taken hold of: the drags that follow count from here. */
+    /** A corner or an edge was taken hold of: the drags that follow count from here, and are one change with one Undo. */
     fun beginDrag() {
+        model.startDrag()
         dragFrom = page?.quad
     }
 
     fun endDrag() {
         dragFrom = null
+        model.endDrag()
     }
 
     /** Corner [corner] moved by ([dx], [dy]) shares of the picture as shown, since [beginDrag]. */
     fun dragCorner(corner: Int, dx: Double, dy: Double) {
-        val from = dragFrom ?: return
+        val from = dragFrom?.takeIf { model.dragging } ?: return
         val by = inPagePixels(dx, dy) ?: return
         val p = from.corner(corner)
         model.dragCorner(corner, p.x + by.x, p.y + by.y)
@@ -316,7 +455,7 @@ class IosScan internal constructor(private val handoff: CameraHandoff) {
 
     /** Edge [edge] (it joins corner [edge] and the next) moved by ([dx], [dy]) shares, since [beginDrag]. */
     fun dragEdge(edge: Int, dx: Double, dy: Double) {
-        val from = dragFrom ?: return
+        val from = dragFrom?.takeIf { model.dragging } ?: return
         val by = inPagePixels(dx, dy) ?: return
         model.dragEdge(edge, from, by.x, by.y)
     }
@@ -328,84 +467,77 @@ class IosScan internal constructor(private val handoff: CameraHandoff) {
         return ScanPoint(by.x, by.y)
     }
 
-    val edgesHint: String get() = if (page?.found == null) com.cairnlabs.core.ui.EDGES_HINT_NONE else com.cairnlabs.core.ui.EDGES_HINT
-    val cardSheetLine: String get() = com.cairnlabs.core.ui.CARD_SHEET_LINE
-
     /** No page to show: it could not be opened. */
     val pageFailed: Boolean get() = page == null && model.failed > 0
 
-    private fun turned(quad: ScanQuad): ScanQuad {
-        var q = quad
-        repeat(turns) { q = q.rotated() }
-        return q
-    }
-
-    val autoFound: Boolean get() = page?.found != null
-    val onAuto: Boolean get() = page?.let { p -> p.found?.let { p.quad == turned(it) } } == true
-    val onWhole: Boolean get() = page?.let { it.quad == turned(ScanQuad.full(it.image.width, it.image.height)) } == true
-
-    fun rotate() = model.rotate()
+    /** Auto has edges to go to; with All, on any page. */
+    val autoFound: Boolean get() = model.canAutoCorners
+    val onAuto: Boolean get() = IphoneScanEditor.onAuto(model)
+    val onWhole: Boolean get() = IphoneScanEditor.onWhole(model)
 
     /** The edges the finder found again; the words to show when it found none. */
     fun autoCorners(): String? = if (model.autoCorners()) null else com.cairnlabs.core.ui.NO_PAGE_TOAST
 
     fun wholePhoto() = model.resetCorners()
 
-    fun retake() = model.retake()
-
-    val canRetake: Boolean get() = model.hasCamera
-
     fun selectNeighbour(by: Int) = model.selectNeighbour(by)
-
-    fun donePage() = model.showPages()
 
     // ---- The look ----------------------------------------------------------------------------------------
 
-    /** The page as it will be saved; null while it is drawn the first time. */
-    val result: UIImage? get() = picture(model.preview)
-    val resultBusy: Boolean get() = model.previewing
+    /** The page as it will be saved; null while it is drawn the first time. In Mark Up, the page without its marks. */
+    val result: UIImage? get() = if (IphoneScanEditor.previewFits(model)) picture(model.preview) else null
+
+    /** Quarter turns clockwise to draw [result] with, until the turned page is drawn. */
+    val resultTurns: Int get() = page?.let { IphoneScanEditor.turnsSince(it, model.previewTurns) } ?: 0
+
+    /** The page's small picture, exactly as the page now is: shown while [result] is null. */
+    val standIn: UIImage? get() = page?.takeIf(IphoneScanEditor::coverFits)?.let { picture(it.cover) }
+    val standInTurns: Int get() = page?.let { IphoneScanEditor.turnsSince(it, it.coverTurns) } ?: 0
+
+    /** Show the spinner: neither picture is there, or another look is being drawn. */
+    val resultWaits: Boolean get() = IphoneScanEditor.previewWaits(model)
 
     /** Changes whenever the page would be saved differently: Swift then asks for [requestResult] again. */
     val lookState: String
         get() = page?.let { "${it.id}-${it.quad.hashCode()}-${it.cleanUp.ordinal}-${it.marks.hashCode()}-${it.turns}" } ?: ""
 
     /** As [lookState], for the five small pictures, which do not depend on the look chosen. */
-    val looksState: String get() = page?.let { "${it.id}-${it.quad.hashCode()}-${it.turns}" } ?: ""
+    val looksState: String get() = page?.let { "${it.id}-${it.quad.hashCode()}-${it.marks.hashCode()}-${it.turns}" } ?: ""
 
-    fun requestResult() = model.requestPreview()
+    fun requestResult() = model.requestPreview(withMarks = model.step != ScanStep.MARKUP)
 
     fun requestLooks() = model.requestLooks()
 
     val lookNames: List<String> get() = CleanUp.entries.map { it.label }
-    val lookIndex: Int get() = page?.cleanUp?.ordinal ?: 0
+
+    /** The look in use, -1 when All is chosen and the pages differ. */
+    val lookIndex: Int get() = IphoneScanEditor.lookIndex(model)
 
     /** Smart scan chose the look: "Picked" under it. */
-    val lookPicked: Boolean get() = page?.picked == true
+    val lookPicked: Boolean get() = page?.picked == true && !model.allPages
     val pickedLabel: String get() = com.cairnlabs.core.ui.LOOK_PICKED
 
-    fun lookPicture(index: Int): UIImage? = CleanUp.entries.getOrNull(index)?.let { picture(model.looks[it]) }
+    /** The open page in look [index], small; null until it is drawn as the page now is. */
+    fun lookPicture(index: Int): UIImage? =
+        if (page?.let(model::looksStillRight) == true) CleanUp.entries.getOrNull(index)?.let { picture(model.looks[it]) } else null
+
+    /** Quarter turns clockwise to draw the five small pictures with. */
+    val lookPictureTurns: Int get() = page?.let { IphoneScanEditor.turnsSince(it, model.looksTurns) } ?: 0
 
     fun chooseLook(index: Int) {
         CleanUp.entries.getOrNull(index)?.let(model::setCleanUp)
     }
 
-    val allPagesOffered: Boolean get() = model.session.pages.size >= 2
-    val allPagesLabel: String get() = com.cairnlabs.core.ui.USE_FOR_ALL_PAGES
-
-    fun useLookForAll() = model.setCleanUpForAll()
-
     // ---- Mark up -------------------------------------------------------------------------------------------
 
     /**
      * The marks while the Mark up page is open, as Android's page keeps them: the picture under them is drawn without
-     * them, so a box can be moved off what it hid. Every change goes to the model at once, so what is under a box is
-     * hidden in what is saved however the page is left.
+     * them, so a box can be moved off what it hid. The page itself has them all the while, and every change goes to the
+     * model at once, so what is under a box is hidden in what is saved however the page is left.
      */
     private var marksNow by mutableStateOf<List<PageMark>>(emptyList())
     private var history = emptyList<List<PageMark>>()
     private var marking = false
-
-    fun openMarkup() = model.markup()
 
     /** The Mark up page appeared. */
     fun beginMarkup() {
@@ -417,10 +549,7 @@ class IosScan internal constructor(private val handoff: CameraHandoff) {
         markPicked = -1
         blackOut = true
         justSigned = false
-        model.setMarks(emptyList())
-        model.requestPreview()
-        // The picture is asked for without them; the page itself has them again at once.
-        model.setMarks(marksNow)
+        requestResult()
     }
 
     /** The Mark up page is going. */

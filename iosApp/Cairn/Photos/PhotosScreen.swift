@@ -242,6 +242,8 @@ struct PhotosScreen: View {
 
     /// The viewer's model is made before it opens, so its first frame already has the photo (build 12 flickered).
     private func open(_ key: String) {
+        // A finger lifted from a pinch is not a tap on the photo under it.
+        guard !pinch.busy else { return }
         guard let viewer = tab.openViewer(key: key) else { return }
         viewing = ViewerTarget(key: key, box: ViewerBox(viewer))
     }
@@ -483,7 +485,7 @@ private struct TileView: View {
     let tile: IosTile
     let selecting: Bool
     let inAlbum: Bool
-    /// The smallest step: no length, heart or timer (VoiceOver still says them).
+    /// The smallest step: no heart or timer (VoiceOver still says them), and a smaller video length.
     let bare: Bool
     let zoom: Namespace.ID
     let onOpen: () -> Void
@@ -498,12 +500,37 @@ private struct TileView: View {
         } label: {
             ThumbView(key: tile.key) { key, done in tab.thumbnail(key: key, onReady: done) }
                 .aspectRatio(1, contentMode: .fit)
+                // Build 20 (Owner: videos could not be told apart): a video's length at the bottom right on a soft
+                // shade, as in Apple Photos, at every size. A video whose length is unknown shows the video mark.
+                .overlay(alignment: .bottom) {
+                    if tile.isVideo && !selected {
+                        LinearGradient(colors: [.clear, .black.opacity(0.45)], startPoint: .top, endPoint: .bottom)
+                            .frame(height: bare ? 18 : 26)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if tile.isVideo && !selected {
+                        Group {
+                            if let length = tile.durationText {
+                                Text(length)
+                                    .font(.system(size: bare ? 9 : 12, weight: .semibold))
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.7)
+                            } else {
+                                Image(systemName: "video.fill").font(.system(size: bare ? 8 : 10))
+                            }
+                        }
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.4), radius: 1)
+                        .padding(.trailing, bare ? 3 : 5)
+                        .padding(.bottom, bare ? 2 : 4)
+                        .allowsHitTesting(false)
+                    }
+                }
                 .overlay(alignment: .bottomLeading) {
                     HStack(spacing: 3) {
-                        if !bare, let length = tile.durationText {
-                            Image(systemName: "play.fill").font(.system(size: 9))
-                            Text(length).font(.caption2.weight(.semibold)).monospacedDigit()
-                        }
                         if !bare && tile.favourite {
                             Image(systemName: "heart.fill").font(.caption2)
                         }

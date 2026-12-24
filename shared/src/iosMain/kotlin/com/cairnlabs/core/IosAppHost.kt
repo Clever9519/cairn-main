@@ -260,6 +260,18 @@ internal class IosAppHost(
     }
 
     private val originalsChoice = com.cairnlabs.core.files.OriginalsChoice(files)
+
+    /** Build 21 (Owner: the grid forgot its size): `<filesDir>/grid`, the step alone, outside the vault. */
+    private val gridSize = com.cairnlabs.core.settings.GridSizeStore(files)
+
+    /** The Photos grid's last step, read once at launch; null for the screen's default. Main thread. */
+    internal val savedGridStep: Int? by lazy { gridSize.read() }
+
+    /** Keeps [step] for the next launch, on the worker: a four-byte write, nothing about the vault's items. */
+    internal fun keepGridStep(step: Int) {
+        if (step !in 0..com.cairnlabs.core.settings.GridSizeStore.LAST) return
+        worker { runCatching { gridSize.write(step) } }
+    }
     private var offersNow by mutableStateOf(runCatching { originalsChoice.offers() }.getOrDefault(true))
 
     /** "Offer to Delete Originals" (Vault tab, Storage): off keeps them without asking, it never deletes one. Main thread. */

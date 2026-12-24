@@ -38,6 +38,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let compose = IosStartup.shared.contentController()
         // P33.10: so is the Photos tab (Photos/PhotosHome.swift).
         let app = AppModel(firstRun: IosStartup.shared.firstRun(), gallery: IosStartup.shared.gallery())
+        // Build 21: the grid opens at the size it was left at.
+        GridSteps.shared.start(with: app.gallery)
         return UIHostingController(rootView: AppRoot(compose: compose, app: app))
         #else
         return UIHostingController(rootView: Color("LaunchNight").ignoresSafeArea())

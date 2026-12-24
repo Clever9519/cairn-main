@@ -11,7 +11,8 @@ import kotlin.test.assertTrue
  *   on again, at every end.
  * - The layers lie under the floating buttons and take no touch.
  * - The page is a plain stack and each month has its exact height.
- * - The step is written nowhere; with Reduce Motion there are no layers.
+ * - Build 21: only the step is kept, through the gallery into its own file outside the vault; the screens write
+ *   nothing else. With Reduce Motion there are no layers.
  */
 class IosGridZoomSourceTest {
 
@@ -60,9 +61,26 @@ class IosGridZoomSourceTest {
     }
 
     @Test
-    fun theStepIsWrittenNowhereAndReduceMotionHasNoLayers() {
-        assertFalse("UserDefaults" in pinch || "@AppStorage" in pinch)
+    fun onlyTheStepIsKeptAndReduceMotionHasNoLayers() {
+        // Build 21 (Owner: the grid went back to 3 at each launch). Before, the step was written nowhere; now the
+        // number alone goes through the gallery to `GridSizeStore`, and the photo screens still write nothing else.
+        for (text in listOf(pinch, screen)) {
+            for (banned in listOf("UserDefaults", "@AppStorage", "@SceneStorage", "FileManager", "write(to", "NSKeyedArchiver")) {
+                assertFalse(banned in text, banned)
+            }
+        }
         assertTrue("static let shared = GridSteps()" in pinch)
+        val keep = pinch.substringAfter("func keep() {").substringBefore("\n    }\n")
+        assertTrue(keep.trim() == "gallery?.keepGridStep(step: Int32(step))", keep)
+        assertTrue("keepGridStep" !in screen)
+        assertTrue("GridSteps.shared.keep()" in body("private func hand(to target: Int, fade: Bool) {"))
+        val gallery = root.resolve("shared/src/iosMain/kotlin/com/cairnlabs/core/session/IosGallery.kt").readText()
+        assertTrue("fun keepGridStep(step: Int) = host.keepGridStep(step)" in gallery)
+        val host = root.resolve("shared/src/iosMain/kotlin/com/cairnlabs/core/IosAppHost.kt").readText()
+        assertTrue("private val gridSize = com.cairnlabs.core.settings.GridSizeStore(files)" in host)
+        assertTrue("worker { runCatching { gridSize.write(step) } }" in host)
+        val eraser = root.resolve("shared/src/commonMain/kotlin/com/cairnlabs/core/engine/VaultEraser.kt").readText()
+        assertTrue("GridSizeStore(fs).delete()" in eraser, "erasing the vault forgets the size too")
         assertTrue("setup?.reduceMotion != true else { return }" in body("private func draw() {"))
         assertTrue("hand(to: target, fade: true)" in body("private func release(speed: Double) {"))
     }

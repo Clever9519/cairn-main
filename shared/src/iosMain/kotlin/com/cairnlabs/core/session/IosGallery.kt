@@ -95,6 +95,12 @@ enum class IosEmpty { NOT_EMPTY, EMPTY_VAULT, IN_ALBUMS, NO_FIT, NO_FAVOURITES, 
 class IosGallery internal constructor(private val host: IosAppHost) {
     private val nav get() = host.nav
 
+    /** The grid's step from the last launch, or -1 for none (build 21). Only the size; nothing about the photos. */
+    val savedGridStep: Int get() = host.savedGridStep ?: -1
+
+    /** Keeps the grid's step for the next launch, after a pinch settles (build 21). */
+    fun keepGridStep(step: Int) = host.keepGridStep(step)
+
     /** True while the SwiftUI layer draws the home: unlocked, no Compose page over it (P33.13: all five tabs). */
     val photosShown: Boolean
         get() = nav.screen == AppScreen.HOME && nav.home.page == Page.HOME

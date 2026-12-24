@@ -22,7 +22,8 @@ struct SavePage: View {
     /// The moving copy of the stack is up, and it is in the middle.
     @State private var covering = false
     @State private var lifted = false
-    @FocusState private var typing: Bool
+    /// The box being typed in: the file's name or the watermark's words.
+    @FocusState private var typing: SaveField?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -77,7 +78,7 @@ struct SavePage: View {
     /// Up as sealing starts; after a failure the stack goes back to its place first.
     private func cover(_ sealing: Bool) {
         if sealing {
-            typing = false
+            typing = nil
             covering = true
         } else if covering {
             if reduceMotion {
@@ -120,11 +121,23 @@ struct SavePage: View {
                 }
             }
             if !photos && !scan.forNote {
+                // Build 20 (Owner: the name did not look editable): a "Name" heading, and a pencil that opens the box.
                 Section {
-                    TextField("Name", text: $name)
-                        .autocorrectionDisabled().writingToolsBehavior(.disabled).submitLabel(.done)
-                        .focused($typing)
-                        .onChange(of: name) { _, now in if filled { scan.rename(text: now) } }
+                    HStack(spacing: 8) {
+                        TextField("Name", text: $name)
+                            .autocorrectionDisabled().writingToolsBehavior(.disabled).submitLabel(.done)
+                            .focused($typing, equals: .name)
+                            .onChange(of: name) { _, now in if filled { scan.rename(text: now) } }
+                        if typing != .name {
+                            Button { typing = .name } label: {
+                                Label("Edit Name", systemImage: "pencil").labelStyle(.iconOnly)
+                                    .font(.body.weight(.medium)).foregroundStyle(Palette.ember)
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
                     Picker("Save To", selection: Binding(get: { scan.folderKey }, set: { scan.chooseFolder(key: $0) })) {
                         ForEach(scan.folders, id: \.key) { Text($0.name).tag($0.key) }
                     }
@@ -133,6 +146,8 @@ struct SavePage: View {
                         folderProblem = nil
                         naming = true
                     }
+                } header: {
+                    Text("Name")
                 } footer: {
                     if scan.folderFailed { Text("The folder couldn't be made. Try again.").foregroundStyle(Palette.rose) }
                 }
@@ -154,7 +169,7 @@ struct SavePage: View {
                     if scan.watermark != nil {
                         TextField("Words", text: $words)
                             .autocorrectionDisabled().writingToolsBehavior(.disabled).submitLabel(.done)
-                            .focused($typing)
+                            .focused($typing, equals: .words)
                             .onChange(of: words) { _, now in
                                 let most = Int(scan.watermarkMost)
                                 if now.count > most { words = String(now.prefix(most)) }
@@ -168,10 +183,19 @@ struct SavePage: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
+        // Build 20 (Owner saved by mistake: the button rose with the keyboard over the name): while typing there is
+        // no Save button; Done on the keyboard closes it and the button comes back at the bottom.
         .safeAreaInset(edge: .bottom) {
-            MainButton(title: "Save to Vault") { scan.save() }.padding(.horizontal, 16).padding(.vertical, 8)
+            if typing == nil {
+                MainButton(title: "Save to Vault") { scan.save() }.padding(.horizontal, 16).padding(.vertical, 8)
+            }
         }
     }
+}
+
+/// The save page's two boxes.
+private enum SaveField: Hashable {
+    case name, words
 }
 
 /// Apple's segmented switch, larger (Owner, build 19: "too small"): the full width of the section, 52 points high, in the

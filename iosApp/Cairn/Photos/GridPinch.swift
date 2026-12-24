@@ -11,12 +11,28 @@ import UIKit.UIGestureRecognizerSubclass
  * given back when they go, at once at a lock or when the page goes. With Reduce Motion there are no layers.
  */
 
-/// The grid's step (2, 3 or 5 across), one for Photos and albums, kept while the app runs and written nowhere.
+/// The grid's step (2, 3 or 5 across), one for Photos and albums. Build 21 (Owner: it went back to 3 at each launch):
+/// the step alone is kept, in its own four-byte file outside the vault (`GridSizeStore`), through the gallery. Nothing
+/// on these screens writes anything else.
 @MainActor
 @Observable
 final class GridSteps {
     static let shared = GridSteps()
     var step: Int = 1
+    @ObservationIgnored private var gallery: IosGallery?
+
+    /// Once, at launch, before the grid is drawn: the step from the last launch, if any.
+    func start(with gallery: IosGallery) {
+        guard self.gallery == nil else { return }
+        self.gallery = gallery
+        let saved = Int(gallery.savedGridStep)
+        if saved >= 0 && saved <= Int(GridZoom.companion.LAST) { step = saved }
+    }
+
+    /// After a pinch or the menu settles on a new step.
+    func keep() {
+        gallery?.keepGridStep(step: Int32(step))
+    }
 }
 
 /// Where the months lie, in the window. Not observed: scrolling redraws nothing.
@@ -35,6 +51,11 @@ struct GridPinchSetup {
 }
 
 /// A pinch that runs beside the scroll view's pan: neither stops the other (SwiftUI owns a representable's delegate).
+///
+/// Build 20 (Owner: smooth when it works, but most pinches did nothing): each tile is a Button with a context menu,
+/// and their press and long press began as soon as a finger touched a tile, which kept the pinch from starting. Most
+/// often on the larger tiles, where both fingers stay on one tile. Now nothing but the drag to select can stop the
+/// pinch or make it wait; once it starts it cancels the tile's press, so letting go opens no photo.
 final class GridPinchRecognizer: UIPinchGestureRecognizer {
     override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool {
         if isScroll(preventedGestureRecognizer) { return false }
@@ -42,8 +63,16 @@ final class GridPinchRecognizer: UIPinchGestureRecognizer {
     }
 
     override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool {
-        if isScroll(preventingGestureRecognizer) { return false }
-        return super.canBePrevented(by: preventingGestureRecognizer)
+        preventingGestureRecognizer is SidewaysPan
+    }
+
+    override func shouldRequireFailure(of otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        false
+    }
+
+    override func shouldBeRequiredToFail(by otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        // The scroll view's pan waits for no pinch; everything else may, as before.
+        isScroll(otherGestureRecognizer) ? false : super.shouldBeRequiredToFail(by: otherGestureRecognizer)
     }
 
     /// Not the drag that selects photos: only one of the two may run.
@@ -57,7 +86,11 @@ struct GridPinchGesture: UIGestureRecognizerRepresentable {
     let enabled: Bool
 
     func makeUIGestureRecognizer(context: Context) -> GridPinchRecognizer {
-        GridPinchRecognizer(target: nil, action: nil)
+        let pinch = GridPinchRecognizer(target: nil, action: nil)
+        // Once the pinch starts, the tile under the fingers gets no tap.
+        pinch.cancelsTouchesInView = true
+        pinch.delaysTouchesBegan = false
+        return pinch
     }
 
     func updateUIGestureRecognizer(_ recognizer: GridPinchRecognizer, context: Context) {
@@ -154,6 +187,13 @@ final class GridPinchController: NSObject {
 
     private var run: GridPinchRun?
     private var pinching = false
+    /// When the last pinch ended: a tile tapped just after it opens nothing.
+    private var endedAt: CFTimeInterval = 0
+
+    /// A pinch is held or still settling, or ended a moment ago.
+    var busy: Bool {
+        pinching || link != nil || CACurrentMediaTime() - endedAt < 0.35
+    }
     /// The pinch's side and height when the fingers took hold.
     private var baseSide: Double = 0
     private var baseY: CGFloat = 0
@@ -221,6 +261,7 @@ final class GridPinchController: NSObject {
     private func release(speed: Double) {
         guard pinching, let now = run else { return }
         pinching = false
+        endedAt = CACurrentMediaTime()
         now.scroll.panGestureRecognizer.isEnabled = true
         let target = Int(now.sums.nearestStep(wanted: now.side, velocity: speed))
         if setup?.reduceMotion == true {
@@ -250,6 +291,7 @@ final class GridPinchController: NSObject {
             let middle = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
             guard let now = prepare(at: middle) else {
                 GridSteps.shared.step = target
+                GridSteps.shared.keep()
                 return
             }
             run = now
@@ -522,6 +564,7 @@ final class GridPinchController: NSObject {
         var still = Transaction()
         still.disablesAnimations = true
         withTransaction(still) { GridSteps.shared.step = target }
+        GridSteps.shared.keep()
         pending = CGFloat(offset)
         let mine: Int = turn
         let height: Double = now.view.restHeight + now.sums.contentHeight(step: Int32(target))

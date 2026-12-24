@@ -26,15 +26,17 @@ struct CameraScreen: View {
         let camera = box.camera
         // `Watched`: SwiftUI kept what this measured part first drew, so every button stayed as it was while the camera
         // was opening until something else changed, such as a tap on Auto (Owner, build 17).
+        // Build 20 (Owner: "if it takes a long time, just switch off the sideways for now"): the app stays upright, so
+        // the camera has one layout. As in Apple's Camera, only the round buttons turn with the phone, and photos and
+        // videos are still saved the way the phone was held (the engine's rotation coordinator reads the phone, not the
+        // screen). A proper sideways layout is for a later update.
         GeometryReader { space in
             Watched(box.watch) {
-                if space.size.width > space.size.height {
-                    sideways(camera, space.size)
-                } else {
-                    upright(camera, space.size)
-                }
+                upright(camera, space.size)
             }
         }
+        .onAppear { PhoneTurn.shared.start() }
+        .onDisappear { PhoneTurn.shared.stop() }
         .background((camera.selfLighting ? Color(Palette.rgb(0xFFF4E0)) : Color.black).ignoresSafeArea())
         // The front camera's flash: the whole screen white while the photo is taken.
         .overlay { if camera.screenFlash { Color.white.ignoresSafeArea() } }
@@ -111,24 +113,6 @@ struct CameraScreen: View {
         .frame(width: size.width, height: size.height, alignment: .top)
     }
 
-    /// The phone held sideways: the preview on the left, everything else in a column beside it.
-    private func sideways(_ camera: IosCamera, _ size: CGSize) -> some View {
-        let width: CGFloat = max(120, min(size.height * 4 / 3, size.width - 268))
-        return HStack(spacing: 12) {
-            finder(camera, CGSize(width: width, height: width * 3 / 4))
-                .frame(maxHeight: .infinity)
-            VStack(spacing: 10) {
-                top(camera)
-                Spacer(minLength: 0)
-                if !camera.recording { modes(camera) }
-                shutterRow(camera)
-                Spacer(minLength: 0)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-        }
-    }
-
     // MARK: - The top bar
 
     private func top(_ camera: IosCamera) -> some View {
@@ -139,6 +123,7 @@ struct CameraScreen: View {
                         RoundGlassButton(name: "Close", symbol: "xmark") {
                             if camera.scan.retaking { camera.scan.cancelRetake() } else { camera.leave() }
                         }
+                        .turnsWithPhone()
                     }
                     Spacer(minLength: 0)
                     if camera.recording {
@@ -161,6 +146,7 @@ struct CameraScreen: View {
                             withAnimation(.snappy(duration: 0.25)) { settings.toggle() }
                         }
                         .disabled(!camera.previewing)
+                        .turnsWithPhone()
                     }
                 }
                 if camera.recording {
@@ -183,6 +169,7 @@ struct CameraScreen: View {
             if let words = camera.nextFlash() { toast = words }
         }
         .tint(camera.flashIndex == 0 ? .white : Palette.amber)
+        .turnsWithPhone()
     }
 
     private func flashSymbol(_ index: Int) -> String {
@@ -344,34 +331,15 @@ struct CameraScreen: View {
 
     // MARK: - The modes and the shutter row
 
+    /// Kept while a lens opens, so the bar does not blink; it takes no touch until there is a picture.
     private func modes(_ camera: IosCamera) -> some View {
-        let labels = camera.modeLabels
-        let chosen = Int(camera.modeIndex)
-        // Close together (Owner, build 19), with Photo exactly over the shutter: it takes its own width, and the two
-        // beside it share the rest equally and lean on it.
-        return HStack(spacing: 0) {
-            ForEach(Array(labels.enumerated()), id: \.offset) { i, label in
-                Button { camera.chooseMode(index: Int32(i)) } label: {
-                    Text(iphoneCase(label)).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
-                        .foregroundStyle(i == chosen ? Palette.onEmber : .white)
-                        .padding(.horizontal, 14).frame(minHeight: 44)
-                        .background { if i == chosen { Capsule().fill(Palette.emberFill).padding(.vertical, 5) } }
-                        .contentShape(.rect)
-                }
-                .accessibilityAddTraits(i == chosen ? .isSelected : [])
-                .frame(maxWidth: i == 1 ? nil : .infinity, alignment: i == 0 ? .trailing : .leading)
-                .layoutPriority(i == 1 ? 1 : 0)
-            }
-            // A note's camera has no Doc Scan: its place is kept, or Photo would leave the middle.
-            if labels.count == 2 { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
-        }
-        .buttonStyle(.plain)
-        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-        .frame(maxWidth: 360)
-        .frame(height: 44)
-        .opacity(camera.previewing ? 1 : 0)
-        .disabled(!camera.previewing || camera.taking)
-        .accessibilityHidden(!camera.previewing)
+        let labels: [String] = camera.modeLabels.map { iphoneCase($0) }
+        let shown: Bool = camera.previewing || camera.opening
+        return ModeBar(labels: labels, chosen: Int(camera.modeIndex)) { i in camera.chooseMode(index: Int32(i)) }
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            .opacity(shown ? 1 : 0)
+            .disabled(!camera.previewing || camera.taking)
+            .accessibilityHidden(!shown)
     }
 
     private func shutterRow(_ camera: IosCamera) -> some View {
@@ -384,7 +352,7 @@ struct CameraScreen: View {
                 } else if camera.scanning {
                     PageStack(box: box)
                 } else {
-                    corner(camera)
+                    corner(camera).turnsWithPhone()
                 }
             }
             .frame(width: 76, alignment: .leading)
@@ -408,6 +376,7 @@ struct CameraScreen: View {
                 } else if camera.switchOffered {
                     RoundGlassButton(name: "Switch Camera", symbol: "arrow.triangle.2.circlepath") { camera.switchLens() }
                         .disabled(!camera.switchEnabled)
+                        .turnsWithPhone()
                 } else {
                     Color.clear.frame(width: 52, height: 52)
                 }
@@ -534,4 +503,115 @@ private struct AutoRing: View {
             .frame(width: 72, height: 72)
             .accessibilityHidden(true)
     }
+}
+
+/// Video, Photo and Doc Scan on one glass bar, as the scan editor's tools are (Owner, 2026-12-24): the chosen one in
+/// Ember on a light patch that slides. Three places of one width, so Photo stays exactly over the shutter (build 19). A
+/// note's camera has no Doc Scan: its place stays empty and the glass ends before it.
+private struct ModeBar: View {
+    let labels: [String]
+    let chosen: Int
+    let choose: (Int) -> Void
+
+    @ScaledMetric(relativeTo: .subheadline) private var place: CGFloat = 90
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var space
+
+    private let rim: CGFloat = 4
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(labels.enumerated()), id: \.offset) { i, label in
+                Button { choose(i) } label: { words(label, i == chosen) }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(i == chosen ? .isSelected : [])
+            }
+            if labels.count == 2 { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
+        }
+        .padding(.horizontal, rim)
+        .frame(maxWidth: place * 3 + rim * 2)
+        .frame(height: 44)
+        .background { glass.allowsHitTesting(false) }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: chosen)
+    }
+
+    private var glass: some View {
+        GeometryReader { room in
+            let third: CGFloat = max(0, room.size.width - rim * 2) / 3
+            let wide: CGFloat = labels.count == 2 ? third * 2 + rim * 2 : room.size.width
+            Color.clear
+                .frame(width: wide, height: room.size.height)
+                .glassEffect(.regular, in: Capsule())
+        }
+    }
+
+    private func words(_ label: String, _ on: Bool) -> some View {
+        Text(label)
+            .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+            .foregroundStyle(on ? Palette.emberFill : Color.white)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background {
+                if on {
+                    Capsule().fill(Color.white.opacity(0.16))
+                        .padding(.vertical, rim)
+                        .matchedGeometryEffect(id: "mode", in: space)
+                }
+            }
+            .contentShape(.rect)
+    }
+}
+
+/// Which way the phone is held, for the camera's round buttons (Apple's Camera turns only those). Upside down and flat
+/// keep the last way. Read from the phone's own sensor notices while the camera is open.
+@MainActor
+@Observable
+final class PhoneTurn {
+    static let shared = PhoneTurn()
+    /// Degrees to turn a button by, so it reads upright to the person holding the phone.
+    private(set) var angle: Double = 0
+    @ObservationIgnored private var watcher: NSObjectProtocol?
+
+    func start() {
+        guard watcher == nil else { return }
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        read()
+        watcher = NotificationCenter.default.addObserver(
+            forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { PhoneTurn.shared.read() }
+        }
+    }
+
+    func stop() {
+        guard let watcher else { return }
+        NotificationCenter.default.removeObserver(watcher)
+        self.watcher = nil
+        UIDevice.current.endGeneratingDeviceOrientationNotifications()
+        angle = 0
+    }
+
+    private func read() {
+        switch UIDevice.current.orientation {
+        case .portrait: angle = 0
+        case .landscapeLeft: angle = 90
+        case .landscapeRight: angle = -90
+        default: break
+        }
+    }
+}
+
+private struct TurnsWithPhone: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .rotationEffect(.degrees(PhoneTurn.shared.angle))
+            .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: PhoneTurn.shared.angle)
+    }
+}
+
+extension View {
+    /// Turns with the phone while the screen stays upright, as Apple's Camera does with its round buttons.
+    func turnsWithPhone() -> some View { modifier(TurnsWithPhone()) }
 }

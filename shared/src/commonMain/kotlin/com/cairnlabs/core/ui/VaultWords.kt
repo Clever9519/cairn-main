@@ -257,6 +257,7 @@ object VaultWords {
     val EMAIL_US = iphoneCase(HelpText.EMAIL)
     const val EMAIL_US_DETAIL = HelpText.EMAIL_DETAIL
     const val PRIVACY_POLICY = IphonePrivacyPolicyText.TITLE
+    const val LICENCES = IphoneLicencesText.TITLE
     const val VERSION = HelpText.VERSION
     const val POLICY_NOTE = "The policy opens inside the app. No web page is opened."
 

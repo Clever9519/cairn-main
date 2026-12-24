@@ -132,7 +132,7 @@ class IosCameraSourceTest {
     /** Owner, builds 18 and 19: the buttons and the picture stand at one place in every mode, never behind the shutter. */
     @Test
     fun thePictureAndTheButtonsStandStillInEveryMode() {
-        val layout = screens.getValue("CameraScreen.swift").substringAfter("private func upright(").substringBefore("private func sideways(")
+        val layout = screens.getValue("CameraScreen.swift").substringAfter("private func upright(").substringBefore("private func top(")
         assertTrue("size.height - bar - bottom" in layout)
         for (mode in listOf("camera.video", "camera.aspect", "camera.kept")) assertFalse(mode in layout, mode)
         assertEquals(1, Regex("camera\\.scanning").findAll(layout).count(), "only the note under the shutter")
@@ -142,9 +142,10 @@ class IosCameraSourceTest {
     /** Build 19: the modes stand close together with Photo over the shutter, and the save page's switches are large. */
     @Test
     fun theModesAreCloseAndTheSaveSwitchesAreLarge() {
-        val modes = screens.getValue("CameraScreen.swift").substringAfter("private func modes(").substringBefore("private func shutterRow(")
-        assertTrue(".frame(maxWidth: i == 1 ? nil : .infinity, alignment: i == 0 ? .trailing : .leading)" in modes)
-        assertTrue(".layoutPriority(i == 1 ? 1 : 0)" in modes)
+        val bar = screens.getValue("CameraScreen.swift").substringAfter("private struct ModeBar")
+        assertTrue(".frame(maxWidth: .infinity, minHeight: 44)" in bar, "one width each: Photo is in the middle")
+        assertTrue("if labels.count == 2 { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }" in bar, "also in a note's camera")
+        assertTrue(".glassEffect(.regular, in: Capsule())" in bar && "reduceMotion ? nil" in bar && ".isSelected" in bar)
         assertEquals(2, Regex("WideChoice\\(options:").findAll(part("SavePage")).count())
         assertFalse(".segmented" in part("SavePage"))
         assertTrue("minHeight: 44" in part("WideChoice") && ".isSelected" in part("WideChoice"))

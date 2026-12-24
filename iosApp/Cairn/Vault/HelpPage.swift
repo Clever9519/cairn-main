@@ -11,6 +11,7 @@ struct HelpPage: View {
     let gallery: IosGallery
     let box: SessionBox<IosVaultTab>
     @State private var reading = false
+    @State private var licences = false
 
     private var help: IosHelp { box.session.help }
 
@@ -24,6 +25,10 @@ struct HelpPage: View {
                 Button { reading = true } label: {
                     HelpRow(title: V.PRIVACY_POLICY, line: nil, symbol: "doc.text")
                 }
+                // Build 21: the notices the scanner's model, its training data and libsodium ask to be shown with the app.
+                Button { licences = true } label: {
+                    HelpRow(title: V.LICENCES, line: nil, symbol: "checkmark.seal")
+                }
                 LabeledContent(V.VERSION, value: help.version)
             } footer: {
                 Text(V.POLICY_NOTE)
@@ -32,7 +37,8 @@ struct HelpPage: View {
         }
         .modifier(VaultPageBars(title: V.HELP, gallery: gallery))
         .modifier(SaidOnce(text: help.note) { help.dismissNote() })
-        .sheet(isPresented: $reading) { PolicySheet(date: help.policyDate, sections: help.policy) }
+        .sheet(isPresented: $reading) { PolicySheet(title: V.PRIVACY_POLICY, date: help.policyDate, sections: help.policy) }
+        .sheet(isPresented: $licences) { PolicySheet(title: V.LICENCES, date: nil, sections: help.licences) }
     }
 }
 
@@ -57,9 +63,10 @@ private struct HelpRow: View {
     }
 }
 
-/// The iPhone app's own policy: the date, then each heading with its paragraphs. Plain text, no link.
+/// The iPhone app's own policy, or the licences: the date if any, then each heading with its paragraphs. Plain text, no link.
 private struct PolicySheet: View {
-    let date: String
+    let title: String
+    let date: String?
     let sections: [IphonePrivacyPolicyText.Section]
 
     @Environment(\.dismiss) private var dismiss
@@ -68,7 +75,9 @@ private struct PolicySheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    Text(date).font(.subheadline).foregroundStyle(Palette.muted)
+                    if let date {
+                        Text(date).font(.subheadline).foregroundStyle(Palette.muted)
+                    }
                     ForEach(Array(sections.enumerated()), id: \.offset) { _, section in
                         PolicyPart(heading: section.heading, paragraphs: section.paragraphs)
                     }
@@ -76,7 +85,7 @@ private struct PolicySheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(20)
             }
-            .navigationTitle(V.PRIVACY_POLICY)
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(V.DONE) { dismiss() } } }
         }

@@ -60,6 +60,7 @@ class VaultEraser(
         UnlockKindStore(fs).delete()
         AppSettingsStore(fs).delete()
         com.cairnlabs.core.settings.CameraSettingsStore(fs).delete()
+        com.cairnlabs.core.settings.GridSizeStore(fs).delete()
         fs.syncDirectory(ROOT)
         fs.delete(PENDING)
         fs.syncDirectory(ROOT)

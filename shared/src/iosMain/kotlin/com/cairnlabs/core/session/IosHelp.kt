@@ -48,4 +48,7 @@ class IosHelp internal constructor(private val host: IosAppHost, private val isO
     val policyDate: String get() = IphonePrivacyPolicyText.EFFECTIVE
 
     val policy: List<IphonePrivacyPolicyText.Section> get() = IphonePrivacyPolicyText.sections(coversRecording = COVER_WHILE_RECORDING)
+
+    /** Build 21: the open-source notices, read in the same sheet as the policy. */
+    val licences: List<IphonePrivacyPolicyText.Section> get() = com.cairnlabs.core.ui.IphoneLicencesText.sections
 }

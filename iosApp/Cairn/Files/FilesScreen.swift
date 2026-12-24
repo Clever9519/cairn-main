@@ -100,12 +100,14 @@ private struct FilesScreen: View {
     @State private var searching = false
     @State private var selecting = false
     @State private var askDeleteFolder = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let _ = watch.tick
+        let filtered: String? = selecting ? nil : filesFilterWords(tab)
         List {
+            if let filtered { filterLine(filtered) }
             AddingCard(adding: tab.adding, watch: watch).listRowSeparator(.hidden)
-            if tab.total > 0 && !selecting { chips.listRowSeparator(.hidden) }
             if !inFolder && !selecting && tab.showFolders {
                 Section(T.FOLDERS) {
                     ForEach(tab.folders, id: \.key) { folder in
@@ -123,6 +125,9 @@ private struct FilesScreen: View {
             Color.clear.frame(height: 90).listRowSeparator(.hidden).accessibilityHidden(true)
         }
         .listStyle(.plain)
+        // So the line under the title is only as tall as its words.
+        .environment(\.defaultMinListRowHeight, 1)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: filtered)
         .scrollDismissesKeyboard(.immediately)
         .navigationTitle(selecting ? W.selected(count: tab.selectedCount) : (inFolder ? tab.folderName : T.FILES))
         .navigationBarTitleDisplayMode(selecting ? .inline : .large)
@@ -157,18 +162,13 @@ private struct FilesScreen: View {
         .onChange(of: changes) { _, _ in selecting = false }
     }
 
-    private var chips: some View {
-        // Read out here, so the row is drawn again when another one is chosen.
-        let chosen = Int(tab.chipIndex)
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(Array(tab.chipLabels.enumerated()), id: \.offset) { i, label in
-                    Chip(label: label, on: chosen == i) { tab.selectChip(index: Int32(i)) }
-                }
-                Chip(label: W.SHOW_FAVOURITES, on: tab.favouritesOnly) { tab.setFavouritesOnly(on: !tab.favouritesOnly) }
-            }
-            .padding(.vertical, 2)
-        }
+    private func filterLine(_ words: String) -> some View {
+        Text(words)
+            .font(.subheadline)
+            .foregroundStyle(Palette.muted)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 4, trailing: 20))
+            .transition(.opacity)
     }
 
     @ViewBuilder
@@ -303,6 +303,7 @@ private struct FilesScreen: View {
         } else {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { searching = true } label: { Label(W.SEARCH, systemImage: "magnifyingglass") }
+                FilterMenu(tab: tab, watch: watch)
                 Menu { moreMenu } label: { Label(W.MORE, systemImage: "ellipsis") }
             }
             ToolbarItem(placement: .topBarTrailing) { LockButton(gallery: gallery) }
@@ -338,6 +339,47 @@ private struct FilesScreen: View {
 
     private func newFolder(_ name: String) {
         prompt = NamePrompt(title: T.NEW_FOLDER, placeholder: T.FOLDER_NAME, start: name, button: W.CREATE) { tab.createFolder(name: $0, keys: []) }
+    }
+}
+
+/// What the list is narrowed to, in words ("PDFs only"), or nil. The kind and Favourites can both be on.
+@MainActor
+private func filesFilterWords(_ tab: IosFilesTab) -> String? {
+    let chosen = Int(tab.chipIndex)
+    let labels: [String] = tab.chipLabels
+    let kind: String? = chosen > 0 && chosen < labels.count ? labels[chosen] : nil
+    let favourites: Bool = tab.favouritesOnly
+    if let kind { return favourites ? "\(kind), favourites only" : "\(kind) only" }
+    return favourites ? "Favourites only" : nil
+}
+
+/// The filter button at the top (P33.24): the kinds with a tick, then Favourites Only. Orange while one is on. It reads
+/// Kotlin itself, since a toolbar does not follow its page.
+private struct FilterMenu: View {
+    let tab: IosFilesTab
+    let watch: KotlinWatch
+
+    var body: some View {
+        let _ = watch.tick
+        let chosen = Int(tab.chipIndex)
+        let labels: [String] = tab.chipLabels
+        let favourites: Bool = tab.favouritesOnly
+        let words: String? = filesFilterWords(tab)
+        if tab.total > 0 || words != nil {
+            Menu {
+                Picker("Kind", selection: Binding(get: { chosen }, set: { tab.selectChip(index: Int32($0)) })) {
+                    ForEach(Array(labels.enumerated()), id: \.offset) { i, label in Text(label).tag(i) }
+                }
+                .pickerStyle(.inline)
+                Divider()
+                Toggle("Favourites Only", isOn: Binding(get: { favourites }, set: { tab.setFavouritesOnly(on: $0) }))
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .foregroundStyle(words == nil ? Color.primary : Palette.ember)
+            }
+            .accessibilityLabel("Filter")
+            .accessibilityValue(words ?? "Off")
+        }
     }
 }
 

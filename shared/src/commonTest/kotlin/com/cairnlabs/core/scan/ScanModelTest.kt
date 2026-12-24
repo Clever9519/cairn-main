@@ -283,7 +283,10 @@ class ScanModelTest {
         m.shoot()
         m.showView(ScanView.RESULT)
         m.requestPreview()
-        m.requestPreview() // the second request replaces the first
+        platform.whileRendering = {
+            platform.whileRendering = {}
+            m.requestPreview() // the second request replaces the first, which is being drawn
+        }
         runWork()
         assertEquals(2, platform.rendered.size)
         assertTrue(platform.rendered[0].wiped, "the stale answer is wiped, not shown")
@@ -291,6 +294,19 @@ class ScanModelTest {
         m.showView(ScanView.CORNERS)
         assertNull(m.preview)
         assertTrue(platform.rendered[1].wiped)
+    }
+
+    /** P33.23 (Owner, build 19: a look took 1 to 2 s): a quick second choice does not wait behind the first. */
+    @Test
+    fun aPreviewAskedForAgainBeforeItsTurnIsNotDrawn() {
+        val m = model()
+        m.shoot()
+        m.showView(ScanView.RESULT)
+        repeat(3) { m.requestPreview() }
+        runWork()
+        assertEquals(1, platform.rendered.size)
+        assertEquals(m.preview, platform.rendered.single())
+        assertFalse(m.previewing)
     }
 
     @Test

@@ -4,7 +4,6 @@ import com.cairnlabs.core.gallery.GalleryModel
 import com.cairnlabs.core.ui.ALL_SET
 import com.cairnlabs.core.ui.GET_STARTED
 import com.cairnlabs.core.ui.GUIDE_ALL_SET_MS
-import com.cairnlabs.core.ui.GUIDE_PEEK_MS
 import com.cairnlabs.core.ui.GUIDE_TICK_MS
 import com.cairnlabs.core.ui.goLabel
 import com.cairnlabs.core.ui.guideCount
@@ -18,16 +17,26 @@ internal object IphoneGuideWords {
     val TITLE = iphoneCase(GET_STARTED)
 
     fun line(task: GuideTask): String = when (task) {
+        GuideTask.WORDS -> "12 words that reset a forgotten PIN and open a backup."
         GuideTask.PHOTO -> "The vault camera never saves to Photos."
+        GuideTask.SCAN -> "An ID or a bill, saved so only you can open it."
         // Only a folder until P33.14b.
-        GuideTask.BACKUP -> "An encrypted copy to a folder you choose, so losing your iPhone doesn't lose your vault."
-        else -> task.about
+        GuideTask.BACKUP -> "An encrypted copy to a folder you choose."
+        GuideTask.SHORTCUTS -> task.about
+    }
+
+    /** The SF Symbol beside the next step. */
+    fun symbol(task: GuideTask): String = when (task) {
+        GuideTask.WORDS -> "key.horizontal"
+        GuideTask.PHOTO, GuideTask.SHORTCUTS -> "camera"
+        GuideTask.SCAN -> "doc.viewfinder"
+        GuideTask.BACKUP -> "externaldrive"
     }
 
     fun button(task: GuideTask): String = iphoneCase(goLabel(task))
 
-    const val EXPANDED = "Expanded"
-    const val COLLAPSED = "Collapsed"
+    /** What VoiceOver says the top line does. */
+    const val SHOWS_ALL = "Shows all steps"
     const val DONE = "Done"
     const val NOT_DONE = "Not done"
     const val ALL_SET_TITLE = ALL_SET
@@ -35,9 +44,9 @@ internal object IphoneGuideWords {
 }
 
 /**
- * P33.22: what Get Started does by itself, for a card another toolkit draws (iPhone), exactly as Android's
- * `EmberGetStartedCard`: it opens once for a moment and folds unless it was touched; when the last task is done, the open
- * list shows its tick first, then "You're all set", and then it is gone for good, also if the owner leaves early.
+ * P33.24: Get Started for a card another toolkit draws (iPhone). The card shows the next step only and never opens by
+ * itself; [open] is the sheet with all of them. When the last task is done, the card shows its full bars first, then
+ * "You're all set", and then it is gone for good, also if the owner leaves early.
  *
  * The owner sees it only between [appeared] and [left]; nothing happens unseen. Main thread.
  */
@@ -49,9 +58,6 @@ internal class GuideCard(
 ) {
     private var front = false
 
-    /** Folds the list that opened by itself. */
-    private var peek: (() -> Unit)? = null
-
     /** The next step of the end: the cat after the last tick, or the card's going. */
     private var ending: (() -> Unit)? = null
 
@@ -61,33 +67,29 @@ internal class GuideCard(
     val ticked: Set<GuideTask> get() = guideTicks(guide.state, gallery.guideHolds, guide.tasks)
     val allDone: Boolean get() = ticked.size == guide.tasks.size
 
-    val visible: Boolean get() = !guide.state.finished || gallery.guideAllSet
-    val open: Boolean get() = gallery.guideOpen && !allSet
-    val about: GuideTask? get() = gallery.guideAbout
+    /** The first task not done; null once all are. */
+    val next: GuideTask? get() = ticked.let { done -> guide.tasks.firstOrNull { it !in done } }
 
-    /** "You're all set" stands in the card's place: at once if the list is folded. */
-    val allSet: Boolean get() = gallery.guideAllSet || (allDone && !guide.state.finished && !gallery.guideOpen)
+    val visible: Boolean get() = !guide.state.finished || gallery.guideAllSet
+
+    /** The sheet with all the steps is open. */
+    val open: Boolean get() = gallery.guideOpen && !allSet
+
+    /** "You're all set" stands in the card's place. */
+    val allSet: Boolean get() = gallery.guideAllSet
     val countText: String get() = guideCount(ticked.size, guide.tasks.size)
 
     fun appeared() {
         if (front) return
         front = true
-        if (!allDone && !guide.state.finished && !guide.state.openedOnce) {
-            guide.openedOnce()
-            gallery.startGuidePeek()
-            peek = schedule(GUIDE_PEEK_MS) {
-                peek = null
-                gallery.endGuidePeek()
-            }
-        }
         check()
     }
 
-    /** Another tab, a page, the camera, a lock, or scrolled out of view. */
+    /** Another tab, a page, the camera, a lock, or scrolled out of view: the sheet goes too. */
     fun left() {
         if (!front) return
         front = false
-        endPeek()
+        gallery.guideOpen = false
         ending?.invoke()
         ending = null
         if (seen) over()
@@ -96,22 +98,16 @@ internal class GuideCard(
     /** Something it shows may have changed: the last task may be done. */
     fun check() {
         if (!front || !allDone || guide.state.finished || ending != null || seen) return
-        if (gallery.guideOpen) ending = schedule(GUIDE_TICK_MS, ::showAllSet) else showAllSet()
+        ending = schedule(GUIDE_TICK_MS, ::showAllSet)
     }
 
-    fun toggle() {
+    fun openSheet() {
         if (allSet) return
-        gallery.touchGuide()
-        gallery.guideOpen = !gallery.guideOpen
-        check()
+        gallery.guideOpen = true
     }
 
-    /** A tap on a task: its line, or none if it shows. Reading it ticks it, as on Android. */
-    fun read(task: GuideTask) {
-        if (task !in guide.tasks || allSet) return
-        gallery.touchGuide()
-        gallery.guideAbout = task.takeIf { gallery.guideAbout != task }
-        guide.tick(task)
+    fun closeSheet() {
+        gallery.guideOpen = false
         check()
     }
 
@@ -122,15 +118,7 @@ internal class GuideCard(
         open(task)
     }
 
-    private fun endPeek() {
-        val running = peek ?: return
-        running()
-        peek = null
-        gallery.endGuidePeek()
-    }
-
     private fun showAllSet() {
-        endPeek()
         // Noted as it is shown, so a lock in the middle does not bring it back.
         seen = true
         gallery.guideAllSetShown()

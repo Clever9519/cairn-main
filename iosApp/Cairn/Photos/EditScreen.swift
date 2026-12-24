@@ -4,8 +4,9 @@ import UIKit
 
 /*
  * P33.10b: Edit (board "edit"), crop and turn, drawn in SwiftUI over the shared `PhotoEditModel` (Owner's pick,
- * 2026-12-22). Full screen and dark: Cancel, "Edit" and Save on top; the photo with its crop frame (corners to resize,
- * inside to move, the outside dimmed); Rotate, the shapes (Free, Square, 4:3, 16:9) and Reset below. Save asks "Save as
+ * 2026-12-22). Full screen and dark: Cancel, "Edit" and Save on top; the photo with its crop frame (corner brackets to
+ * resize, inside to move, thirds lines, the outside dimmed); one glass bar below (P33.24): Rotate, the shape (Free,
+ * Square, 4:3, 16:9) and Reset. Save asks "Save as
  * a Copy" (the original stays) or "Replace Original" (asked again: the original moves to Recently Deleted for 30 days).
  * The new photo is a fresh JPEG with no location or camera details. Cancel with changes asks to discard them.
  */
@@ -124,27 +125,46 @@ struct EditScreen: View {
     }
 
     private func bottomBar(_ editor: IosEditor) -> some View {
-        VStack(spacing: 14) {
-            Picker(W.EDIT, selection: Binding(get: { Int(editor.aspectIndex) }, set: { editor.selectAspect(index: Int32($0)) })) {
-                Text(W.ASPECT_FREE).tag(0)
-                Text(W.ASPECT_SQUARE).tag(1)
-                Text(W.ASPECT_FOUR_THREE).tag(2)
-                Text(W.ASPECT_SIXTEEN_NINE).tag(3)
+        HStack(spacing: 2) {
+            Button { editor.rotateRight() } label: {
+                BarLabel(name: W.ROTATE, symbol: "rotate.right", color: Color.white)
             }
-            .pickerStyle(.segmented)
-            .disabled(editor.busy)
-            HStack {
-                Button(W.ROTATE, systemImage: "rotate.right") { editor.rotateRight() }
-                    .buttonStyle(.glass)
-                Spacer()
-                Button(W.RESET) { editor.reset() }
-                    .buttonStyle(.glass)
-                    .disabled(!editor.changed)
-            }
-            .disabled(editor.busy)
+            .buttonStyle(.plain)
+            shapeMenu(editor)
+            resetButton(editor)
         }
+        .modifier(GlassBar())
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .disabled(editor.busy)
         .padding(.horizontal, 20)
         .padding(.bottom, 16)
+    }
+
+    private func shapeMenu(_ editor: IosEditor) -> some View {
+        let shapes: [String] = [W.ASPECT_FREE, W.ASPECT_SQUARE, W.ASPECT_FOUR_THREE, W.ASPECT_SIXTEEN_NINE]
+        let chosen = Int(editor.aspectIndex)
+        let name: String = chosen >= 0 && chosen < shapes.count ? shapes[chosen] : W.ASPECT_FREE
+        return Menu {
+            Picker("Shape", selection: Binding(get: { chosen }, set: { editor.selectAspect(index: Int32($0)) })) {
+                ForEach(Array(shapes.enumerated()), id: \.offset) { i, shape in Text(shape).tag(i) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            BarLabel(name: name, symbol: "crop", color: Palette.emberFill)
+                .background(Color.white.opacity(0.16), in: Capsule())
+        }
+        .tint(.white)
+        .accessibilityLabel("Shape")
+        .accessibilityValue(name)
+    }
+
+    private func resetButton(_ editor: IosEditor) -> some View {
+        let changed: Bool = editor.changed
+        return Button { editor.reset() } label: {
+            BarLabel(name: W.RESET, symbol: "arrow.uturn.backward", color: changed ? Color.white : Color.white.opacity(0.35))
+        }
+        .buttonStyle(.plain)
+        .disabled(!changed)
     }
 }
 
@@ -157,6 +177,9 @@ private struct CropArea: View {
 
     @State private var grabbed: Int32?
     @State private var last: CGSize = .zero
+    /// The turn the picture has come to rest at; while it differs from the model's, the quarter turn is still to play.
+    @State private var settled: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let _ = watch.tick
@@ -167,6 +190,10 @@ private struct CropArea: View {
             width: (editor.cropRight - editor.cropLeft) * shown.width,
             height: (editor.cropBottom - editor.cropTop) * shown.height
         )
+        // The first frame after a turn is drawn as the old one, then it moves to the new: nothing jumps.
+        let behind: Int = quarter(from: turn, to: settled ?? turn)
+        let angle: Double = reduceMotion ? 0 : Double(behind)
+        let zoom: CGFloat = reduceMotion || behind % 180 == 0 ? 1 : turnZoom(shown)
         ZStack(alignment: .topLeading) {
             Image(uiImage: image)
                 .resizable()
@@ -182,20 +209,21 @@ private struct CropArea: View {
             }
             .fill(Color.black.opacity(0.55), style: FillStyle(eoFill: true))
             .allowsHitTesting(false)
+            CropThirds(crop: crop)
+                .stroke(Color.white.opacity(grabbed == nil ? 0.35 : 0.75), lineWidth: 1)
+                .animation(.easeOut(duration: 0.2), value: grabbed == nil)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             Rectangle()
-                .strokeBorder(.white, lineWidth: 1.5)
+                .strokeBorder(.white, lineWidth: 1)
                 .frame(width: crop.width, height: crop.height)
                 .offset(x: crop.minX, y: crop.minY)
                 .allowsHitTesting(false)
                 .accessibilityLabel("Crop frame")
-            ForEach(0..<4, id: \.self) { corner in
-                let point = cornerPoint(corner, crop)
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(.white)
-                    .frame(width: 22, height: 22)
-                    .offset(x: point.x - 11, y: point.y - 11)
-                    .allowsHitTesting(false)
-            }
+            CropBrackets(crop: crop)
+                .stroke(Color.white, lineWidth: 3)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
         .frame(width: shown.width, height: shown.height)
         .contentShape(Rectangle())
@@ -216,7 +244,26 @@ private struct CropArea: View {
                     last = .zero
                 }
         )
+        .rotationEffect(.degrees(angle))
+        .scaleEffect(zoom)
+        .opacity(reduceMotion && behind != 0 ? 0 : 1)
         .frame(width: space.width, height: space.height)
+        .onAppear { settled = turn }
+        .onChange(of: turn) { _, now in
+            withAnimation(.easeInOut(duration: 0.3)) { settled = now }
+        }
+    }
+
+    /// The short way from one quarter turn to another, in degrees: -90, 0, 90 or 180.
+    private func quarter(from: Int, to: Int) -> Int {
+        let way = ((to - from) % 360 + 360) % 360
+        return way == 270 ? -90 : way
+    }
+
+    /// How large the turned picture was before a quarter turn, against how large it is now.
+    private func turnZoom(_ shown: CGSize) -> CGFloat {
+        let before = fit(CGSize(width: editor.shownHeight, height: editor.shownWidth), in: space)
+        return shown.height > 0 ? before.width / shown.height : 1
     }
 
     /// The largest size of [size]'s shape that fits [space].
@@ -238,6 +285,7 @@ private struct CropArea: View {
 
     /// The corner within reach of [point] (0 to 3), else 4 inside the frame (move it), else nothing.
     private func handle(at point: CGPoint, _ crop: CGRect) -> Int32? {
+        // 32 pt round each corner: a 64 pt touch area.
         let reach: CGFloat = 32
         var best: (Int, CGFloat)?
         for corner in 0..<4 {
@@ -247,5 +295,46 @@ private struct CropArea: View {
         }
         if let best { return Int32(best.0) }
         return crop.contains(point) ? 4 : nil
+    }
+}
+
+/// Two lines each way that cut the frame in thirds.
+private struct CropThirds: Shape {
+    let crop: CGRect
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        for third in 1...2 {
+            let part = CGFloat(third) / 3
+            let x: CGFloat = crop.minX + crop.width * part
+            let y: CGFloat = crop.minY + crop.height * part
+            path.move(to: CGPoint(x: x, y: crop.minY))
+            path.addLine(to: CGPoint(x: x, y: crop.maxY))
+            path.move(to: CGPoint(x: crop.minX, y: y))
+            path.addLine(to: CGPoint(x: crop.maxX, y: y))
+        }
+        return path
+    }
+}
+
+/// The white L at each corner of the frame, just outside its thin border.
+private struct CropBrackets: Shape {
+    let crop: CGRect
+
+    func path(in rect: CGRect) -> Path {
+        let out = crop.insetBy(dx: -1.5, dy: -1.5)
+        let long: CGFloat = min(22, min(out.width, out.height) / 2)
+        var path = Path()
+        corner(&path, CGPoint(x: out.minX, y: out.minY), long, long)
+        corner(&path, CGPoint(x: out.maxX, y: out.minY), -long, long)
+        corner(&path, CGPoint(x: out.minX, y: out.maxY), long, -long)
+        corner(&path, CGPoint(x: out.maxX, y: out.maxY), -long, -long)
+        return path
+    }
+
+    private func corner(_ path: inout Path, _ at: CGPoint, _ dx: CGFloat, _ dy: CGFloat) {
+        path.move(to: CGPoint(x: at.x + dx, y: at.y))
+        path.addLine(to: at)
+        path.addLine(to: CGPoint(x: at.x, y: at.y + dy))
     }
 }

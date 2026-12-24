@@ -23,6 +23,12 @@ class CameraScanModeTest {
         var zoomSet: Float? = null
         override fun setZoom(ratio: Float) { zoomSet = ratio }
 
+        /** P33.23: the shape photos are taken in, and whether the camera rests under the scanner's pages. */
+        var shape = PhotoRatio.FOUR_THREE
+        var resting = false
+        override fun setRatio(ratio: PhotoRatio) { shape = ratio }
+        override fun setCovered(covered: Boolean) { resting = covered }
+
         /** P34.3: the frame listener the model set, and each focus on the page before a shot. */
         var frames: ((ScanFrame) -> Unit)? = null
         val focuses = mutableListOf<Pair<Float, Float>>()
@@ -400,5 +406,91 @@ class CameraScanModeTest {
         assertEquals(listOf("required"), sounds)
         assertTrue(e.focuses.isEmpty(), "Photo takes the shot at once")
         assertEquals(1, e.shots.size)
+    }
+
+    // ---- P33.23: Photo's settings stay in Photo (Owner, build 19) ----
+
+    @Test
+    fun theSelfTimerDoesNotDelayAPage() {
+        val scan = FakeScan()
+        val waits = mutableListOf<Long>()
+        val m = CameraModel(
+            permission,
+            hasLens = { true },
+            newEngine = { _, events -> FakeEngine(events).also { engines += it } },
+            schedule = { ms, _ -> waits += ms; {} },
+            scan = scan,
+            choices = CameraChoices(timer = SelfTimer.TEN),
+        )
+        m.start()
+        opened()
+        m.selectScan()
+        m.shutter()
+        assertNull(m.countdown)
+        assertEquals(1, engines.last().shots.size, "taken at the press")
+        engines.last().shots.removeFirst()(ByteArray(4))
+        m.selectMode(CaptureMode.PHOTO)
+        m.shutter()
+        assertEquals(10, m.countdown, "Photo still counts down")
+        assertEquals(listOf(1000L), waits)
+    }
+
+    @Test
+    fun aPageIsAlwaysTheWholePictureAndPhotoGetsItsShapeBack() {
+        val m = model(FakeScan(), CameraChoices(ratio = PhotoRatio.SIXTEEN_NINE))
+        opened()
+        assertEquals(PhotoRatio.SIXTEEN_NINE, engines.last().shape)
+        m.selectScan()
+        assertEquals(PhotoRatio.FOUR_THREE, engines.last().shape)
+        assertEquals(PhotoRatio.SIXTEEN_NINE, m.ratio, "the choice itself is kept")
+        m.selectMode(CaptureMode.PHOTO)
+        assertEquals(PhotoRatio.SIXTEEN_NINE, engines.last().shape)
+        // From the front camera, Doc scan opens the back one, already in its own shape.
+        m.switchLens()
+        opened()
+        m.selectScan()
+        assertEquals(PhotoRatio.FOUR_THREE, engines.last().shape)
+        opened()
+        m.selectMode(CaptureMode.VIDEO)
+        assertEquals(PhotoRatio.SIXTEEN_NINE, engines.last().shape)
+    }
+
+    @Test
+    fun theLevelAndTheSelfLightStayInPhoto() {
+        var sensors = 0
+        val m = CameraModel(
+            permission,
+            // No back camera: Doc scan keeps the front one, where the self light would show.
+            hasLens = { it == Lens.FRONT },
+            newEngine = { _, events -> FakeEngine(events).also { engines += it } },
+            gravity = { sensors++; { sensors-- } },
+            scan = FakeScan(),
+            choices = CameraChoices(level = true, selfLight = true),
+        )
+        m.start()
+        opened()
+        assertEquals(1, sensors)
+        assertTrue(m.selfLighting)
+        m.selectScan()
+        assertEquals(0, sensors)
+        assertFalse(m.selfLighting)
+        m.selectMode(CaptureMode.PHOTO)
+        assertEquals(1, sensors)
+        assertTrue(m.selfLighting)
+        m.release()
+        assertEquals(0, sensors)
+    }
+
+    @Test
+    fun theCameraRestsUnderTheScannersPagesButNotBeforeTheShotHasArrived() {
+        val m = model(FakeScan())
+        m.selectScan()
+        m.shutter()
+        m.cover(true)
+        assertFalse(engines.last().resting, "a photo is on its way")
+        engines.last().shots.removeFirst()(ByteArray(4))
+        assertTrue(engines.last().resting)
+        m.cover(false)
+        assertFalse(engines.last().resting)
     }
 }

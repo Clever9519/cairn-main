@@ -68,6 +68,7 @@ import platform.AVFoundation.AVMediaTypeAudio
 import platform.AVFoundation.AVMediaTypeVideo
 import platform.AVFoundation.AVVideoCodecKey
 import platform.AVFoundation.AVVideoCodecTypeJPEG
+import platform.AVFoundation.adjustingExposure
 import platform.AVFoundation.adjustingFocus
 import platform.AVFoundation.defaultDeviceWithDeviceType
 import platform.AVFoundation.exposurePointOfInterest
@@ -109,10 +110,17 @@ import platform.CoreVideo.kCVPixelFormatType_32BGRA
 import platform.Foundation.NSError
 import platform.Foundation.NSNumber
 import platform.Foundation.NSProcessInfo
+import platform.Foundation.NSProcessInfoThermalState
+import platform.Foundation.thermalState
 import platform.Foundation.NSURL
 import platform.QuartzCore.CATransaction
+import platform.UIKit.UIBlurEffect
+import platform.UIKit.UIBlurEffectStyle
 import platform.UIKit.UIColor
 import platform.UIKit.UIView
+import platform.UIKit.UIViewAutoresizingFlexibleHeight
+import platform.UIKit.UIViewAutoresizingFlexibleWidth
+import platform.UIKit.UIVisualEffectView
 import platform.UIKit.accessibilityLabel
 import platform.UIKit.isAccessibilityElement
 import platform.darwin.DISPATCH_TIME_NOW
@@ -153,6 +161,9 @@ private fun longSideOf(quality: VideoQuality): Int = when (quality) {
  * P33.11: the camera's live preview, Apple's preview layer over the session, filling this view (aspect fill). It is a
  * plain `UIView`, so SwiftUI holds it in a `UIViewRepresentable`; it draws nothing of the vault, and the lock cover is its
  * own window above it (rule 4 on iPhone). Each layout also turns the preview to match how the phone is held.
+ *
+ * P33.23 (Owner, build 19): while the camera opens, or changes its mode, a curtain hides what the sensor does meanwhile
+ * (black, a jump, the wrong zoom): black at first, then the last picture blurred. It fades once the new picture runs.
  */
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
 class IosCameraPreviewView : UIView(frame = CGRectZero.readValue()) {
@@ -160,6 +171,37 @@ class IosCameraPreviewView : UIView(frame = CGRectZero.readValue()) {
 
     /** Told the preview's turn whenever the view is laid out (main thread). */
     internal var onLayout: (() -> Unit)? = null
+
+    private var curtain: UIView? = null
+
+    /** The last picture, blurred, over the preview until [lift]. Nothing if a curtain is there already. Main thread. */
+    internal fun hold() {
+        if (curtain != null) return
+        val cover = newCurtain()
+        snapshotViewAfterScreenUpdates(false)?.let { last ->
+            last.setFrame(bounds)
+            cover.addSubview(last)
+        }
+        val blur = UIVisualEffectView(effect = UIBlurEffect.effectWithStyle(UIBlurEffectStyle.UIBlurEffectStyleDark))
+        blur.setFrame(bounds)
+        blur.autoresizingMask = UIViewAutoresizingFlexibleWidth or UIViewAutoresizingFlexibleHeight
+        cover.addSubview(blur)
+        addSubview(cover)
+        curtain = cover
+    }
+
+    /** The curtain fades and goes. Main thread. */
+    internal fun lift() {
+        val cover = curtain ?: return
+        curtain = null
+        UIView.animateWithDuration(CURTAIN_S, animations = { cover.alpha = 0.0 }, completion = { _ -> cover.removeFromSuperview() })
+    }
+
+    private fun newCurtain(): UIView = UIView(frame = bounds).apply {
+        backgroundColor = UIColor.blackColor
+        autoresizingMask = UIViewAutoresizingFlexibleWidth or UIViewAutoresizingFlexibleHeight
+        userInteractionEnabled = false
+    }
 
     init {
         backgroundColor = UIColor.blackColor
@@ -169,6 +211,8 @@ class IosCameraPreviewView : UIView(frame = CGRectZero.readValue()) {
         // VoiceOver reads it as one picture, as Android's "Camera preview".
         isAccessibilityElement = true
         accessibilityLabel = "Camera preview"
+        // Black until the first picture.
+        curtain = newCurtain().also(::addSubview)
     }
 
     override fun layoutSubviews() {
@@ -180,6 +224,9 @@ class IosCameraPreviewView : UIView(frame = CGRectZero.readValue()) {
         onLayout?.invoke()
     }
 }
+
+/** How long the curtain takes to fade. */
+private const val CURTAIN_S = 0.22
 
 /**
  * The camera for one lens on iPhone (P33.11), Apple's AVFoundation behind the shared [CameraEngine], as CameraX is on
@@ -194,7 +241,7 @@ class IosCameraPreviewView : UIView(frame = CGRectZero.readValue()) {
  * - **Videos** record to `rec/` (rule 6 on iPhone: "complete unless open" while written, swept at every launch and
  *   lock) through `AVCaptureMovieFileOutput`, a QuickTime movie. The finish arrives even after [release]: leaving the
  *   app stops a recording, and it is still sealed (rule 5).
- * - **Doc scan's frames** ([setFrameListener]) come from a small BGRA stream, at most one every [FRAME_GAP_MS], into
+ * - **Doc scan's frames** ([setFrameListener]) come from a small BGRA stream, at most one every [frameGap], into
  *   one reused buffer that is zeroed when the listener is cleared. They never leave memory (rules 4 and 6).
  * - **Shutter sound:** Apple's own is switched off where iOS allows it ([soundSuppressed]), so the shared model's
  *   choice decides; where the law requires it, iOS plays it and cannot be stopped.
@@ -239,6 +286,16 @@ class IosCameraEngine(
     private var opened = false
     private var firstFrameSeen = false
 
+    /** Changes to the session asked for and not yet made; the curtain stays until there are none. Main thread. */
+    private var changes = 1
+
+    /** What the session was last bound for ([shape]); on [queue]. */
+    private var bound: List<Any>? = null
+
+    /** The scanner's pages lie over the camera ([setCovered]): the session stands still. */
+    @kotlin.concurrent.Volatile
+    private var covered = false
+
     /** Each focus a tap starts; a later tap's timer does not undo an earlier one's hold. */
     private var focusGen = 0
 
@@ -252,7 +309,7 @@ class IosCameraEngine(
     @kotlin.concurrent.Volatile
     private var frameListener: ((ScanFrame) -> Unit)? = null
     private var frameArgb = IntArray(0)
-    private var lastFrameAt = 0L
+    private var nextFrameAt = 0L
     private val frameDelegate = FrameDelegate()
 
     /** The preview's turn for the frames, written on the main thread, read on the frame queue. */
@@ -310,6 +367,10 @@ class IosCameraEngine(
                 wideFactor = (picked.virtualDeviceSwitchOverVideoZoomFactors.firstOrNull() as? NSNumber)?.doubleValue ?: 1.0
             }
             val d = device ?: return
+            // Choices made while the camera was still opening are in it already: binding again would show black twice.
+            val wanted = shape()
+            if (wanted == bound) return onMain { changed(first = false) }
+            bound = wanted
             session.beginConfiguration()
             try {
                 if (first) input?.let { if (session.canAddInput(it)) session.addInput(it) }
@@ -318,24 +379,34 @@ class IosCameraEngine(
                 session.commitConfiguration()
             }
             if (mode == CaptureMode.VIDEO) chooseVideoFormat(d)
-            if (!session.running) session.startRunning()
-            reportAbilities(d)
-            // A new size or format puts the zoom back to the widest lens, and the light out: both are set again.
-            applyZoom(zoomRatio)
+            // A new size or format puts the zoom back to the widest lens and the light out. The zoom is set before the
+            // picture runs, or its first frames are the ultrawide's (build 19: "zoomed differently").
+            zoomNow(d, zoomRatio)
+            if (!session.running && !covered) session.startRunning()
+            zoomNow(d, zoomRatio)
             if (torchOn) applyTorch(true)
-            if (first) {
-                onMain {
-                    if (released) return@onMain
+            reportLens(d)
+            onMain {
+                if (released) return@onMain
+                if (first) {
                     rotation = AVCaptureDeviceRotationCoordinator(device = d, previewLayer = preview.previewLayer)
                     turnPreview()
                     opened = true
                     events.onOpened()
-                    watchFirstFrame()
                 }
+                changed(first)
             }
+            // Walks through every format of the camera: after the picture is there, not before.
+            reportVideo(d)
         } catch (_: Throwable) {
             onMain { if (!released) events.onError() }
         }
+    }
+
+    /** Everything that decides how the session is bound. */
+    private fun shape(): List<Any> = when (mode) {
+        CaptureMode.PHOTO -> listOf(mode, photoOptions.shutter, photoOptions.highest(lens))
+        CaptureMode.VIDEO -> listOf(mode, photoOptions.shutter, videoOptions, IosCameraPermission.microphoneAllowed())
     }
 
     private fun bindOutputs(d: AVCaptureDevice) {
@@ -343,8 +414,8 @@ class IosCameraEngine(
         if (!session.outputs.contains(photoOutput) && session.canAddOutput(photoOutput)) session.addOutput(photoOutput)
         // Known before the first photo, so its click is the camera's own choice too (build 15's first shot was silent).
         soundSuppressed = photoOutput.shutterSoundSuppressionSupported
-        // In both modes: a photo asking for more than this is an exception, which Kotlin cannot catch.
-        photoOutput.maxPhotoQualityPrioritization = AVCapturePhotoQualityPrioritizationQuality
+        // No more than the shutter's choice needs: the most made the camera keep more work ready all the time (P33.23).
+        photoOutput.maxPhotoQualityPrioritization = priority()
         when (mode) {
             CaptureMode.PHOTO -> {
                 if (session.outputs.contains(movieOutput)) session.removeOutput(movieOutput)
@@ -447,8 +518,8 @@ class IosCameraEngine(
     private fun dimensions(f: AVCaptureDeviceFormat): Pair<Int, Int> =
         CMVideoFormatDescriptionGetDimensions(f.formatDescription).useContents { width to height }
 
-    /** On [queue]: what this lens can do, told on the main thread. */
-    private fun reportAbilities(d: AVCaptureDevice) {
+    /** On [queue]: this lens's flash, brightness, zoom and shape, told on the main thread. Quick. */
+    private fun reportLens(d: AVCaptureDevice) {
         val flashHere = if (lens == Lens.FRONT) true else d.hasFlash
         val minBias = d.minExposureTargetBias
         val maxBias = d.maxExposureTargetBias
@@ -456,20 +527,12 @@ class IosCameraEngine(
         val high = min(EXPOSURE_STEPS, floor(maxBias * STEPS_PER_EV).toInt())
         val zoomLow = (d.minAvailableVideoZoomFactor / wideFactor).toFloat()
         val zoomHigh = (min(d.maxAvailableVideoZoomFactor, wideFactor * MAX_ZOOM) / wideFactor).toFloat()
-        val formats = d.formats.filterIsInstance<AVCaptureDeviceFormat>()
-        val qualities = VideoQuality.entries.filter { q -> presetFor(q)?.let { session.canSetSessionPreset(it) } == true }.toSet()
-        val can60 = formats.any { f ->
-            max(dimensions(f).first, dimensions(f).second) == longSideOf(videoOptions.quality) &&
-                f.videoSupportedFrameRateRanges.filterIsInstance<AVFrameRateRange>().any { it.maxFrameRate >= 59.9 }
-        }
-        val stabilise = d.activeFormat.isVideoStabilizationModeSupported(AVCaptureVideoStabilizationModeStandard)
         val (short, long) = previewDimensions(d)
         onMain {
             if (released) return@onMain
             events.onFlashAvailable(flashHere)
             events.onExposureRange(low, high, 1f / STEPS_PER_EV)
             events.onZoomRange(zoomLow, max(zoomLow, zoomHigh))
-            events.onVideoAbilities(VideoAbilities(fps60 = can60, stabilisation = stabilise, snapshot = true, qualities = qualities))
             events.onPhotoAbilities(zeroShutterLag = false)
             events.onMakerModes(emptySet())
             uprightSize = short to long
@@ -477,15 +540,19 @@ class IosCameraEngine(
         }
     }
 
-    /**
-     * The shape the new mode will have, told before the camera has changed over: for about a second the picture kept the
-     * old mode's shape, then jumped (build 18). [reportAbilities] says the real size after. Main thread.
-     */
-    private fun expectShape() {
-        if (uprightSize == null) return
-        val wide = if (mode == CaptureMode.VIDEO) videoOptions.quality != VideoQuality.SD else ratio == PhotoRatio.SIXTEEN_NINE
-        uprightSize = if (wide) 1080 to 1920 else 1440 to 1920
-        tellPreviewSize()
+    /** On [queue]: what Video can do on this lens, told on the main thread. */
+    private fun reportVideo(d: AVCaptureDevice) {
+        val formats = d.formats.filterIsInstance<AVCaptureDeviceFormat>()
+        val qualities = VideoQuality.entries.filter { q -> presetFor(q)?.let { session.canSetSessionPreset(it) } == true }.toSet()
+        val can60 = formats.any { f ->
+            max(dimensions(f).first, dimensions(f).second) == longSideOf(videoOptions.quality) &&
+                f.videoSupportedFrameRateRanges.filterIsInstance<AVFrameRateRange>().any { it.maxFrameRate >= 59.9 }
+        }
+        val stabilise = d.activeFormat.isVideoStabilizationModeSupported(AVCaptureVideoStabilizationModeStandard)
+        onMain {
+            if (released) return@onMain
+            events.onVideoAbilities(VideoAbilities(fps60 = can60, stabilisation = stabilise, snapshot = true, qualities = qualities))
+        }
     }
 
     /** The preview's size as it is on screen now: lying down when the phone is held sideways. Main thread. */
@@ -506,17 +573,27 @@ class IosCameraEngine(
         return short to long
     }
 
-    /** The first picture is there once the session runs and the preview has had a moment to draw (P22.11). */
-    private fun watchFirstFrame() {
-        after(FIRST_FRAME_MS) {
-            if (released || firstFrameSeen) return@after
-            if (session.running) {
+    /**
+     * One change to the session is made. After the last, the curtain waits for the preview to run (P22.11); after a mode
+     * change also for the light to settle, since its first pictures are dark. It goes after [CURTAIN_MOST_MS] at the
+     * latest. Main thread.
+     */
+    private fun changed(first: Boolean) {
+        changes--
+        val from = NSProcessInfo.processInfo.systemUptime
+        fun look() {
+            if (released || covered || changes > 0) return
+            val waited = (NSProcessInfo.processInfo.systemUptime - from) * 1000
+            val light = first || (waited >= CURTAIN_LEAST_MS && device?.adjustingExposure != true)
+            val runs = preview.previewLayer.previewing && light
+            if (!runs && waited < CURTAIN_MOST_MS) return after(CURTAIN_POLL_MS) { look() }
+            preview.lift()
+            if (!firstFrameSeen) {
                 firstFrameSeen = true
                 events.onFirstFrame()
-            } else {
-                watchFirstFrame()
             }
         }
+        look()
     }
 
     /** The preview turned to how the phone is held, and the frames told the same turn. Main thread. */
@@ -567,11 +644,7 @@ class IosCameraEngine(
             flash == FlashMode.AUTO -> AVCaptureFlashModeAuto
             else -> AVCaptureFlashModeOff
         }
-        val priority = when (photoOptions.shutter) {
-            ShutterMode.FAST -> AVCapturePhotoQualityPrioritizationBalanced
-            ShutterMode.ZERO_LAG -> AVCapturePhotoQualityPrioritizationSpeed
-            ShutterMode.FOCUSED -> AVCapturePhotoQualityPrioritizationQuality
-        }
+        val wantedPriority = priority()
         val photoMode = mode == CaptureMode.PHOTO
         val cut = photoMode && ratio == PhotoRatio.SIXTEEN_NINE
         val quality = photoOptions.jpegQuality
@@ -609,7 +682,8 @@ class IosCameraEngine(
             val settings = AVCapturePhotoSettings.photoSettingsWithFormat(mapOf<Any?, Any?>(AVVideoCodecKey to AVVideoCodecTypeJPEG))
             val modes = photoOutput.supportedFlashModes.mapNotNull { (it as? NSNumber)?.longValue }
             if (wantedFlash in modes) settings.flashMode = wantedFlash
-            settings.photoQualityPrioritization = priority
+            // More than the output was bound for is an exception, which Kotlin cannot catch.
+            settings.photoQualityPrioritization = min(wantedPriority, photoOutput.maxPhotoQualityPrioritization)
             @Suppress("DEPRECATION")
             settings.highResolutionPhotoEnabled = photoOutput.highResolutionCaptureEnabled && photoMode
             soundSuppressed = photoOutput.shutterSoundSuppressionSupported
@@ -620,6 +694,12 @@ class IosCameraEngine(
                 onMain { delegate.finish(null) }
             }
         }
+    }
+
+    private fun priority() = when (photoOptions.shutter) {
+        ShutterMode.FAST -> AVCapturePhotoQualityPrioritizationBalanced
+        ShutterMode.ZERO_LAG -> AVCapturePhotoQualityPrioritizationSpeed
+        ShutterMode.FOCUSED -> AVCapturePhotoQualityPrioritizationQuality
     }
 
     /** Photo delegates in flight: the output does not keep them, so they are kept here until their photo arrives. Main thread. */
@@ -684,8 +764,11 @@ class IosCameraEngine(
 
     override fun lockFocusAt(x: Float, y: Float) = focus(x, y, hold = true)
 
-    /** Focus and meter at a point of the preview (0..1), then back to the camera's own after the timeout unless held. */
-    private fun focus(x: Float, y: Float, hold: Boolean) {
+    /**
+     * Focus and meter at a point of the preview (0..1), then back to the camera's own after the timeout unless held.
+     * [asked] runs on the main thread once the camera has been told, which can be a while after this returns.
+     */
+    private fun focus(x: Float, y: Float, hold: Boolean, asked: () -> Unit = {}) {
         val d = device ?: return
         if (released) return
         val point = preview.previewLayer.captureDevicePointOfInterestForPoint(layerPoint(x, y))
@@ -693,7 +776,7 @@ class IosCameraEngine(
         val px = point.useContents { this.x }
         val py = point.useContents { this.y }
         dispatch_async(queue) {
-            if (!d.lockForConfiguration(null)) return@dispatch_async
+            if (!d.lockForConfiguration(null)) return@dispatch_async onMain(asked)
             try {
                 if (d.focusPointOfInterestSupported && d.isFocusModeSupported(AVCaptureFocusModeAutoFocus)) {
                     d.focusPointOfInterest = CGPointMake(px, py)
@@ -706,6 +789,7 @@ class IosCameraEngine(
             } finally {
                 d.unlockForConfiguration()
             }
+            onMain(asked)
         }
         if (!hold && focusTimeout != FocusTimeout.OFF) {
             after(focusTimeout.seconds * 1000L) { if (gen == focusGen) backToAuto() }
@@ -730,13 +814,16 @@ class IosCameraEngine(
     }
 
     /**
-     * P34.3, Doc scan: focus and meter on the page, then [then] once the lens has settled or after [FOCUS_WAIT_MS],
-     * whichever is first, and once only (Sealed Scan's order).
+     * P34.3, Doc scan, for every shot, by hand or by Auto: focus and meter on the page, then [then] once the lens and the
+     * light have settled or after [FOCUS_WAIT_MS], whichever is first, and once only (Sealed Scan's order).
+     *
+     * P33.23 (Owner, build 19: "focus first, then take the picture"): the wait is counted from when the camera was told,
+     * not from the press, and the lens must have been seen to move, or have had [FOCUS_START_MS] to start. The camera
+     * goes back to focusing by itself [FOCUS_BACK_MS] later, as Android's does.
      */
     override fun focusForShot(x: Float, y: Float, then: () -> Unit) {
         val d = device
         if (released || d == null) return then()
-        focus(x, y, hold = true)
         var done = false
         val go = {
             if (!done) {
@@ -744,16 +831,21 @@ class IosCameraEngine(
                 then()
             }
         }
-        val started = NSProcessInfo.processInfo.systemUptime
-        fun poll() {
-            after(FOCUS_POLL_MS) {
-                if (done) return@after
-                val waited = (NSProcessInfo.processInfo.systemUptime - started) * 1000
-                // Give the lens a moment to start moving before "not adjusting" counts as settled.
-                if ((waited > FOCUS_START_MS && !d.adjustingFocus) || waited >= FOCUS_WAIT_MS || released) go() else poll()
+        focus(x, y, hold = true) {
+            val told = NSProcessInfo.processInfo.systemUptime
+            var moved = false
+            fun poll() {
+                if (done) return
+                val waited = (NSProcessInfo.processInfo.systemUptime - told) * 1000
+                val moving = d.adjustingFocus || d.adjustingExposure
+                if (moving) moved = true
+                if (released || (!moving && (moved || waited >= FOCUS_START_MS))) go() else after(FOCUS_POLL_MS) { poll() }
             }
+            poll()
         }
-        poll()
+        after(FOCUS_WAIT_MS) { go() }
+        val gen = focusGen
+        after(FOCUS_BACK_MS) { if (gen == focusGen) backToAuto() }
     }
 
     override fun setZoom(ratio: Float) {
@@ -763,14 +855,17 @@ class IosCameraEngine(
 
     private fun applyZoom(ratio: Float) {
         val d = device ?: return
-        dispatch_async(queue) {
-            if (released || !d.lockForConfiguration(null)) return@dispatch_async
-            try {
-                val factor = (ratio * wideFactor).coerceIn(d.minAvailableVideoZoomFactor, min(d.maxAvailableVideoZoomFactor, wideFactor * MAX_ZOOM))
-                d.videoZoomFactor = factor
-            } finally {
-                d.unlockForConfiguration()
-            }
+        dispatch_async(queue) { if (!released) zoomNow(d, ratio) }
+    }
+
+    /** On [queue]. */
+    private fun zoomNow(d: AVCaptureDevice, ratio: Float) {
+        val factor = (ratio * wideFactor).coerceIn(d.minAvailableVideoZoomFactor, min(d.maxAvailableVideoZoomFactor, wideFactor * MAX_ZOOM))
+        if (abs(d.videoZoomFactor - factor) < 0.001 || !d.lockForConfiguration(null)) return
+        try {
+            d.videoZoomFactor = factor
+        } finally {
+            d.unlockForConfiguration()
         }
     }
 
@@ -814,7 +909,6 @@ class IosCameraEngine(
     override fun setMode(mode: CaptureMode) {
         if (this.mode == mode) return
         this.mode = mode
-        expectShape()
         rebind()
     }
 
@@ -830,7 +924,7 @@ class IosCameraEngine(
         if (this.ratio == ratio) return
         this.ratio = ratio
         // Stills are always 4:3 here (16:9 is cut from them); only the preview's shape changes.
-        device?.let { d -> dispatch_async(queue) { reportAbilities(d) } }
+        device?.let { d -> dispatch_async(queue) { reportLens(d) } }
     }
 
     override fun setVideoOptions(options: VideoOptions) {
@@ -841,8 +935,10 @@ class IosCameraEngine(
 
     override fun setPhotoOptions(options: PhotoOptions) {
         if (photoOptions == options) return
+        // The JPEG's quality and the mirroring are for the photo alone; the picture need not stop for them.
+        val binds = options.shutter != photoOptions.shutter || options.highest(lens) != photoOptions.highest(lens)
         photoOptions = options
-        if (mode == CaptureMode.PHOTO) rebind()
+        if (binds && mode == CaptureMode.PHOTO) rebind()
     }
 
     override fun setMakerMode(mode: MakerMode?) {
@@ -852,7 +948,28 @@ class IosCameraEngine(
 
     private fun rebind() {
         if (released) return
+        changes++
+        preview.hold()
         dispatch_async(queue) { configure() }
+    }
+
+    /** The scanner's pages came over the camera or went: the sensor and the picture rest meanwhile (heat, build 19). */
+    override fun setCovered(covered: Boolean) {
+        if (released || this.covered == covered) return
+        this.covered = covered
+        if (covered) {
+            dispatch_async(queue) { if (this.covered && !released) session.stopRunning() }
+            return
+        }
+        changes++
+        preview.hold()
+        dispatch_async(queue) {
+            if (!this.covered && !released) {
+                if (!session.running) session.startRunning()
+                if (torchOn) applyTorch(true)
+            }
+            onMain { changed(first = false) }
+        }
     }
 
     // ---- Doc scan frames -------------------------------------------------------------------------
@@ -878,8 +995,8 @@ class IosCameraEngine(
             val listener = frameListener ?: return
             val sample = didOutputSampleBuffer ?: return
             val now = (NSProcessInfo.processInfo.systemUptime * 1000).toLong()
-            if (now - lastFrameAt < FRAME_GAP_MS) return
-            lastFrameAt = now
+            if (now < nextFrameAt) return
+            nextFrameAt = now + frameGap()
             val buffer = CMSampleBufferGetImageBuffer(sample) ?: return
             if (CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly) != 0) return
             try {
@@ -907,12 +1024,22 @@ class IosCameraEngine(
                 }
                 val frame = ScanFrame(px, w, h, previewTurn.value, lens == Lens.FRONT, now)
                 runCatching { listener(frame) }
+                // Never busy more than a third of the time, however slow a look is.
+                val done = (NSProcessInfo.processInfo.systemUptime * 1000).toLong()
+                nextFrameAt = max(nextFrameAt, done + 2 * (done - now))
             } catch (_: Throwable) {
                 // A bad frame is skipped; the next one comes a moment later.
             } finally {
                 CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly)
             }
         }
+    }
+
+    /** The time between two looks for a page: longer as the phone warms up (Owner, build 19). */
+    private fun frameGap(): Long = when (NSProcessInfo.processInfo.thermalState) {
+        NSProcessInfoThermalState.NSProcessInfoThermalStateNominal -> FRAME_GAP_MS
+        NSProcessInfoThermalState.NSProcessInfoThermalStateFair -> FRAME_GAP_WARM_MS
+        else -> FRAME_GAP_HOT_MS
     }
 
     // ---- recording -------------------------------------------------------------------------------
@@ -1058,14 +1185,19 @@ class IosCameraEngine(
             return AVCaptureDevice.defaultDeviceWithDeviceType(wide, video, position) != null
         }
 
-        private const val FRAME_GAP_MS = 100L
+        private const val FRAME_GAP_MS = 120L
+        private const val FRAME_GAP_WARM_MS = 200L
+        private const val FRAME_GAP_HOT_MS = 350L
         private const val FRAME_LONG_SIDE = 640
-        private const val FIRST_FRAME_MS = 120L
+        private const val CURTAIN_POLL_MS = 30L
+        private const val CURTAIN_LEAST_MS = 200.0
+        private const val CURTAIN_MOST_MS = 1_200.0
         private const val TURN_MS = 350L
         private const val SCREEN_FLASH_MS = 450L
-        private const val FOCUS_POLL_MS = 50L
-        private const val FOCUS_START_MS = 150.0
-        private const val FOCUS_WAIT_MS = 1_200.0
+        private const val FOCUS_POLL_MS = 30L
+        private const val FOCUS_START_MS = 300.0
+        private const val FOCUS_WAIT_MS = 2_000L
+        private const val FOCUS_BACK_MS = 4_000L
         private const val DURATION_TICK_MS = 250L
         /** A photo Apple never answers is a failed one after this long (build 15). */
         private const val PHOTO_TIMEOUT_MS = 10_000L

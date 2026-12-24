@@ -183,6 +183,16 @@ class IosFirstRunSourceTest {
         assertTrue("discarded: first && model.session.flow.phraseDiscarded" in setup)
     }
 
+    /** Build 19 (Owner): the icon and the name were missing. On page 1 only, over the picture, as on Android. */
+    @Test
+    fun theFirstPageSaysWhoseAppItIs() {
+        val setup = swift.getValue("SetupView.swift")
+        assertTrue("appName: first ? firstRun.appName : nil" in setup)
+        assertTrue(setup.indexOf("if let appName { BrandRow(name: appName) }") in 1 until setup.indexOf("OnboardingArt(index: index"))
+        val row = setup.substringAfter("private struct BrandRow").substringBefore("\nprivate struct ")
+        assertTrue("Cat(pose: .face(covering: false))" in row && "Text(name)" in row)
+    }
+
     @Test
     fun theArtIsSilentAndTheCatStandsStill() {
         val setup = swift.getValue("SetupView.swift")

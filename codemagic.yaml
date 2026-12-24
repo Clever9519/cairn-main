@@ -87,7 +87,7 @@ workflows:
   ios-app:
     name: iOS app (unsigned)
     instance_type: mac_mini_m2
-    max_build_duration: 45
+    max_build_duration: 60
     environment:
       xcode: 26.4
       java: 17
@@ -103,16 +103,22 @@ workflows:
           java -version
 
       - name: Kotlin frameworks
-        script: sh ./gradlew :shared:linkDebugFrameworkIosArm64 :shared:linkDebugFrameworkIosSimulatorArm64 --console=plain --stacktrace
+        script: |
+          set -e
+          sh ./gradlew :shared:linkDebugFrameworkIosSimulatorArm64 --console=plain --stacktrace
+          # P33.23: the phone gets the optimised framework (iosApp/project.yml). Optimising the whole app at once needs
+          # more memory, so it runs alone, after the other has let go of its own.
+          sh ./gradlew --stop
+          sh ./gradlew "-Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" :shared:linkReleaseFrameworkIosArm64 --console=plain --stacktrace
 
       # Seconds, not minutes: the framework's header read alone, every error shown (a public Kotlin name equal to a C
       # macro breaks it; see IosAppProjectSourceTest).
       - name: Framework header
         script: |
           set -e
-          for t in iosArm64:iphoneos:arm64-apple-ios26.0 iosSimulatorArm64:iphonesimulator:arm64-apple-ios26.0-simulator; do
+          for t in iosArm64/releaseFramework:iphoneos:arm64-apple-ios26.0 iosSimulatorArm64/debugFramework:iphonesimulator:arm64-apple-ios26.0-simulator; do
             IFS=: read -r dir sdk triple <<< "$t"
-            F="shared/build/bin/$dir/debugFramework"
+            F="shared/build/bin/$dir"
             echo '@import Shared;' > "$CM_BUILD_DIR/header-check.m"
             xcrun --sdk "$sdk" clang -fsyntax-only -fmodules -fobjc-arc -ferror-limit=0 -DDEBUG=1 -target "$triple" \
               -F "$F" "$CM_BUILD_DIR/header-check.m"

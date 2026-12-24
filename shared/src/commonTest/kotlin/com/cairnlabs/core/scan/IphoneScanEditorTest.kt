@@ -75,6 +75,13 @@ class IphoneScanEditorTest {
     }
 
     @Test
+    fun theSwitchAndTheMoreMenuSay() {
+        assertEquals("Apply to All Pages", editor.APPLY_ALL)
+        assertEquals(listOf("Add Pages", "Retake Page", "Delete Page"), listOf(editor.ADD_PAGES, editor.RETAKE_PAGE, editor.DELETE_PAGE))
+        assertEquals(listOf("Previous Page", "Next Page"), listOf(editor.PREVIOUS_PAGE, editor.NEXT_PAGE))
+    }
+
+    @Test
     fun nextWaitsOnlyForAPageAndForOneOnItsWay() {
         val m = empty()
         assertFalse(editor.canGoOn(m), "no page")
@@ -109,6 +116,8 @@ class IphoneScanEditorTest {
         for (kind in listOf(ScanToolKind.MARK_UP, ScanToolKind.RETAKE, ScanToolKind.DELETE)) assertEquals(ONE_PAGE_FIRST, editor.tap(m, kind))
         assertEquals(ScanStep.EDIT, m.step)
         assertEquals(2, m.pageCount)
+        // The More menu's second line.
+        assertEquals(List(3) { ONE_PAGE_FIRST }, editor.tools(m).filterNot { it.enabled }.map { it.refusal })
         assertNull(editor.tap(m, ScanToolKind.TURN))
         assertTrue(m.session.pages.all { it.turns == 1 })
         assertNull(editor.tap(m, ScanToolKind.EDGES))

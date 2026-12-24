@@ -77,8 +77,10 @@ private struct CameraRoot: View {
                     .background(Palette.page.ignoresSafeArea())
             }
         }
-        // The camera is dark, status bar included; the scanner's pages follow the phone.
-        .preferredColorScheme(camera.scan.reviewing && camera.scan.step != 2 ? nil : .dark)
+        // Behind the scanner's pages the camera rests; it warmed the phone while a page was edited (Owner, build 19).
+        .onChange(of: camera.scan.reviewing, initial: true) { _, over in camera.cover(on: over) }
+        // The camera and the scan editor (with Mark Up) are dark, status bar included; Save and after follow the phone.
+        .preferredColorScheme(camera.scan.reviewing && camera.scan.step >= 4 ? nil : .dark)
         // Both buttons answer it, so the alert itself never does (the shared code waits for one of the two).
         .alert(camera.discardTitle, isPresented: Binding(get: { camera.discardAsked }, set: { _ in })) {
             Button(W.DISCARD, role: .destructive) { camera.discard() }

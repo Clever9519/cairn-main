@@ -124,9 +124,11 @@ class IosCamera internal constructor(
     /** The first picture is there: until then the preview's place is black. */
     val opening: Boolean get() = model.status == CameraStatus.OPENING
 
-    /** The preview's width over its height as it stands on screen; 3:4 until the camera has said. */
-    val aspect: Double
-        get() = if (model.previewWidth > 0 && model.previewHeight > 0) model.previewWidth.toDouble() / model.previewHeight else 0.75
+    /** The scanner's pages lie over the camera, or no longer do: it rests meanwhile (P33.23). */
+    fun cover(on: Boolean) = model.cover(on)
+
+    /** How much of the picture's shorter side a photo keeps: all of it, or in 16:9 three quarters, cut from the middle. */
+    val kept: Double get() = if (!video && !scanning && model.ratio == PhotoRatio.SIXTEEN_NINE) 0.75 else 1.0
 
     /** Why there is no picture, or null. */
     val notice: String? get() = message(model)?.first
@@ -300,8 +302,8 @@ class IosCamera internal constructor(
 
     // ---- Over the picture ------------------------------------------------------------------------
 
-    /** The guide lines' places, as shares of the width and of the height. */
-    val gridLines: List<Double> get() = if (model.grid == GridKind.OFF) emptyList() else gridStops(model.grid).map { it.toDouble() }
+    /** The guide lines' places, as shares of the width and of the height. Photo's own: none in Video or Doc scan. */
+    val gridLines: List<Double> get() = if (model.grid == GridKind.OFF || video || scanning) emptyList() else gridStops(model.grid).map { it.toDouble() }
 
     val levelShown: Boolean get() = model.levelShown && model.countdown == null
 

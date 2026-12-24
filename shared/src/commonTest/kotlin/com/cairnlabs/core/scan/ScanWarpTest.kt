@@ -49,4 +49,21 @@ class ScanWarpTest {
         assertTrue(x(out[59]) in 78..80 && y(out[59]) in 20..21, "top-right from 79,20")
         assertTrue(x(out[39 * 60 + 59]) in 78..80 && y(out[39 * 60 + 59]) in 58..60, "bottom-right from 79,59")
     }
+
+    /** P33.23: the mapping is written out for speed; each pixel must still come from where [ScanMath.map] says. */
+    @Test
+    fun aSlantedPageIsReadWhereTheMapSays() {
+        val w = 240
+        val h = 200
+        val img = IntArray(w * h) { i -> (0xFF shl 24) or ((i % w) shl 16) or ((i / w) shl 8) }
+        val quad = ScanQuad(ScanPoint(0.1f, 0.15f), ScanPoint(0.85f, 0.05f), ScanPoint(0.95f, 0.9f), ScanPoint(0.2f, 0.8f))
+        val out = ScanWarp.perspective(img, w, h, quad, 90, 70)
+        val hm = ScanMath.homography(ScanMath.rectPoints(90, 70), quad.scaled(w.toFloat(), h.toFloat()).toArray())!!
+        for (y in 0 until 70) for (x in 0 until 90) {
+            val p = ScanMath.map(hm, x + 0.5f, y + 0.5f)
+            val c = out[y * 90 + x]
+            assertTrue(kotlin.math.abs(((c shr 16) and 0xFF) - (p.x - 0.5f)) <= 0.51f, "x at $x,$y")
+            assertTrue(kotlin.math.abs(((c shr 8) and 0xFF) - (p.y - 0.5f)) <= 0.51f, "y at $x,$y")
+        }
+    }
 }

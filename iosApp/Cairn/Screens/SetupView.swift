@@ -229,6 +229,7 @@ private struct WelcomeView: View {
             index: index,
             shown: index == shown,
             artHeight: artHeight,
+            appName: first ? firstRun.appName : nil,
             notice: first ? firstRun.nav.setupNotice : nil,
             discarded: first && model.session.flow.phraseDiscarded
         )
@@ -241,6 +242,8 @@ private struct OnboardingPageView: View {
     let shown: Bool
     /// Nil at accessibility text sizes: no picture.
     let artHeight: CGFloat?
+    /// The first page says whose app this is, as on Android (Owner, build 19); nil on the others.
+    let appName: String?
     let notice: String?
     let discarded: Bool
 
@@ -250,6 +253,7 @@ private struct OnboardingPageView: View {
             VStack(alignment: .leading, spacing: 14) {
                 if let notice { NoticeLine(text: notice) }
                 if discarded { NoticeLine(text: FirstRunWordsKt.PHRASE_DISCARDED) }
+                if let appName { BrandRow(name: appName) }
                 if let artHeight {
                     OnboardingArt(index: index, height: artHeight, shown: shown)
                         .frame(height: artHeight)
@@ -279,6 +283,19 @@ private struct OnboardingPageView: View {
             .frame(maxWidth: .infinity)
         }
         .scrollBounceBehavior(.basedOnSize)
+    }
+}
+
+/// The app's cat and its name, over the first page's picture.
+private struct BrandRow: View {
+    let name: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Cat(pose: .face(covering: false)).frame(width: 36, height: 36)
+            Text(name).font(.title3.bold())
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

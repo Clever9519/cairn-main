@@ -30,8 +30,9 @@ import platform.posix.memcpy
 import platform.posix.memset
 
 /**
- * P33.11 (Owner's pick, 2026-12-22, "Camera with Vision"): Apple's Vision finds the page on iPhone, where Android runs
- * the corner model on ONNX Runtime. Vision is part of iOS: no library, no download, nothing leaves the phone (rule 3).
+ * P33.11: Apple's Vision finds the page on iPhone where the corner model ([CoreMlCorners], P33.23) cannot be used. Vision
+ * is part of iOS: no library, no download, nothing leaves the phone (rule 3). It takes a plain wall for a page at times
+ * (Owner, build 19), so two of the sides it draws must lie on a real edge ([sidesNeeded]).
  *
  * - **What it looks at:** the finder's own small copy of a camera frame or a photo ([ScanArgb], 0xAARRGGBB). It is
  *   copied into memory this class owns, handed to Vision as a pixel buffer, and zeroed as soon as Vision has answered;
@@ -47,6 +48,10 @@ import platform.posix.memset
 class VisionCorners : CornerNet {
     @kotlin.concurrent.Volatile
     private var closed = false
+
+    override val noPageIsFinal: Boolean get() = true
+
+    override val sidesNeeded: Int get() = 2
 
     override fun run(input: FloatArray): FloatArray? = null
 
@@ -84,8 +89,7 @@ class VisionCorners : CornerNet {
                 val buffer = out.value ?: return@memScoped null
                 try {
                     autoreleasepool {
-                        val found = segment(buffer, w, h) ?: if (thorough) rectangle(buffer, w, h) else null
-                        found
+                        segment(buffer, w, h) ?: (if (thorough) rectangle(buffer, w, h) else null) ?: NOTHING
                     }
                 } finally {
                     memset(pixels, 0, size.convert())
@@ -137,6 +141,9 @@ class VisionCorners : CornerNet {
     }
 
     private companion object {
+        /** Vision looked and saw no page. */
+        val NOTHING = CornerModel.Guess(FloatArray(8), 0f)
+
         /** Frees the copy once Core Video lets the buffer go; it was zeroed before. */
         val freePixels = staticCFunction { _: COpaquePointer?, base: COpaquePointer? -> free(base) }
     }

@@ -16,6 +16,7 @@ import com.cairnlabs.core.gallery.GalleryKind
 import com.cairnlabs.core.gallery.GalleryModel
 import com.cairnlabs.core.gallery.GalleryOrder
 import com.cairnlabs.core.gallery.GallerySort
+import com.cairnlabs.core.gallery.GridZoom
 import com.cairnlabs.core.gallery.RecentlyDeleted
 import com.cairnlabs.core.gallery.RecentlyDeletedModel
 import com.cairnlabs.core.gallery.ThumbnailRequests
@@ -510,6 +511,12 @@ class IosPhotosTab internal constructor(private val host: IosAppHost, private va
             }
             return monthsMade
         }
+
+    /** P33.24: the sums for the grid as it is now; [header] is a month header's measured height. */
+    fun gridZoom(width: Double, header: Double, wide: Boolean): GridZoom {
+        val now = months
+        return GridZoom(IntArray(now.size) { now[it].tiles.size }, width, header, wide)
+    }
 
     /** P33.11: the Camera button. Inside an album, what the camera takes goes into it. */
     fun askForCamera() {

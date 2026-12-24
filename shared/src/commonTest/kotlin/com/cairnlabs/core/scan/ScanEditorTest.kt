@@ -278,6 +278,32 @@ class ScanEditorTest {
         assertTrue(m.previewHasMarksOf(page), "a turn keeps it")
     }
 
+    /** P33.24 (iPhone): the old picture is wiped once the new one has faded in, or at once when the pictures go. */
+    @Test
+    fun theOldPictureIsWipedAfterItsFadeOrWithTheRest() {
+        val m = editor(true)
+        val fades = ArrayDeque<() -> Unit>()
+        m.wipeAfterFade = { fades.addLast(it) }
+        m.openPage(m.ids()[0])
+        fun drawn(): FakeScanImage {
+            m.requestPreview()
+            runWork()
+            return m.preview as FakeScanImage
+        }
+        val first = drawn()
+        val second = drawn()
+        assertFalse(first.wiped, "still fading")
+        fades.removeFirst()()
+        assertTrue(first.wiped)
+        assertFalse(second.wiped)
+        val third = drawn()
+        val fourth = drawn()
+        assertFalse(second.wiped || third.wiped, "each has its own fade")
+        m.end()
+        assertTrue(second.wiped && third.wiped && fourth.wiped)
+        while (fades.isNotEmpty()) fades.removeFirst()()
+    }
+
     /** P36.16: a turn shows the old picture turned until the new one is there, so it must know what that was drawn from. */
     @Test
     fun thePictureSaysWhatTurnsItWasDrawnWith() {

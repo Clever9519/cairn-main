@@ -6,6 +6,7 @@ import UIKit
  * P33.12: the recorder. It starts at once; the sound is encrypted as it comes and is never a file. Close asks before it
  * throws anything away; leaving the app saves first, then the vault locks (iPhone rule 5). After 30 seconds without a
  * touch the page goes dark; a tap brings it back.
+ * P33.24: a round stop button in the middle, as in Voice Memos, and a round glass pause beside it.
  */
 struct RecorderScreen: View {
     let box: SessionBox<IosRecorder>
@@ -52,7 +53,7 @@ struct RecorderScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(recorder.active ? W.DISCARD : T.CLOSE) {
+                    Button(recorder.active ? W.DISCARD : T.CLOSE, systemImage: "xmark") {
                         if recorder.active { askDiscard = true } else { dismiss() }
                     }
                     .disabled(recorder.status == 3)
@@ -121,20 +122,84 @@ struct RecorderScreen: View {
         .disabled(!recorder.active)
     }
 
+    /// The buttons keep their place while the recording is sealed: they are only greyed.
     private func controls(_ paused: Bool) -> some View {
-        HStack(spacing: 12) {
-            if recorder.status == 3 {
-                ProgressView()
-                Text(T.SAVING)
-            } else if recorder.active {
-                RoundGlassButton(name: paused ? T.RESUME : T.PAUSE, symbol: paused ? "mic.fill" : "pause.fill") { recorder.pause() }
-                MainButton(title: T.STOP_AND_SAVE) { recorder.stop() }
+        let sealing: Bool = recorder.status == 3
+        return VStack(spacing: 12) {
+            if sealing {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text(T.SAVING)
+                }
+            }
+            if sealing || recorder.active {
+                roundButtons(paused)
+                    .disabled(sealing)
             } else if recorder.problem != nil, !recorder.needsPermission {
                 MainButton(title: T.RECORD) { recorder.start() }
             }
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
+    }
+
+    /// Stop in the middle; the empty room on the right keeps it there.
+    private func roundButtons(_ paused: Bool) -> some View {
+        HStack(spacing: 40) {
+            PauseButton(paused: paused) { recorder.pause() }
+            Button { recorder.stop() } label: { Text(T.STOP_AND_SAVE) }
+                .buttonStyle(StopButtonStyle())
+                .accessibilityLabel(T.STOP_AND_SAVE)
+            Color.clear.frame(width: 56, height: 56).accessibilityHidden(true)
+        }
+    }
+}
+
+/// The round glass button left of stop.
+private struct PauseButton: View {
+    let paused: Bool
+    let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: paused ? "mic.fill" : "pause.fill")
+                .font(.system(size: 22, weight: .semibold))
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 56, height: 56)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: Circle())
+        .opacity(enabled ? 1 : 0.4)
+        .animation(.default, value: paused)
+        .accessibilityLabel(paused ? T.RESUME : T.PAUSE)
+    }
+}
+
+/// A ring with a red square that shrinks a little under the finger. The words are only for VoiceOver.
+private struct StopButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        StopFace(pressed: configuration.isPressed)
+    }
+}
+
+private struct StopFace: View {
+    let pressed: Bool
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        ZStack {
+            Circle().strokeBorder(Palette.muted, lineWidth: 4)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Palette.rose)
+                .frame(width: 34, height: 34)
+                .scaleEffect(pressed ? 0.85 : 1)
+                .animation(.easeOut(duration: 0.2), value: pressed)
+        }
+        .frame(width: 80, height: 80)
+        .contentShape(Circle())
+        .opacity(enabled ? 1 : 0.4)
     }
 }
 

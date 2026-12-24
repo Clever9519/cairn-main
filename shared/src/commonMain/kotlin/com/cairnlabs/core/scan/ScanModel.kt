@@ -112,8 +112,8 @@ interface ScanPlatform {
 
     /**
      * P34: the corner model, read from the app's own files into memory (never fetched); null if there is none here
-     * (the JVM tests) or it fails, and the finder then uses its fallback. On iPhone (P33.11) Apple's Vision, part of iOS,
-     * in its place ([CornerNet.guess]). On the scanner's thread.
+     * (the JVM tests) or it fails, and the finder then uses its fallback. On iPhone the same model through Core ML, or
+     * Apple's Vision in its place ([CornerNet.guess], P33.23). On the scanner's thread.
      */
     fun openCornerNet(): CornerNet? = null
 }
@@ -729,11 +729,20 @@ class ScanModel(
      * Undo can bring back a black-out that the picture was drawn without.
      */
     fun previewHasMarksOf(page: ScanPage): Boolean = sameAfterTurns(previewMarks, page.marks, page.turns - previewTurns)
+    @kotlin.concurrent.Volatile
     private var previewToken = 0
+
+    /**
+     * P33.24: runs what it is given once a new [preview] has faded in over the old one (iPhone), which is wiped then. Null:
+     * the old one is wiped at once. Whatever wipes [preview] itself also wipes those still fading, at once.
+     */
+    var wipeAfterFade: ((() -> Unit) -> Unit)? = null
+    private val fading = mutableListOf<ScanImage>()
 
     /** The selected page in each look, small: the four pictures under the Look view. Wiped like [preview]. */
     var looks by mutableStateOf<Map<CleanUp, ScanImage>>(emptyMap())
         private set
+    @kotlin.concurrent.Volatile
     private var looksToken = 0
 
     /** P36.16: the page and what of it [looks] were drawn from, so that they stay while they are still right. */
@@ -1906,7 +1915,8 @@ class ScanModel(
         val turns = page.turns
         previewing = true
         scanWorker {
-            val out = if (mine.ended) null else runCatching { platform.render(image, quad, cleanUp, PREVIEW_SIDE, marks, flat) }.getOrNull()
+            // One that was asked for again meanwhile is not drawn at all (P33.23), so the newest does not wait behind it.
+            val out = if (mine.ended || token != previewToken) null else runCatching { platform.render(image, quad, cleanUp, PREVIEW_SIDE, marks, flat) }.getOrNull()
             main {
                 if (token != previewToken || mine.ended) {
                     out?.wipe()
@@ -1919,7 +1929,16 @@ class ScanModel(
                 previewLook = cleanUp
                 previewQuad = quad
                 previewMarks = marks
-                old?.wipe()
+                val later = wipeAfterFade
+                if (later == null || old == null) {
+                    old?.wipe()
+                } else {
+                    fading += old
+                    later {
+                        fading -= old
+                        old.wipe()
+                    }
+                }
             }
         }
     }
@@ -1938,7 +1957,7 @@ class ScanModel(
         scanWorker {
             val out = LinkedHashMap<CleanUp, ScanImage>()
             for (look in CleanUp.entries) {
-                if (mine.ended) break
+                if (mine.ended || token != looksToken) break
                 runCatching { platform.render(image, quad, look, LOOK_SIDE, marks, flat) }.getOrNull()?.let { out[look] = it }
             }
             main {
@@ -1965,6 +1984,8 @@ class ScanModel(
         val old = preview
         preview = null
         old?.wipe()
+        fading.forEach(ScanImage::wipe)
+        fading.clear()
         if (keepLooks) return
         looksOf = null
         looksToken++

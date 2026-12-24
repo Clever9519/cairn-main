@@ -61,10 +61,14 @@ internal class FakeScanPlatform : ScanPlatform {
     val renderedMarks = mutableListOf<List<PageMark>>()
     val renderedFlat = mutableListOf<Boolean>()
 
+    /** Runs in the middle of each render: what the owner does meanwhile. */
+    var whileRendering: () -> Unit = {}
+
     override fun render(image: ScanImage, quad: ScanQuad, cleanUp: CleanUp, longSide: Int, marks: List<PageMark>, flat: Boolean): ScanImage? {
         val (w, h) = ScanMath.outputSize(quad, longSide)
         renderedMarks += marks
         renderedFlat += flat
+        whileRendering()
         return FakeScanImage(w, h).also { rendered += it }
     }
 

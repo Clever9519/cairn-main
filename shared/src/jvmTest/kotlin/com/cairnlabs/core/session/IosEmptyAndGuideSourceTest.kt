@@ -43,12 +43,20 @@ class IosEmptyAndGuideSourceTest {
         assertTrue(".onDisappear { guide.left() }" in card)
         assertTrue("if now { guide.left() } else { guide.appeared() }" in card)
         assertTrue("accessibilityReduceMotion" in card && ".animation(reduceMotion ? nil :" in card)
-        assertTrue(".accessibilityValue(Text(guide.stateText))" in card)
+        // P33.24: the next step only, clipped, fading with Reduce Motion; the sheet opens only on a tap.
+        assertTrue("let next: IosGuideRow? = guide.next" in card && ".clipShape(shape)" in card)
+        assertTrue("reduceMotion ? .opacity : .push(from: .trailing)" in card && ".id(step.id)" in card)
+        assertEquals(1, card.split("guide.openSheet()").size - 1)
+        assertTrue("guide.openSheet()" in card.substringAfter("private var header").substringBefore("private var bars"))
+        assertTrue("onDismiss: goChosen" in card)
+        val sheet = card.substringAfter("private struct GuideSheet")
+        assertFalse("guide.go(" in sheet, "the sheet must be gone before a task goes to its place")
+        assertTrue("guide.go(id: id)" in card.substringAfter("private func goChosen").substringBefore("private var card"))
         for (timer in listOf("Task.sleep", "Timer", "asyncAfter", ".task")) assertFalse(timer in card, timer)
         val grid = swift("Photos/PhotosScreen.swift")
         assertTrue("if !inAlbum && !selecting && !searching && searchText.isEmpty {" in grid)
         assertTrue("covered: viewing != nil || addToAlbum != nil || shareKeys != nil" in grid)
-        assertTrue(".animation(reduceMotion ? nil : .snappy, value: tab.guide.open)" in grid)
+        assertTrue(".animation(reduceMotion ? nil : .snappy, value: guideShape)" in grid)
     }
 
     @Test

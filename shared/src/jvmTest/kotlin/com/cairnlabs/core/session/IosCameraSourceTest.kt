@@ -9,7 +9,7 @@ import kotlin.test.assertTrue
 /**
  * P33.11: the iPhone's camera and scanner, read as text (neither Swift nor Apple's frameworks run on a PC).
  * - Nothing goes to Photos, a log, the clipboard or a file; only a recording has one, in `rec/` (iPhone rule 6).
- * - The scanner uses Apple's Vision and no corner model library (Owner, 2026-12-22); what it looks at is zeroed.
+ * - The scanner uses Core ML and Apple's Vision, both part of iOS, and no library (P33.23); what it looks at is zeroed.
  * - Each view that reads Kotlin reads its watch; the camera's screen closes what it opens.
  * - A photo or a recording never starts without a live connection: Apple answers with an exception Kotlin cannot catch.
  */
@@ -32,14 +32,14 @@ class IosCameraSourceTest {
     @Test
     fun everyScreenIsThere() {
         assertEquals(
-            setOf("CameraHome.swift", "CameraScreen.swift", "CameraPanel.swift", "CameraFinder.swift", "ScanFlow.swift", "ScanMarkup.swift", "ScanPhotos.swift"),
+            setOf("CameraHome.swift", "CameraScreen.swift", "CameraPanel.swift", "CameraFinder.swift", "ScanFlow.swift", "ScanEditor.swift", "ScanSave.swift", "ScanMarkup.swift", "ScanPhotos.swift"),
             screens.keys,
         )
     }
 
     @Test
     fun nothingLeavesMemory() {
-        val all = screens + listOf("camera/IosCameraEngine.kt", "camera/IosCameraParts.kt", "scan/IosScanPlatform.kt", "scan/VisionCorners.kt", "session/IosCamera.kt", "session/IosScan.kt").associateWith(::kotlin)
+        val all = screens + listOf("camera/IosCameraEngine.kt", "camera/IosCameraParts.kt", "scan/IosScanPlatform.kt", "scan/VisionCorners.kt", "scan/CoreMlCorners.kt", "session/IosCamera.kt", "session/IosScan.kt").associateWith(::kotlin)
         for ((name, text) in all) {
             for (banned in listOf("print(", "println(", "NSLog", "Logger(", "UIPasteboard", "UserDefaults", "@AppStorage", "@SceneStorage", "FileManager", "NSFileManager", "PHPhotoLibrary", "UIImageWriteToSavedPhotosAlbum", "onnx", "URLSession", "NSURLSession")) {
                 assertFalse(banned in text, "$name: $banned")
@@ -129,13 +129,85 @@ class IosCameraSourceTest {
         assertTrue("PHPickerConfigurationSelectionOrdered" in picker && "scanRoom.coerceAtLeast(1)" in picker)
     }
 
-    /** Owner, build 18: Video was narrow with black sides, and the buttons moved with the mode. */
+    /** Owner, builds 18 and 19: the buttons and the picture stand at one place in every mode, never behind the shutter. */
     @Test
-    fun theButtonsStandStillAndATallPictureKeepsItsWidth() {
+    fun thePictureAndTheButtonsStandStillInEveryMode() {
         val layout = screens.getValue("CameraScreen.swift").substringAfter("private func upright(").substringBefore("private func sideways(")
-        assertTrue("(tall ? 0 : bottom)" in layout)
+        assertTrue("size.height - bar - bottom" in layout)
+        for (mode in listOf("camera.video", "camera.aspect", "camera.kept")) assertFalse(mode in layout, mode)
+        assertEquals(1, Regex("camera\\.scanning").findAll(layout).count(), "only the note under the shutter")
         assertEquals(1, Regex("Spacer\\(").findAll(layout).count(), "one spacer: the bottom block is measured from the bottom")
-        assertTrue("expectShape()" in kotlin("camera/IosCameraEngine.kt").substringAfter("override fun setMode(").substringBefore("override fun setRatio("))
+    }
+
+    /** Build 19: the modes stand close together with Photo over the shutter, and the save page's switches are large. */
+    @Test
+    fun theModesAreCloseAndTheSaveSwitchesAreLarge() {
+        val modes = screens.getValue("CameraScreen.swift").substringAfter("private func modes(").substringBefore("private func shutterRow(")
+        assertTrue(".frame(maxWidth: i == 1 ? nil : .infinity, alignment: i == 0 ? .trailing : .leading)" in modes)
+        assertTrue(".layoutPriority(i == 1 ? 1 : 0)" in modes)
+        assertEquals(2, Regex("WideChoice\\(options:").findAll(part("SavePage")).count())
+        assertFalse(".segmented" in part("SavePage"))
+        assertTrue("minHeight: 44" in part("WideChoice") && ".isSelected" in part("WideChoice"))
+    }
+
+    /** Build 19: each mode shows its own settings only, split as Android's quick settings are. */
+    @Test
+    fun eachModeShowsItsOwnSettings() {
+        val panel = screens.getValue("CameraPanel.swift")
+        assertTrue("if camera.video { video(camera) } else { photo(camera) }" in panel)
+        val photo = panel.substringAfter("private func photo(").substringBefore("private func video(")
+        val video = panel.substringAfter("private func video(").substringBefore("private func quality(")
+        for (name in listOf("Grid", "Self-Timer", "Aspect Ratio", "Level", "Mirror Front Photos", "Front Light")) {
+            assertTrue("\"$name\"" in photo, name)
+            assertFalse("\"$name\"" in video, name)
+        }
+        for (name in listOf("Record Sound", "60 fps", "Stabilization", "Mirror Front Videos")) {
+            assertTrue("\"$name\"" in video, name)
+            assertFalse("\"$name\"" in photo, name)
+        }
+        assertTrue("quality(camera)" in video)
+    }
+
+    /** Build 19: the first pictures of a mode came from the wrong lens; nothing slow stands before the first picture. */
+    @Test
+    fun theZoomIsSetBeforeThePictureRuns() {
+        val configure = kotlin("camera/IosCameraEngine.kt").substringAfter("private fun configure(").substringBefore("private fun shape()")
+        assertTrue(configure.indexOf("zoomNow(d, zoomRatio)") in 1 until configure.indexOf("session.startRunning()"))
+        assertTrue(configure.indexOf("events.onOpened()") < configure.indexOf("reportVideo(d)"))
+    }
+
+    /** Build 19: a page is shot once the lens has settled, counted from when the camera was told to focus. */
+    @Test
+    fun aPageIsFocusedBeforeItIsShot() {
+        val focus = kotlin("camera/IosCameraEngine.kt").substringAfter("override fun focusForShot(").substringBefore("override fun setZoom(")
+        assertTrue("d.adjustingFocus || d.adjustingExposure" in focus)
+        assertTrue("moved || waited >= FOCUS_START_MS" in focus)
+        assertTrue("backToAuto()" in focus)
+    }
+
+    /** Build 19, heat: the camera rests behind the scanner's pages, and looks for a page less often on a warm phone. */
+    @Test
+    fun theCameraRestsBehindTheScannersPages() {
+        assertTrue(Regex("onChange\\(of: camera\\.scan\\.reviewing, initial: true\\)[^\n]*camera\\.cover\\(on: over\\)").containsMatchIn(screens.getValue("CameraHome.swift")))
+        val engine = kotlin("camera/IosCameraEngine.kt")
+        assertTrue("session.stopRunning()" in engine.substringAfter("override fun setCovered("))
+        assertTrue("thermalState" in engine.substringAfter("private fun frameGap()"))
+    }
+
+    /** Build 19, "the best" edges: Android's network, tested on the phone before it is used, with Vision behind it. */
+    @Test
+    fun theCornerModelIsAndroidsAndIsTested() {
+        assertTrue("CoreMlCorners.open() ?: VisionCorners()" in kotlin("scan/IosScanPlatform.kt"))
+        assertTrue("if (CornerSelfTest.passes(net)) return net" in kotlin("scan/CoreMlCorners.kt"))
+        // The file `tools/make_corners_mlmodel.py` made and compared with Android's; Xcode compiles it into the app.
+        val model = java.security.MessageDigest.getInstance("SHA-256").digest(root.resolve("iosApp/Cairn/Models/Corners.mlmodel").readBytes())
+        assertEquals("a6e70c9b8a4dacffd3007054fc8739c0814fce02f0154fe36cad1aef74af041c", model.joinToString("") { "%02x".format(it) })
+        val project = root.resolve("iosApp/project.yml").readText()
+        assertTrue("- path: Cairn/Models/Corners.mlmodel\n        buildPhase: sources" in project)
+        assertTrue("COREML_CODEGEN_LANGUAGE: None" in project)
+        // The pixel work is Kotlin: the phone's build has the optimised framework, and the workflow makes that one.
+        assertTrue("iosArm64/releaseFramework" in project.substringAfter("        Debug:").substringBefore("        Release:"))
+        assertTrue(":shared:linkReleaseFrameworkIosArm64" in root.resolve("codemagic.yaml").readText().substringAfter("  ios-app:").substringBefore("  ios-boards:"))
     }
 
     /** P33.22 B: one window on iPhone, set where the scan is made and not by Android's new look, which stays off. */
@@ -143,7 +215,7 @@ class IosCameraSourceTest {
     fun theScannerIsOneWindowWithoutAndroidsNewLook() {
         val host = kotlin("IosAppHost.kt")
         val made = host.substringAfter("override fun newScan(").substringBefore("private val scanGallery")
-        assertTrue(".also { it.oneWindow = true }" in made)
+        assertTrue("it.oneWindow = true" in made)
         assertFalse("emberUi" in host)
         val camera = code(root.resolve("shared/src/commonMain/kotlin/com/cairnlabs/core/VaultApp.kt"))
             .substringAfter("made = host.newScan(vault)").substringBefore("made.setDestination(")
@@ -188,26 +260,33 @@ class IosCameraSourceTest {
         assertTrue("NSCameraUsageDescription" in plist && "NSMicrophoneUsageDescription" in plist)
         assertFalse("NSPhotoLibrary" in plist)
         val project = root.resolve("iosApp/project.yml").readText()
-        for (f in listOf("Vision", "CoreVideo", "CoreMotion", "AudioToolbox", "AVFoundation", "CoreMedia")) assertTrue("- \"$f\"" in project, f)
+        for (f in listOf("Vision", "CoreML", "CoreVideo", "CoreMotion", "AudioToolbox", "AVFoundation", "CoreMedia")) assertTrue("- \"$f\"" in project, f)
     }
 
-    private fun part(name: String) = screens.getValue("ScanFlow.swift").substringAfter("private struct $name").substringBefore("\nprivate struct ")
+    /** A struct of the scanner's pages, whichever of their files it is in. */
+    private fun part(name: String): String {
+        val start = Regex("(?m)^(private )?struct $name\\b")
+        val text = listOf("ScanFlow.swift", "ScanEditor.swift", "ScanSave.swift", "ScanMarkup.swift").map(screens::getValue)
+            .single { start.containsMatchIn(it) }
+        return text.substring(start.find(text)!!.range.last + 1).split(Regex("\n(?:private )?struct ")).first()
+    }
 
     /** P33.22 B: the Pages page and the page editor are one window, with Undo and Next at its top. */
     @Test
     fun theScanEditorIsOneWindow() {
-        val flow = screens.getValue("ScanFlow.swift")
+        val flow = listOf("ScanFlow.swift", "ScanEditor.swift", "ScanSave.swift").joinToString("\n", transform = screens::getValue)
         for (gone in listOf("PagesPage", "EditPage", "Delete this page?")) assertFalse(gone in flow, gone)
-        assertTrue("case 2: EditorPage(box: box, toast: \$toast)" in flow)
+        assertTrue("EditorPage(box: box, toast: \$toast)" in flow)
         val editor = part("EditorPage")
         for (used in listOf("scan.windowTitle", "scan.undoChange()", "scan.canUndoChange", "scan.windowNext", "scan.canGoOn", "scan.toSave()", "Announcement")) {
             assertTrue(used in editor, used)
         }
-        assertEquals(2, Regex("Watched\\(box\\.scanWatch\\)").findAll(editor).count(), "the toolbar's two buttons are drawn again")
-        assertTrue("camera.scan.step != 2 ? nil : .dark" in screens.getValue("CameraHome.swift"), "always dark")
+        assertEquals(2, Regex("Watched\\(box\\.scanWatch\\)").findAll(editor).count(), "the toolbar's two places are drawn again")
+        assertTrue("camera.scan.step >= 4 ? nil : .dark" in screens.getValue("CameraHome.swift"), "the editor and Mark Up are dark")
+        assertTrue(".environment(\\.colorScheme, .dark)" in editor && ".toolbarColorScheme(.dark, for: .navigationBar)" in editor)
         val lines = part("EditorLines")
         for (line in listOf("scan.warningLines", "scan.progressLine", "scan.doneLine", "scan.hintLine", "scan.hintWarns", "scan.doneNumber")) assertTrue(line in lines, line)
-        assertTrue(".frame(height: room)" in lines, "the page does not jump")
+        assertTrue(".frame(height: tall)" in lines, "the page does not jump")
     }
 
     /** A grey tool still says why it cannot be used. */
@@ -237,6 +316,49 @@ class IosCameraSourceTest {
         assertTrue("scan.endDrag()" in edges.substringAfter(".onChange(of: touching)"))
         assertFalse("allChosen" in part("PageArea"), "leaving All mid-drag makes nothing anew")
         assertTrue("!reduceMotion" in part("TurnSpin"))
+    }
+
+    /** P33.24: Save is pushed over the editor; only the system's back from Save goes back, and only it has one. */
+    @Test
+    fun saveIsPushedOverTheEditor() {
+        val flow = part("ScanFlow")
+        assertTrue("NavigationStack(path: path(scan))" in flow)
+        assertTrue("get: { scan.step >= 4 ? [ScanRoute.save] : [] }" in flow)
+        assertTrue("if now.isEmpty, scan.step == 4 { scan.back() }" in flow)
+        assertTrue(".navigationBarBackButtonHidden(sealing)" in part("SavePage") && "let sealing: Bool = step >= 5" in part("SavePage"))
+    }
+
+    /** The tick waits for the shared model's "saved", and the form stays under the cover for a save that fails. */
+    @Test
+    fun theTickWaitsForTheSave() {
+        val cover = part("SealedCover")
+        assertEquals(1, Regex("\\btick\\.transition").findAll(cover).count())
+        assertTrue("if step == 6 { tick.transition" in cover)
+        assertTrue(".opacity(sealing ? 0 : 1)" in part("SavePage"))
+        assertTrue("reduceMotion" in cover && "reduceMotion" in part("BusyBar") && "reduceMotion" in part("WideChoice"))
+    }
+
+    /** One visit to Mark Up begins and ends once, also when the window goes at a lock. */
+    @Test
+    fun markUpIsEndedWhenItIsLeft() {
+        val editor = part("EditorPage")
+        assertEquals(1, Regex("scan\\.beginMarkup\\(\\)").findAll(editor).count())
+        assertEquals(1, Regex("scan\\.endMarkup\\(\\)").findAll(editor).count())
+        assertTrue("guard markWatch == nil" in editor && "guard let watch = markWatch" in editor)
+        assertTrue(".onChange(of: marking, initial: true)" in editor && ".onDisappear { stopMarks(scan) }" in editor)
+    }
+
+    /** Pictures are marked private, the spinner waits, the switch needs two pages, and Reduce Motion slides nothing. */
+    @Test
+    fun theEditorMovesCarefully() {
+        for (name in listOf("NeighbourPage", "LookLayers", "SavedStack", "PageStrip", "LookStrip", "EdgesArea")) {
+            assertTrue(".privacySensitive()" in part(name), name)
+        }
+        assertTrue("Task.sleep(for: .milliseconds(400))" in part("LateSpinner"))
+        assertTrue(Regex("if scan\\.allOffered \\{\\s*AllSwitch\\(box: box\\)").containsMatchIn(part("UnderPage")))
+        assertTrue("if !marking && !reduceMotion && width > 0" in part("LookPager"))
+        for (name in listOf("PageArea", "TurnSpin", "ToolRow")) assertTrue("reduceMotion" in part(name), name)
+        assertTrue(".id(scan.pageId)" in part("PageArea"), "no picture outlives its page")
     }
 
     /** The only page deleted: the camera offers it back, moving no button, and not under a picker. */

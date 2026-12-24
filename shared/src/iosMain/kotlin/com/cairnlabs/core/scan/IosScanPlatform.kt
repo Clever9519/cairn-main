@@ -194,12 +194,12 @@ class IosScanImage private constructor(
  *   ([ScanFilters]) and the marks ([PageMarks]). Every pixel array is zeroed after.
  * - **The PDF:** the shared [ScanPdfWriter], one page at a time: a JPEG from ImageIO, or for B&W an 8-bit grey PNG
  *   ([IosScanPng], zlib from iOS), never re-encoded.
- * - **Corners:** Apple's Vision ([VisionCorners], Owner's pick "Camera with Vision"), not the corner model.
+ * - **Corners:** Android's corner model through Core ML ([CoreMlCorners], P33.23), else Apple's Vision ([VisionCorners]).
  */
 @OptIn(ExperimentalForeignApi::class)
 class IosScanPlatform : ScanPlatform {
 
-    override fun openCornerNet(): CornerNet = VisionCorners()
+    override fun openCornerNet(): CornerNet = CoreMlCorners.open() ?: VisionCorners()
 
     override fun decodeJpeg(jpeg: ByteArray): ScanImage? = try {
         decode(jpeg, ScanMath.HIGH_SIDE)

@@ -4,7 +4,7 @@
 # - Test builds are "Cairn Dev", com.cairnlabs.app.dev, so the free test Apple ID never claims com.cairnlabs.app.
 # - iOS 26 and up, iPhone only. No entitlements file: Sideloadly's free Apple ID gives the default Keychain group.
 # - The Kotlin framework `Shared` is static and is linked from Gradle's output, made first by
-#   `./gradlew :shared:linkDebugFrameworkIosArm64 :shared:linkDebugFrameworkIosSimulatorArm64` (Release: the
+#   `./gradlew :shared:linkReleaseFrameworkIosArm64 :shared:linkDebugFrameworkIosSimulatorArm64` (Release: both
 #   linkReleaseFramework tasks). The folder is chosen by SDK.
 # - Unsigned on Codemagic: the phone build signs nothing (Sideloadly signs the .ipa); the simulator build is signed only
 #   "to run locally", which needs no Apple account.
@@ -33,6 +33,10 @@ targets:
       - path: Cairn
         excludes:
           - Info.plist
+          - Models
+      # P33.23: named, so that Xcode compiles it (Corners.mlmodelc in the app) and never only copies it.
+      - path: Cairn/Models/Corners.mlmodel
+        buildPhase: sources
     dependencies:
       - package: CairnKeys
         product: CairnKeys
@@ -44,7 +48,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.cairnlabs.app.dev
         MARKETING_VERSION: "1.0"
         # Raised by hand to the number of the Codemagic build; Help and Privacy shows it.
-        CURRENT_PROJECT_VERSION: "19"
+        CURRENT_PROJECT_VERSION: "20"
         INFOPLIST_FILE: Cairn/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         TARGETED_DEVICE_FAMILY: "1"
@@ -58,6 +62,8 @@ targets:
         # P33.8: the app icon (light, dark and tinted, drawn by tools/make_ios_icon.py) and Ember as the accent colour.
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        # P33.23: Models/Corners.mlmodel is compiled into the app and opened from Kotlin; no Swift class is made for it.
+        COREML_CODEGEN_LANGUAGE: None
         # Only the arm64 simulator framework is built.
         EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
         # The Kotlin framework (static, libsodium and Skia inside). -lc++: the Kotlin runtime and Skia are C++.
@@ -110,6 +116,9 @@ targets:
           # P33.11: page corners (Vision), camera frames, the level, the shutter sound, and the PDF's streams (zlib).
           - "-framework"
           - "Vision"
+          # P33.23: the page-corner model.
+          - "-framework"
+          - "CoreML"
           - "-framework"
           - "CoreVideo"
           - "-framework"
@@ -132,9 +141,11 @@ targets:
         CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]: YES
       configs:
         Debug:
+          # P33.23: the phone's test build has the optimised Kotlin framework. The scanner's pixel work is Kotlin, and
+          # without optimising it was far too slow to judge on a phone, and warmed it. The Swift side stays Debug.
           FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*]:
             - "$(inherited)"
-            - "$(SRCROOT)/../shared/build/bin/iosArm64/debugFramework"
+            - "$(SRCROOT)/../shared/build/bin/iosArm64/releaseFramework"
           FRAMEWORK_SEARCH_PATHS[sdk=iphonesimulator*]:
             - "$(inherited)"
             - "$(SRCROOT)/../shared/build/bin/iosSimulatorArm64/debugFramework"

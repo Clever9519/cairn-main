@@ -15,8 +15,8 @@ import kotlin.math.roundToInt
  * Returns null when the model can't run (missing file, out of memory, or closed).
  *
  * From Sealed Scan (P34). On Android it is ONNX Runtime with the vendored `assets/scan/corners.onnx`; the JVM tests
- * use a fake. On iPhone (P33.11, Owner's pick "Camera with Vision") Apple's Vision finds the page instead: it overrides
- * [guess] and never runs the model.
+ * use a fake. On iPhone it is the same network, made into a Core ML model (`CoreMlCorners`, P33.23); where that cannot
+ * be used, Apple's Vision finds the page instead: it overrides [guess] and never runs the model.
  */
 fun interface CornerNet {
     fun run(input: FloatArray): FloatArray?
@@ -27,6 +27,15 @@ fun interface CornerNet {
      * [mirror] asks for the steadier, slower look used on photos.
      */
     fun guess(img: ScanArgb, mirror: Boolean): CornerModel.Guess? = CornerModel.guess(this, img, mirror)
+
+    /**
+     * P33.23, iPhone: "no page" from this finder is the answer, and nothing else is asked. Otherwise the brightness-based
+     * [ScanEdges] looks as well, which draws an outline on a wall with a shadow on it (Owner, build 19).
+     */
+    val noPageIsFinal: Boolean get() = false
+
+    /** Of the four sides found, how many must lie on a real edge for it to be a page; for a finder that is easily fooled. */
+    val sidesNeeded: Int get() = 0
 
     /** Lets the model go (P34): later runs give null. The scanner closes its net when it ends. */
     fun close() {}

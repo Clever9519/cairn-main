@@ -59,6 +59,8 @@ struct CameraScreen: View {
         }
         .onChange(of: camera.recording) { _, _ in settings = false }
         .onChange(of: camera.scanning) { _, _ in settings = false }
+        // The panel holds the settings of one mode.
+        .onChange(of: camera.video) { _, _ in settings = false }
         // Here, not at the "+": turning the phone makes the row below anew, and the list would close with it.
         .sheet(isPresented: vaultList) { VaultPhotosSheet(box: box) }
         .onAppear { if firstCorner == nil { firstCorner = .some(camera.cornerKey) } }
@@ -75,23 +77,19 @@ struct CameraScreen: View {
 
     // MARK: - Layouts
 
-    /// Every button stands at one place in every mode (Owner, build 18: "not aligned properly"): the bars are measured from
-    /// the top and the bottom, and only the picture between them changes. A tall picture (Video, 16:9) keeps the full width
-    /// and runs on behind the bottom buttons, as Apple's Camera does; it was made narrow, with black at both sides.
+    /// The buttons and the picture stand at one place in every mode (Owner, builds 18 and 19): the bars are measured from
+    /// the top and the bottom, and the picture between them is always 3:4, never behind the shutter. Video fills it, so a
+    /// video holds a little more above and below than is shown; in 16:9 what a photo leaves out at the sides is dark.
     private func upright(_ camera: IosCamera, _ size: CGSize) -> some View {
         let small: Bool = size.height < 700
         let edge: CGFloat = small ? 4 : 8
         let bar: CGFloat = 44 + edge * 2
         let note: CGFloat = small ? 30 : 36
         let bottom: CGFloat = 44 + 8 + 80 + note
-        let aspect: CGFloat = CGFloat(max(camera.aspect, 0.3))
-        let tall: Bool = aspect < 0.65 && !camera.scanning
-        let room: CGFloat = max(120, size.height - bar - (tall ? 0 : bottom))
-        let height: CGFloat = min(size.width / aspect, room)
-        // How far the picture runs on behind the bottom buttons.
-        let under: CGFloat = max(0, bar + height - (size.height - bottom))
+        let room: CGFloat = max(120, size.height - bar - bottom)
+        let height: CGFloat = min(size.width * 4 / 3, room)
         return ZStack(alignment: .top) {
-            finder(camera, CGSize(width: min(size.width, height * aspect), height: height), under: under)
+            finder(camera, CGSize(width: height * 3 / 4, height: height))
                 .frame(maxWidth: .infinity)
                 .padding(.top, bar)
             VStack(spacing: 0) {
@@ -115,10 +113,9 @@ struct CameraScreen: View {
 
     /// The phone held sideways: the preview on the left, everything else in a column beside it.
     private func sideways(_ camera: IosCamera, _ size: CGSize) -> some View {
-        let aspect: CGFloat = CGFloat(max(camera.aspect, 0.3))
-        let width: CGFloat = max(120, min(size.height * aspect, size.width - 268))
+        let width: CGFloat = max(120, min(size.height * 4 / 3, size.width - 268))
         return HStack(spacing: 12) {
-            finder(camera, CGSize(width: width, height: min(size.height, width / aspect)))
+            finder(camera, CGSize(width: width, height: width * 3 / 4))
                 .frame(maxHeight: .infinity)
             VStack(spacing: 10) {
                 top(camera)
@@ -218,20 +215,13 @@ struct CameraScreen: View {
 
     // MARK: - The preview and what lies on it
 
-    private func finder(_ camera: IosCamera, _ size: CGSize, under: CGFloat = 0) -> some View {
+    private func finder(_ camera: IosCamera, _ size: CGSize) -> some View {
         CameraFinder(box: box, size: size, toast: $toast)
             .overlay { Color.black.opacity(blink).allowsHitTesting(false).accessibilityHidden(true) }
-            // Dark behind the buttons that lie on the picture, so they can be read on a bright one.
-            .overlay(alignment: .bottom) {
-                if under > 0 {
-                    LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom)
-                        .frame(height: under + 40).allowsHitTesting(false).accessibilityHidden(true)
-                }
-            }
             .overlay { if let notice = camera.notice { noticeCard(camera, notice) } }
             .overlay(alignment: .top) { lines(camera).padding(.top, camera.scanning ? 72 : 12).padding(.horizontal, 16) }
-            .overlay(alignment: .bottom) { if camera.zoomOffered && !camera.recording { zooms(camera).padding(.bottom, under + 14) } }
-            .overlay(alignment: .bottom) { pageUndo(camera).padding(.bottom, under + (camera.zoomOffered ? 66 : 14)) }
+            .overlay(alignment: .bottom) { if camera.zoomOffered && !camera.recording { zooms(camera).padding(.bottom, 14) } }
+            .overlay(alignment: .bottom) { pageUndo(camera).padding(.bottom, camera.zoomOffered ? 66 : 14) }
             .overlay {
                 if settings {
                     // A tap outside the panel closes it and does nothing else.
@@ -241,7 +231,7 @@ struct CameraScreen: View {
             }
             .overlay(alignment: .top) {
                 if settings {
-                    CameraPanel(box: box, room: size.height - under - 16)
+                    CameraPanel(box: box, room: size.height - 16)
                         .padding(.horizontal, 12).padding(.top, 8)
                         .transition(.opacity)
                 }
@@ -357,7 +347,8 @@ struct CameraScreen: View {
     private func modes(_ camera: IosCamera) -> some View {
         let labels = camera.modeLabels
         let chosen = Int(camera.modeIndex)
-        // Equal columns, so the middle one (Photo) stands exactly over the shutter.
+        // Close together (Owner, build 19), with Photo exactly over the shutter: it takes its own width, and the two
+        // beside it share the rest equally and lean on it.
         return HStack(spacing: 0) {
             ForEach(Array(labels.enumerated()), id: \.offset) { i, label in
                 Button { camera.chooseMode(index: Int32(i)) } label: {
@@ -365,15 +356,18 @@ struct CameraScreen: View {
                         .foregroundStyle(i == chosen ? Palette.onEmber : .white)
                         .padding(.horizontal, 14).frame(minHeight: 44)
                         .background { if i == chosen { Capsule().fill(Palette.emberFill).padding(.vertical, 5) } }
-                        .frame(maxWidth: .infinity)
                         .contentShape(.rect)
                 }
                 .accessibilityAddTraits(i == chosen ? .isSelected : [])
+                .frame(maxWidth: i == 1 ? nil : .infinity, alignment: i == 0 ? .trailing : .leading)
+                .layoutPriority(i == 1 ? 1 : 0)
             }
+            // A note's camera has no Doc Scan: its place is kept, or Photo would leave the middle.
+            if labels.count == 2 { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
         }
         .buttonStyle(.plain)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-        .frame(maxWidth: 330)
+        .frame(maxWidth: 360)
         .frame(height: 44)
         .opacity(camera.previewing ? 1 : 0)
         .disabled(!camera.previewing || camera.taking)

@@ -7,7 +7,7 @@ import com.cairnlabs.core.scan.ScanQuad
 import com.cairnlabs.core.scan.ScanStep
 import com.cairnlabs.core.scan.ScanView
 
-/** The tools under the page, in their order. */
+/** The tools under the page, in their order. The iPhone's bar has the first four; Retake and Delete are under More. */
 internal enum class ScanToolKind { EDGES, LOOK, TURN, MARK_UP, RETAKE, DELETE }
 
 /** One tool as it stands now. Not [enabled]: drawn grey, and a tap shows [refusal]. */
@@ -23,14 +23,21 @@ internal class ScanToolState(
 )
 
 /*
- * P33.22 B: the rules and words of the iPhone's one-window scan editor (`IosScan`, `ScanFlow.swift`), over the shared
+ * P33.22 B: the rules and words of the iPhone's one-window scan editor (`IosScan`, `ScanEditor.swift`), over the shared
  * [ScanModel]. They are what Android's window ([ScanEditorWindow]) does, apart from its composables; Android does not use
- * this file. The iPhone differs in two things: Mark Up is a page of its own with its own Undo, and titles are in title case.
+ * this file. The iPhone differs in two things: Mark Up has its own bar and Undo, and titles are in title case.
  */
 internal object IphoneScanEditor {
     const val NEXT = "Next"
     const val MOVE_EARLIER = "Move Earlier"
     const val MOVE_LATER = "Move Later"
+    const val PREVIOUS_PAGE = "Previous Page"
+    const val NEXT_PAGE = "Next Page"
+    const val APPLY_ALL = "Apply to All Pages"
+    const val MORE = "More"
+    const val ADD_PAGES = "Add Pages"
+    const val RETAKE_PAGE = "Retake Page"
+    const val DELETE_PAGE = "Delete Page"
 
     private fun index(model: ScanModel) = model.session.pages.indexOfFirst { it.id == model.selectedId }
 
@@ -53,11 +60,9 @@ internal object IphoneScanEditor {
         return if (model.undoLast() && what != null) "Undone: $what" else null
     }
 
-    // ---- The strip ----
+    // ---- The switch for all pages, and the strip ----
 
     fun allOffered(model: ScanModel): Boolean = model.session.pages.size > 1
-
-    fun allLabel(model: ScanModel): String = "All ${model.session.pages.size} pages"
 
     fun canAdd(model: ScanModel): Boolean = model.hasCamera && !model.session.isFull
 

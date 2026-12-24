@@ -268,6 +268,12 @@ interface CameraEngine {
     /** The photo's shape (P8.4); rebinds in photo mode. */
     fun setRatio(ratio: PhotoRatio) {}
 
+    /**
+     * P33.23: something covers the whole camera (true), such as the scanner's pages, or no longer does. An engine whose
+     * camera would run on behind it, warming the phone, stops it meanwhile (iPhone).
+     */
+    fun setCovered(covered: Boolean) {}
+
     /** Frame rate and stabilisation (P8.4); rebinds in video mode. */
     fun setVideoOptions(options: VideoOptions) {}
 
@@ -483,6 +489,8 @@ class CameraModel(
         private set(value) {
             scanningState = value
             syncScan()
+            // Photo's level and self light do not show in Doc scan.
+            syncBrightness()
         }
     private var scanningState by mutableStateOf(false)
 
@@ -490,6 +498,9 @@ class CameraModel(
 
     /** P36.16: the lens and zoom Photo or Video had before Doc scan, to give back; null outside Doc scan. */
     private var beforeScan: Pair<Lens, Float>? = null
+
+    /** The shape photos are taken in now: Photo's choice, but always the whole 4:3 in Doc scan (Owner, build 19). */
+    private val shotRatio: PhotoRatio get() = if (beforeScan != null) PhotoRatio.FOUR_THREE else ratio
 
     /** A zoom to set once the lens being opened has said what it can do. */
     private var zoomDue: Float? = null
@@ -505,6 +516,7 @@ class CameraModel(
             lens = Lens.BACK
             if (engine != null || status == CameraStatus.ERROR) open()
         } else {
+            engine?.setRatio(shotRatio)
             zoomTo(1f)
         }
     }
@@ -520,6 +532,7 @@ class CameraModel(
                 zoomDue = at
             }
         } else {
+            engine?.setRatio(shotRatio)
             zoomTo(at)
         }
     }
@@ -657,9 +670,9 @@ class CameraModel(
         private set
     private var stopGravity: (() -> Unit)? = null
 
-    /** The gravity sensor runs only while the hint can show: on, Photo, the preview up, no countdown. */
+    /** The gravity sensor runs only while the hint can show: on, Photo (not Doc scan), the preview up, not covered. */
     private fun syncLevel() {
-        val want = level && !released && mode == CaptureMode.PHOTO && status == CameraStatus.PREVIEWING
+        val want = level && !released && mode == CaptureMode.PHOTO && !scanningState && !covered && status == CameraStatus.PREVIEWING
         if (want && stopGravity == null) {
             levelReading.reset()
             stopGravity = gravity { x, y, z ->
@@ -682,12 +695,12 @@ class CameraModel(
         private set
 
     /**
-     * The self illumination is lit (P8.10): on, the front camera, Photo, and
+     * The self illumination is lit (P8.10): on, the front camera, Photo (not Doc scan), and
      * the preview showing. The screen around the preview is white and at full
      * brightness.
      */
     val selfLighting: Boolean
-        get() = selfLight && lens == Lens.FRONT && mode == CaptureMode.PHOTO && status == CameraStatus.PREVIEWING && !released
+        get() = selfLight && lens == Lens.FRONT && mode == CaptureMode.PHOTO && !scanning && status == CameraStatus.PREVIEWING && !released
 
     /** Seconds left on the self-timer, or null when it is not counting (P8.4). */
     var countdown by mutableStateOf<Int?>(null)
@@ -826,6 +839,24 @@ class CameraModel(
 
     fun openSettings() = permission.openSettings()
 
+    private var covered = false
+    private var coverTold = false
+
+    /** P33.23: the scanner's pages lie over the whole camera, or no longer do ([CameraEngine.setCovered]). */
+    fun cover(on: Boolean) {
+        covered = on
+        syncCover()
+        syncLevel()
+    }
+
+    /** The engine rests under a cover, but not before the photo it is taking has arrived. */
+    private fun syncCover() {
+        val rest = covered && !taking
+        if (rest == coverTold) return
+        coverTold = rest
+        engine?.setCovered(rest)
+    }
+
     fun switchLens() {
         if (!canSwitch || released || taking || recording) return
         stopCountdown()
@@ -953,7 +984,7 @@ class CameraModel(
     fun selectRatio(newRatio: PhotoRatio) {
         if (newRatio == ratio || taking || recording || countdown != null || released) return
         ratio = newRatio
-        engine?.setRatio(newRatio)
+        engine?.setRatio(shotRatio)
         choicesChanged()
     }
 
@@ -1012,6 +1043,7 @@ class CameraModel(
     /**
      * The shutter. With the self-timer on, the first press counts down and
      * the photo is taken at zero; a press while counting stops it (P8.4).
+     * The timer is Photo's: a page in Doc scan is taken at the press (Owner, build 19).
      */
     fun shutter() {
         if (countdown != null) {
@@ -1022,7 +1054,7 @@ class CameraModel(
         if (!canShoot) return
         // Refused at the press, not after the countdown.
         if (!scanning && allowance?.check(LimitKind.PHOTOS) == false) return
-        if (timer == SelfTimer.OFF) take() else tick(timer.seconds)
+        if (timer == SelfTimer.OFF || scanning) take() else tick(timer.seconds)
     }
 
     private fun tick(left: Int) {
@@ -1105,6 +1137,7 @@ class CameraModel(
                         saved(item)
                     }
                 }
+                syncCover()
                 finishClose()
             }
         }
@@ -1115,6 +1148,7 @@ class CameraModel(
                 dropShotHold()
                 failed++
                 shotsFailed++
+                syncCover()
                 finishClose()
             }
         }
@@ -1398,7 +1432,7 @@ class CameraModel(
         torch = false
         engine = newEngine(chosen, events).also {
             events.owner = it
-            it.setRatio(ratio)
+            it.setRatio(shotRatio)
             it.setVideoOptions(videoOptions)
             it.setPhotoOptions(photoOptions)
             it.setFocusTimeout(focusTimeout)
@@ -1406,6 +1440,8 @@ class CameraModel(
             it.setFlash(flash)
             it.setMode(mode)
         }
+        coverTold = false
+        syncCover()
         syncScan()
     }
 

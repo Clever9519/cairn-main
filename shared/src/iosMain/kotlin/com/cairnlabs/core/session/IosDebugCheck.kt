@@ -40,7 +40,7 @@ import platform.darwin.dispatch_get_main_queue
  * Names and numbers only, never a value or a key byte (rule 2). **Main thread only**; every answer comes back on it.
  *
  * - [runKeyChecks]: [KeyCheck] on the vault's worker, with the Keychain and the Enclave shim `IosStartup.launch` made,
- *   then [IosPhotoTiming]'s two photo timings (a made-up picture; the number is milliseconds).
+ *   then [IosPhotoTiming]'s two photo timings and the scanner's two (made-up pictures; the number is milliseconds).
  * - [biometry]: what the phone has, with no prompt.
  * - [askForFace]: one Face ID or Touch ID prompt, answered "accepted", "cancelled" or the error's name. It opens no key
  *   and touches no Keychain item.
@@ -58,7 +58,7 @@ object IosDebugCheck {
             return
         }
         keys.worker {
-            val results = KeyCheck(keys.keychain, keys.enclave).run() + IosPhotoTiming.run()
+            val results = KeyCheck(keys.keychain, keys.enclave).run() + IosPhotoTiming.run() + com.cairnlabs.core.scan.IosScanCheck.run()
             onMain { onDone(results) }
         }
     }

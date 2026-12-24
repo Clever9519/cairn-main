@@ -1579,7 +1579,12 @@ internal class IosAppHost(
         allowance = itemAllowance(vault),
         holdIdle = ::holdIdle,
         gallery = scanGallery,
-    ).also { it.oneWindow = true }.also { scanUsedPhotos = false }
+    ).also {
+        it.oneWindow = true
+        // A little more than the editor's 0.2 s fade.
+        it.wipeAfterFade = { wipe -> iosSchedule(300, wipe) }
+        scanUsedPhotos = false
+    }
 
     /** The newest scan was given photos from Apple's Photos, which still has them: the proof does not say it has none. Main thread. */
     internal var scanUsedPhotos = false
@@ -1610,7 +1615,11 @@ internal class IosAppHost(
     private val scanPlatform = com.cairnlabs.core.scan.IosScanPlatform()
 
     /** The scanner's own serial queue: finding pages and drawing them never waits behind the vault's work. */
-    private val scanQueue = platform.darwin.dispatch_queue_create("cairn.scan", null)
+    private val scanQueue = platform.darwin.dispatch_queue_create(
+        "cairn.scan",
+        // The owner waits for what it draws (P33.23): without a class of its own it could run on the slow cores.
+        platform.darwin.dispatch_queue_attr_make_with_qos_class(null, platform.posix.QOS_CLASS_USER_INITIATED, 0),
+    )
 
     private fun onScanWorker(block: () -> Unit) = platform.darwin.dispatch_async(scanQueue, block)
 

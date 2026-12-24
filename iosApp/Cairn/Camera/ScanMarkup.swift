@@ -3,57 +3,58 @@ import SwiftUI
 import UIKit
 
 /*
- * P33.11: Mark Up: black boxes over what to hide, and a signature drawn with the finger. A drag makes a box; a tap picks
- * a mark; the picked one moves with a drag and is resized by its corners. `IosScan` keeps the marks and gives every
- * finished change to the shared model at once, so what a box covers is never in what is saved. The signature is for this
- * scan only, in memory only.
+ * P33.11: Mark Up, in the editor's window (P33.24): black boxes over what to hide, and a signature drawn with the
+ * finger. A drag makes a box; a tap picks a mark; the picked one moves with a drag and is resized by its corners.
+ * `IosScan` keeps the marks and gives every finished change to the shared model at once, so what a box covers is never in
+ * what is saved. The signature is for this scan only, in memory only.
  */
-struct MarkupPage: View {
+
+/// The marks over the page, once it is drawn without them. The page under them is the editor's own, so it does not move.
+struct MarkLayer: View {
     let box: CameraBox
-    @State private var watch: KotlinWatch?
-    @State private var pad = false
+    let watch: KotlinWatch?
 
     var body: some View {
         let _ = box.scanWatch.tick
         let _ = watch?.tick
         let scan = box.camera.scan
-        VStack(spacing: 10) {
-            GeometryReader { space in
-                Watched(box.scanWatch) {
-                    if let picture = scan.result {
-                        MarkArea(scan: scan, watch: watch, picture: picture, space: space.size)
-                    } else {
-                        ProgressView().controlSize(.large).frame(width: space.size.width, height: space.size.height)
-                    }
+        GeometryReader { space in
+            Watched(box.scanWatch, also: watch) {
+                if let picture = scan.result {
+                    MarkArea(scan: scan, watch: watch, picture: picture, space: space.size)
                 }
             }
-            .padding(.horizontal, 12)
-            Text(scan.markHint ?? " ").font(.footnote).foregroundStyle(Palette.muted).multilineTextAlignment(.center).padding(.horizontal, 20)
-            HStack(alignment: .top, spacing: 4) {
-                ScanTool(name: "Black Out", symbol: "rectangle.fill", on: scan.blackOut) { scan.chooseBlackOut() }
-                ScanTool(name: "Sign", symbol: "signature", on: false) { if !scan.placeSignature() { pad = true } }
-                    .contextMenu { if scan.hasSignature { Button("Sign Again", systemImage: "signature") { pad = true } } }
-                    .disabled(scan.result == nil)
-                ScanTool(name: "Undo", symbol: "arrow.uturn.backward", on: false) { scan.undoMark() }.disabled(!scan.canUndo).opacity(scan.canUndo ? 1 : 0.5)
-                ScanTool(name: "Delete", symbol: "trash", on: false) { scan.deleteMark() }.disabled(scan.markPicked < 0).opacity(scan.markPicked >= 0 ? 1 : 0.5)
-            }
-            .padding(.horizontal, 12)
         }
-        .padding(.bottom, 8)
-        .navigationTitle(iphoneCase(scan.markupPageTitle))
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { Button(W.DONE) { scan.back() }.fontWeight(.semibold) }
+    }
+}
+
+/// Black Out, Sign, Undo and Delete, on the editor's bar.
+struct MarkBar: View {
+    let box: CameraBox
+    let watch: KotlinWatch?
+    @Binding var pad: Bool
+
+    var body: some View {
+        let _ = box.scanWatch.tick
+        let _ = watch?.tick
+        let scan = box.camera.scan
+        HStack(spacing: 2) {
+            tool("Black Out", "rectangle.fill", on: scan.blackOut) { scan.chooseBlackOut() }
+            tool("Sign", "signature", on: false) { if !scan.placeSignature() { pad = true } }
+                .contextMenu { if scan.hasSignature { Button("Sign Again", systemImage: "signature") { pad = true } } }
+                .disabled(scan.result == nil)
+            tool("Undo", "arrow.uturn.backward", on: false) { scan.undoMark() }.disabled(!scan.canUndo).opacity(scan.canUndo ? 1 : 0.5)
+            tool("Delete", "trash", on: false) { scan.deleteMark() }.disabled(scan.markPicked < 0).opacity(scan.markPicked >= 0 ? 1 : 0.5)
         }
-        .onAppear {
-            scan.beginMarkup()
-            if watch == nil { watch = KotlinWatch { scan.watchedMarks() } }
+    }
+
+    private func tool(_ name: String, _ symbol: String, on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            BarLabel(name: name, symbol: symbol, color: on ? Palette.emberFill : Color.white)
+                .background { if on { Capsule().fill(Color.white.opacity(0.16)) } }
         }
-        .onDisappear {
-            watch?.close()
-            watch = nil
-            scan.endMarkup()
-        }
-        .sheet(isPresented: $pad, onDismiss: { scan.clearPad() }) { SignaturePad(scan: scan) }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -74,8 +75,6 @@ private struct MarkArea: View {
         let marks = scan.marks
         let picked = Int(scan.markPicked)
         ZStack(alignment: .topLeading) {
-            Image(uiImage: picture).resizable().frame(width: size.width, height: size.height)
-                .privacySensitive().accessibilityLabel("The page")
             Canvas { context, area in
                 for mark in marks { draw(mark, in: context, area) }
                 if marks.indices.contains(picked) {
@@ -202,7 +201,7 @@ private final class PadInk {
     }
 }
 
-private struct SignaturePad: View {
+struct SignaturePad: View {
     let scan: IosScan
     @Environment(\.dismiss) private var dismiss
     @State private var ink = PadInk()

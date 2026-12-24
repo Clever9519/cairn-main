@@ -17,7 +17,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** P33.22: what Get Started does by itself on iPhone ([GuideCard]), with Android's times. */
+/** P33.22, P33.24: what Get Started does on iPhone ([GuideCard]), with Android's times for its end. */
 class GuideCardTest {
 
     private object NoPictures : ThumbnailSource<String> {
@@ -75,67 +75,58 @@ class GuideCardTest {
     private fun card(gallery: GalleryModel<String>) = GuideCard(guide, gallery, ::schedule)
 
     @Test
-    fun itOpensByItselfOnceForAMomentAndNeverAgain() {
+    fun itNeverOpensByItselfAndShowsTheNextStepOnly() {
         val card = card(gallery())
         assertTrue(card.visible)
-        assertFalse(card.open, "nothing happens unseen")
         card.appeared()
-        assertTrue(card.open)
+        assertFalse(card.open)
+        assertTrue(steps.isEmpty(), "no timer runs")
         assertEquals("0 of 4", card.countText)
-        pass(3_599)
+        assertEquals(GuideTask.WORDS, card.next)
+        guide.tick(GuideTask.PHOTO)
+        assertEquals(GuideTask.WORDS, card.next, "the first one not done")
+        guide.tick(GuideTask.WORDS)
+        assertEquals(GuideTask.SCAN, card.next)
+        assertEquals("2 of 4", card.countText)
+    }
+
+    @Test
+    fun theSheetOpensOnATapAndGoesWhenThePageDoes() {
+        val card = card(gallery())
+        card.appeared()
+        card.openSheet()
         assertTrue(card.open)
-        pass(1)
+        card.closeSheet()
         assertFalse(card.open)
+        card.openSheet()
         card.left()
+        assertFalse(card.open)
         card.appeared()
         assertFalse(card.open)
-        val next = card(gallery())
-        next.appeared()
-        assertFalse(next.open, "nor after a lock, nor in another vault")
     }
 
     @Test
-    fun leftEarlyItIsFoldedAndATouchKeepsItOpen() {
-        val early = card(gallery())
-        early.appeared()
-        early.left()
-        assertFalse(early.open)
-        assertTrue(steps.isEmpty(), "no timer runs on for a page that is gone")
-
-        guide.reset()
-        val touched = card(gallery())
-        touched.appeared()
-        touched.read(GuideTask.SCAN)
-        assertEquals(GuideTask.SCAN, touched.about)
-        pass(10_000)
-        assertTrue(touched.open)
-        assertEquals("1 of 4", touched.countText, "reading a task ticks it, as on Android")
-        touched.read(GuideTask.SCAN)
-        assertNull(touched.about, "a second tap hides the line")
-        touched.toggle()
-        assertFalse(touched.open)
-    }
-
-    @Test
-    fun theLastTickThenTheCatThenGoneForGood() {
-        guide.openedOnce()
+    fun theLastBarThenTheCatThenGoneForGood() {
         val gallery = gallery()
         val card = card(gallery)
         card.appeared()
-        card.toggle()
-        for (task in listOf(GuideTask.WORDS, GuideTask.PHOTO, GuideTask.SCAN)) card.read(task)
+        card.openSheet()
+        for (task in listOf(GuideTask.WORDS, GuideTask.PHOTO, GuideTask.SCAN)) guide.tick(task)
         assertFalse(card.allDone)
         // The backup was turned on: the area holds it, the file does not.
         backupOn = true
         gallery.refresh()
         assertTrue(card.allDone, "all done is four")
+        assertNull(card.next)
         card.check()
         assertTrue(card.open && !card.allSet, "the last tick is seen first")
         pass(699)
         assertFalse(card.allSet)
         pass(1)
-        assertTrue(card.allSet && card.visible)
+        assertTrue(card.allSet && card.visible && !card.open)
         assertTrue(newGuide().state.finished, "noted as it is shown, so a lock does not bring it back")
+        card.openSheet()
+        assertFalse(card.open)
         pass(4_199)
         assertTrue(card.visible)
         pass(1)
@@ -147,12 +138,13 @@ class GuideCardTest {
     }
 
     @Test
-    fun foldedTheCatComesAtOnceAndLeavingEarlyEndsIt() {
+    fun leavingTheCatEarlyEndsIt() {
         val card = card(gallery())
         IphoneGuideWords.TASKS.forEach(guide::tick)
-        assertTrue(card.allSet && !card.open)
-        assertFalse(guide.state.finished, "not seen yet")
+        assertFalse(card.allSet || guide.state.finished, "not seen yet")
         card.appeared()
+        assertFalse(card.allSet, "the full bars are seen first")
+        pass(700)
         assertTrue(card.allSet && guide.state.finished)
         pass(1_000)
         card.left()
@@ -164,11 +156,9 @@ class GuideCardTest {
 
     @Test
     fun leftBeforeTheCatWasSeenItComesNextTime() {
-        guide.openedOnce()
         val card = card(gallery())
         card.appeared()
-        card.toggle()
-        IphoneGuideWords.TASKS.dropLast(1).forEach(card::read)
+        IphoneGuideWords.TASKS.dropLast(1).forEach(guide::tick)
         var went: GuideTask? = null
         card.go(GuideTask.BACKUP) { went = it }
         assertEquals(GuideTask.BACKUP, went)
@@ -184,7 +174,6 @@ class GuideCardTest {
     @Test
     fun aTaskThePhoneDoesNotHaveDoesNothing() {
         val card = card(gallery())
-        card.read(GuideTask.SHORTCUTS)
         card.go(GuideTask.SHORTCUTS) { error("no such place") }
         assertEquals(GuideState(), guide.state)
     }

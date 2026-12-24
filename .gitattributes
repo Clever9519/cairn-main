@@ -22,3 +22,5 @@ testvectors/v2/README.md text
 tools/check.sh text eol=lf
 # The scanner's corner model is checked against its SHA-256 (P34): never touch its bytes.
 androidApp/src/main/assets/scan/*.onnx binary
+# The same model for the iPhone (P33.23, tools/make_corners_mlmodel.py).
+iosApp/Cairn/Models/*.mlmodel binary

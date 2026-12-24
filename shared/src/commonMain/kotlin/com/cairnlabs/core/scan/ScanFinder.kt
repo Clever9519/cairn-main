@@ -13,7 +13,8 @@ import kotlin.math.abs
  *    colour as well as brightness, so corners land within a pixel or two instead of the
  *    model's 15 to 30.
  * 3. With no model (none on this phone, not loaded yet, or it failed) the brightness-based
- *    [ScanEdges] gives the rough outline instead, and the same snapping sharpens it.
+ *    [ScanEdges] gives the rough outline instead, and the same snapping sharpens it. On Android also when the model
+ *    sees no page; on iPhone the model's "no page" is the answer ([CornerNet.noPageIsFinal]).
  *
  * Unlike Sealed's global object, this is an instance: the scanner owns its finder and closes the net with [close]
  * when it ends (P34 plan §3.8). Everything runs on the phone; the model is a file in the app and nothing is fetched.
@@ -48,6 +49,8 @@ class ScanFinder(private val net: CornerNet?) {
             if (g != null && g.confidence >= MIN_CONFIDENCE) {
                 start = g.corners
                 confidence = g.confidence
+            } else if (g != null && net.noPageIsFinal) {
+                return null
             }
         }
         if (start == null) {
@@ -72,6 +75,7 @@ class ScanFinder(private val net: CornerNet?) {
         } finally {
             features.wipe()
         }
+        if (net != null && snapped.found < net.sidesNeeded) return null
         val c = snapped.corners
         var quad = ScanMath.order(List(4) { ScanPoint((c[2 * it] / w).coerceIn(0f, 1f), (c[2 * it + 1] / h).coerceIn(0f, 1f)) })
         if (!ScanMath.isUsableNormalised(quad, 0.04f)) {

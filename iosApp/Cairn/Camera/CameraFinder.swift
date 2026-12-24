@@ -27,7 +27,10 @@ struct CameraFinder: View {
             if let preview = camera.preview {
                 PreviewHolder(preview: preview)
             }
-            if camera.previewing && !camera.gridLines.isEmpty { GridLines(stops: camera.gridLines.map { $0.doubleValue }) }
+            if camera.previewing && camera.kept < 1 { CutSides(kept: kept(camera)) }
+            if camera.previewing && !camera.gridLines.isEmpty {
+                GridLines(stops: camera.gridLines.map { $0.doubleValue }).frame(width: kept(camera).width, height: kept(camera).height)
+            }
             if camera.scanning && camera.previewing { ScanOverlay(box: box, size: size, toast: $toast) }
             LevelMark(box: box)
             if let mark { FocusRing(box: box, mark: mark, size: size) }
@@ -47,6 +50,14 @@ struct CameraFinder: View {
         }
         .onChange(of: camera.focusLocked) { _, _ in fadeMarkLater(camera) }
         .onChange(of: camera.preview) { _, _ in mark = nil }
+    }
+
+    /// The part of the picture a photo keeps: all of it, or in 16:9 the middle of its shorter side.
+    private func kept(_ camera: IosCamera) -> CGSize {
+        let share: CGFloat = CGFloat(camera.kept)
+        return size.width > size.height
+            ? CGSize(width: size.width, height: size.height * share)
+            : CGSize(width: size.width * share, height: size.height)
     }
 
     // MARK: - Touches
@@ -177,6 +188,21 @@ private struct PreviewHolder: UIViewRepresentable {
         preview.frame = holder.bounds
         preview.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         holder.addSubview(preview)
+    }
+}
+
+/// Dark over what a 16:9 photo leaves out; the picture itself keeps its place and its size.
+private struct CutSides: View {
+    let kept: CGSize
+
+    var body: some View {
+        Canvas { context, size in
+            var outside = Path(CGRect(origin: .zero, size: size))
+            outside.addRect(CGRect(x: (size.width - kept.width) / 2, y: (size.height - kept.height) / 2, width: kept.width, height: kept.height))
+            context.fill(outside, with: .color(.black.opacity(0.65)), style: FillStyle(eoFill: true))
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

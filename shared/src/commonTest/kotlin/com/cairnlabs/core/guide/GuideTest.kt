@@ -106,6 +106,16 @@ class GuideTest {
         assertEquals("You're all set" to "That was all four.", w.ALL_SET_TITLE to w.ALL_SET_LINE)
         assertEquals(listOf("Save", "Take", "Scan", "Turn On"), w.TASKS.map(w::button))
         assertEquals("Turn on automatic backup", GuideTask.BACKUP.title)
+        assertEquals(
+            listOf(
+                "12 words that reset a forgotten PIN and open a backup.",
+                "The vault camera never saves to Photos.",
+                "An ID or a bill, saved so only you can open it.",
+                "An encrypted copy to a folder you choose.",
+            ),
+            w.TASKS.map(w::line),
+        )
+        assertEquals(listOf("key.horizontal", "camera", "doc.viewfinder", "externaldrive"), w.TASKS.map(w::symbol))
         for (said in w.TASKS.flatMap { listOf(it.title, w.line(it), w.button(it)) }) {
             for (word in listOf("home screen", "Google", "Drive", "iCloud", "gallery", "this phone", "the phone", "shortcut")) {
                 assertFalse(word in said, "$word in: $said")

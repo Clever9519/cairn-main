@@ -4,10 +4,14 @@ import UIKit
 
 /*
  * P33.10: the grid (board "photos" and "select"): large title, album row on top, months with their counts, tiles edge
- * to edge (3 columns, pinch for 2 to 5; twice as many, always even, on a regular width so a gap lies on iPhone Duo's
+ * to edge (2, 3 or 5 columns, start 3; twice as many, always even, on a regular width so a gap lies on iPhone Duo's
  * fold), Search, "…" and Lock top right, the floating Import and Camera bottom right, the undo bar above them. An
  * album is the same screen pushed over it (`inAlbum`). Selecting hides the tab bar and shows a bottom toolbar (Share,
  * Favourite, Add to Album, Delete); a sideways drag across tiles selects them all (P33.10b).
+ *
+ * P33.24: a pinch zooms the whole grid between the steps (`GridPinch.swift`), "…" has Zoom In and Zoom Out, and the
+ * step is kept while the app runs. So that every place in the grid is known (`GridZoom`), the page is a plain stack
+ * and each month's grid has its exact height.
  */
 struct PhotosScreen: View {
     let gallery: IosGallery
@@ -19,7 +23,11 @@ struct PhotosScreen: View {
     @Environment(\.horizontalSizeClass) private var widthClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selecting = false
-    @State private var columns = 3
+    /// The grid's width and a month header's height, measured, for the sums.
+    @State private var gridWidth: CGFloat = 0
+    @State private var headerHeight: CGFloat = 0
+    @State private var place = GridPlace()
+    @State private var pinch = GridPinchController()
     @State private var searchText = ""
     @State private var searching = false
     @State private var viewing: ViewerTarget?
@@ -35,17 +43,20 @@ struct PhotosScreen: View {
     @State private var lastPoint: CGPoint = .zero
     @Namespace private var zoom
 
-    private var shownColumns: Int {
-        // A regular width (iPhone Duo's inner display) gets twice the columns: always even (plan §4.8).
-        widthClass == .regular ? columns * 2 : columns
-    }
+    /// A regular width (iPhone Duo's inner display) gets twice the columns: always even (plan §4.8).
+    private var wide: Bool { widthClass == .regular }
+
+    private var step: Int { GridSteps.shared.step }
 
     var body: some View {
         let _ = watch.tick
         let months = tab.months
         let empty = tab.empty
+        let sums: GridZoom? = gridWidth > 0 ? tab.gridZoom(width: Double(gridWidth), header: Double(headerHeight), wide: wide) : nil
+        // What changes Get Started's height: gone, the next step, or "You're all set".
+        let guideShape: Int = tab.guide.visible ? (tab.guide.allSet ? 2 : 1) : 0
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: []) {
+            VStack(alignment: .leading, spacing: 0) {
                 if !inAlbum && !selecting && !tab.albums.isEmpty {
                     AlbumRow(tab: tab, watch: watch, onNew: { naming = NameTarget(kind: .new, withSelection: false) })
                 }
@@ -65,23 +76,18 @@ struct PhotosScreen: View {
                     // Not while photos are still coming in: the page is not empty for long.
                     if !tab.importing { emptyView(empty) }
                 } else {
-                    ForEach(months, id: \.key) { month in
-                        MonthHeader(tab: tab, watch: watch, month: month, selecting: selecting)
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: shownColumns), spacing: 2) {
-                            ForEach(month.tiles, id: \.key) { tile in
-                                TileView(tab: tab, watch: watch, tile: tile, selecting: selecting, inAlbum: inAlbum, zoom: zoom,
-                                         onOpen: { open(tile.key) },
-                                         onAddToAlbum: { addToAlbum = AlbumTarget(itemKey: tile.key) },
-                                         onShare: { shareKeys = [tile.key] })
-                                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(photosGridSpace)) } action: { frames.frames[tile.key] = $0 }
-                            }
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(months.enumerated()), id: \.element.key) { pair in
+                            monthSection(pair.element, index: pair.offset, sums: sums)
                         }
                     }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { place.months = $0 }
                 }
                 Color.clear.frame(height: 80)
             }
-            .animation(reduceMotion ? nil : .snappy, value: tab.guide.open)
+            .animation(reduceMotion ? nil : .snappy, value: guideShape)
             .coordinateSpace(.named(photosGridSpace))
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
             .gesture(SelectPan(enabled: selecting, space: photosGridSpace, scroller: scroller) { point, state in dragSelect(point, state) })
         }
         .scrollDismissesKeyboard(.immediately)
@@ -99,12 +105,8 @@ struct PhotosScreen: View {
                 try? await Task.sleep(for: .milliseconds(16))
             }
         }
-        .simultaneousGesture(
-            MagnifyGesture().onEnded { value in
-                if value.magnification > 1.2 { columns = max(2, columns - 1) }
-                if value.magnification < 0.8 { columns = min(5, columns + 1) }
-            }
-        )
+        // Off while a drag to select is running.
+        .gesture(GridPinchGesture(controller: pinch, enabled: drag == nil))
         .navigationTitle(selecting ? W.selected(count: tab.selectedCount) : tab.title)
         .navigationBarTitleDisplayMode(selecting ? .inline : .large)
         .navigationBarBackButtonHidden(selecting)
@@ -116,6 +118,9 @@ struct PhotosScreen: View {
         .toolbar { toolbar }
         // Hidden while selecting; otherwise left to the system, so a page pushed over this one can hide it too.
         .toolbar(selecting ? .hidden : .automatic, for: .tabBar)
+        // The two layers of a pinch, under the floating buttons.
+        .overlay { pinchLayers }
+        .onDisappear { pinch.stop() }
         .overlay(alignment: .bottomTrailing) {
             if !selecting {
                 VStack(alignment: .trailing, spacing: 10) {
@@ -175,6 +180,37 @@ struct PhotosScreen: View {
         ) {
             Button(W.OK) { tab.dismissProblem() }
         }
+    }
+
+    private var pinchLayers: some View {
+        let setup = GridPinchSetup(tab: tab, place: place, header: headerHeight, wide: wide,
+                                   selecting: selecting, reduceMotion: reduceMotion)
+        return GridPinchLayers(controller: pinch, setup: setup)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    /// One month: its one-line header and its grid, exactly as tall as the sums say.
+    @ViewBuilder
+    private func monthSection(_ month: IosMonth, index: Int, sums: GridZoom?) -> some View {
+        let columns = Int(GridZoom.companion.columns(step: Int32(step), wide: wide))
+        let items: [GridItem] = Array(repeating: GridItem(.flexible(), spacing: 2), count: columns)
+        let height: CGFloat? = sums.map { CGFloat($0.gridHeight(month: Int32(index), step: Int32(step))) }
+        // 5 across (10 on a wide screen): too small for marks.
+        let bare: Bool = step == Int(GridZoom.companion.LAST)
+        MonthHeader(tab: tab, watch: watch, month: month, selecting: selecting)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
+        LazyVGrid(columns: items, spacing: 2) {
+            ForEach(month.tiles, id: \.key) { tile in
+                TileView(tab: tab, watch: watch, tile: tile, selecting: selecting, inAlbum: inAlbum, bare: bare, zoom: zoom,
+                         onOpen: { open(tile.key) },
+                         onAddToAlbum: { addToAlbum = AlbumTarget(itemKey: tile.key) },
+                         onShare: { shareKeys = [tile.key] })
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(photosGridSpace)) } action: { frames.frames[tile.key] = $0 }
+            }
+        }
+        .frame(height: height, alignment: .top)
     }
 
     /// Drag to select: from the tile the drag started on to the one under the finger, every tile takes the first
@@ -287,6 +323,10 @@ struct PhotosScreen: View {
     @ViewBuilder
     private var moreMenu: some View {
         Button(W.SELECT, systemImage: "checkmark.circle") { selecting = true }
+        Button(W.ZOOM_IN, systemImage: "plus.magnifyingglass") { pinch.zoom(by: -1) }
+            .disabled(step == 0 || tab.empty != IosEmpty.notEmpty)
+        Button(W.ZOOM_OUT, systemImage: "minus.magnifyingglass") { pinch.zoom(by: 1) }
+            .disabled(step == Int(GridZoom.companion.LAST) || tab.empty != IosEmpty.notEmpty)
         Picker(selection: Binding(get: { Int(tab.sortIndex) }, set: { tab.setSort(index: Int32($0)) })) {
             Text(W.SORT_TAKEN_NEWEST).tag(0)
             Text(W.SORT_TAKEN_OLDEST).tag(1)
@@ -417,7 +457,7 @@ private struct MonthHeader: View {
         let _ = watch.tick
         let all = selecting && tab.monthSelected(monthKey: month.key)
         HStack(alignment: .firstTextBaseline) {
-            Text(month.title).font(.headline)
+            Text(month.title).font(.headline).lineLimit(1).minimumScaleFactor(0.6)
             Spacer()
             if selecting {
                 Button(all ? "Clear" : W.SELECT) { tab.toggleMonth(monthKey: month.key) }
@@ -425,6 +465,7 @@ private struct MonthHeader: View {
                     .frame(minHeight: 44)
             } else {
                 Text(month.countText).font(.footnote).foregroundStyle(Palette.muted).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.6)
             }
         }
         .padding(.horizontal, 16)
@@ -442,6 +483,8 @@ private struct TileView: View {
     let tile: IosTile
     let selecting: Bool
     let inAlbum: Bool
+    /// The smallest step: no length, heart or timer (VoiceOver still says them).
+    let bare: Bool
     let zoom: Namespace.ID
     let onOpen: () -> Void
     let onAddToAlbum: () -> Void
@@ -457,14 +500,14 @@ private struct TileView: View {
                 .aspectRatio(1, contentMode: .fit)
                 .overlay(alignment: .bottomLeading) {
                     HStack(spacing: 3) {
-                        if let length = tile.durationText {
+                        if !bare, let length = tile.durationText {
                             Image(systemName: "play.fill").font(.system(size: 9))
                             Text(length).font(.caption2.weight(.semibold)).monospacedDigit()
                         }
-                        if tile.favourite {
+                        if !bare && tile.favourite {
                             Image(systemName: "heart.fill").font(.caption2)
                         }
-                        if tile.hasTimer {
+                        if !bare && tile.hasTimer {
                             // Auto-delete is set (Owner, build 13: show it in the grid).
                             Image(systemName: "timer").font(.caption2.weight(.semibold))
                         }

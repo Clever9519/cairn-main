@@ -76,7 +76,7 @@ object IosShutterSound {
 }
 
 /**
- * The level hint's readings (P8.14) from Core Motion's gravity, at the screen's rate, on the main thread. Android's
+ * The level hint's readings (P8.14) from Core Motion's gravity, fifteen a second, on the main thread. Android's
  * gravity sensor reports the opposite of gravity in m/s²; Core Motion reports gravity in g, so each axis is turned
  * round and scaled to match what the shared [Level] expects. No permission is needed. Returns its stop.
  */
@@ -84,7 +84,7 @@ object IosShutterSound {
 fun startIosGravity(onReading: (Float, Float, Float) -> Unit): () -> Unit {
     val motion = CMMotionManager()
     if (!motion.deviceMotionAvailable) return {}
-    motion.deviceMotionUpdateInterval = 1.0 / 30.0
+    motion.deviceMotionUpdateInterval = 1.0 / 15.0
     motion.startDeviceMotionUpdatesToQueue(NSOperationQueue.mainQueue) { data, _ ->
         data?.gravity?.useContents { onReading((-x * G).toFloat(), (-y * G).toFloat(), (-z * G).toFloat()) }
     }

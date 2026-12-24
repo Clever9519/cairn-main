@@ -10,6 +10,9 @@ object GalleryWords {
     const val PHOTOS = "Photos"
     const val SEARCH = "Search"
     const val MORE = "More"
+    /** P33.24: the iPhone grid's "…" menu. */
+    const val ZOOM_IN = "Zoom In"
+    const val ZOOM_OUT = "Zoom Out"
     const val LOCK = "Lock"
     const val SELECT = "Select"
     const val SELECT_ALL = "Select All"

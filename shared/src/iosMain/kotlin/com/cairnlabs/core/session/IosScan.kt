@@ -73,6 +73,8 @@ class IosScanTool internal constructor(
     val enabled: Boolean,
     val chosen: Boolean,
     val marked: Boolean,
+    /** Why it cannot be used, or null. */
+    val refusal: String?,
 )
 
 /** A folder of Files the scan can go into; [key] is empty for Files itself. */
@@ -357,15 +359,21 @@ class IosScan internal constructor(
     /** Not with one page only. */
     val allOffered: Boolean get() = IphoneScanEditor.allOffered(model)
     val allChosen: Boolean get() = model.allPages
-    val allLabel: String get() = IphoneScanEditor.allLabel(model)
+    val applyAllLabel: String get() = IphoneScanEditor.APPLY_ALL
+    val previousPageLabel: String get() = IphoneScanEditor.PREVIOUS_PAGE
+    val nextPageLabel: String get() = IphoneScanEditor.NEXT_PAGE
+    val moreName: String get() = IphoneScanEditor.MORE
+    val addPagesName: String get() = IphoneScanEditor.ADD_PAGES
+    val retakeName: String get() = IphoneScanEditor.RETAKE_PAGE
+    val deleteName: String get() = IphoneScanEditor.DELETE_PAGE
 
-    /** All tapped: every page, or, tapped again, back to the open one. */
+    /** The switch turned: every page, or back to the open one. */
     fun chooseAll() = model.chooseAll(!model.allPages)
 
     fun choosePage(id: Int) = model.openPage(id)
 
     val tools: List<IosScanTool>
-        get() = IphoneScanEditor.tools(model).map { IosScanTool(it.kind.ordinal, it.name, it.spoken, it.enabled, it.chosen, it.marked) }
+        get() = IphoneScanEditor.tools(model).map { IosScanTool(it.kind.ordinal, it.name, it.spoken, it.enabled, it.chosen, it.marked, it.refusal) }
 
     /** A tool was tapped, grey or not: it is done (null), or these words say why not. */
     fun tapTool(kind: Int): String? = ScanToolKind.entries.getOrNull(kind)?.let { IphoneScanEditor.tap(model, it) }

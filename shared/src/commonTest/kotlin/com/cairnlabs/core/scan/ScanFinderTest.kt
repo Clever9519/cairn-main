@@ -173,6 +173,30 @@ class ScanFinderTest {
         assertTrue(error(s, found.quad) < 0.004f, "the far-off, unsure guess is not used: ${error(s, found.quad)}")
     }
 
+    /** P33.23, iPhone: "no page" is believed, so a wall or a desk is never outlined (Owner, build 19). */
+    private class Final(private val net: CornerNet, override val sidesNeeded: Int = 0) : CornerNet by net {
+        override val noPageIsFinal: Boolean get() = true
+        override fun guess(img: ScanArgb, mirror: Boolean) = CornerModel.guess(this, img, mirror)
+    }
+
+    @Test
+    fun aFinderWhoseNoIsFinalIsBelieved() {
+        val s = scene(desk = intArrayOf(70, 60, 50))
+        assertNull(ScanFinder(Final(FakeCornerNet { answer(s, off = 0.2f, logit = -5f) })).find(s.img))
+        assertNotNull(ScanFinder(Final(FakeCornerNet { answer(s) })).find(s.img))
+        // One that fails has not said no: the fallback looks.
+        assertNotNull(ScanFinder(Final(FakeCornerNet { throw IllegalStateException("model failed") })).find(s.img))
+    }
+
+    @Test
+    fun anOutlineOnAPlainWallNeedsRealEdges() {
+        val s = scene(desk = intArrayOf(70, 60, 50))
+        val wall = ScanArgb(IntArray(640 * 480) { 0xFFDEDAD1.toInt() }, 640, 480)
+        val sure = Final(FakeCornerNet { answer(s) }, sidesNeeded = 2)
+        assertNull(ScanFinder(sure).find(wall, thorough = false))
+        assertNotNull(ScanFinder(sure).find(s.img, thorough = false))
+    }
+
     @Test
     fun aSureGuessIsSnappedOntoTheEdgeOfAWhitePageOnAWhiteDesk() {
         // White on white: the edge finder alone does not see this page; the model's rough corners do.

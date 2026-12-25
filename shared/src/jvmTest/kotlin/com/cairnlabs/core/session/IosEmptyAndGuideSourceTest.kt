@@ -45,9 +45,11 @@ class IosEmptyAndGuideSourceTest {
         assertTrue("accessibilityReduceMotion" in card && ".animation(reduceMotion ? nil :" in card)
         // P33.24: the next step only, clipped, fading with Reduce Motion; the sheet opens only on a tap.
         assertTrue("let next: IosGuideRow? = guide.next" in card && ".clipShape(shape)" in card)
-        assertTrue("reduceMotion ? .opacity : .push(from: .trailing)" in card && ".id(step.id)" in card)
+        // Build 24 (Owner: the card was too big): title, count, bars and one Continue that opens the sheet.
+        assertFalse("private func words(" in card || "private func goButton(" in card, "no step text or step button on the card")
+        assertTrue("Text(FirstRunWordsKt.CONTINUE)" in card)
         assertEquals(1, card.split("guide.openSheet()").size - 1)
-        assertTrue("guide.openSheet()" in card.substringAfter("private var header").substringBefore("private var bars"))
+        assertTrue("guide.openSheet()" in card.substringAfter("private func header").substringBefore("private var bars"))
         assertTrue("onDismiss: goChosen" in card)
         val sheet = card.substringAfter("private struct GuideSheet")
         assertFalse("guide.go(" in sheet, "the sheet must be gone before a task goes to its place")

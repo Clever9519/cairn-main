@@ -3,7 +3,8 @@ import SwiftUI
 
 /*
  * P33.22, P33.24: Get Started, first on the Photos tab (approved picture docs/design/ios/p33-24/b-get-started.jpg), on
- * `IosGuide` (iosMain). The card shows the next step only; its top line opens a sheet with all of them. Swift only draws
+ * `IosGuide` (iosMain). Build 24 (Owner: the card was too big): one compact row, the title, how many are done, the
+ * progress bar and one button that opens the sheet with every step. Swift only draws
  * the values and passes on the touches: which step is next, when it says "You're all set" and goes is decided in Kotlin,
  * with no timer here. It is the same in every vault.
  */
@@ -15,8 +16,6 @@ struct GetStartedCard: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var textSize
-    /// The step last shown: it stays while the last bar fills.
-    @State private var held: Int32?
     /// A task's button in the sheet: it goes to its place once the sheet is gone.
     @State private var chosen: Int32?
 
@@ -71,44 +70,44 @@ struct GetStartedCard: View {
         .onDisappear { guide.left() }
     }
 
+    /// Build 24: one row. The title and the count, the bars under them, and Continue on the right; a tap anywhere opens
+    /// the sheet that lists every step (the step itself goes from there).
     private var steps: some View {
-        let rows: [IosGuideRow] = guide.rows
         let next: IosGuideRow? = guide.next
-        let last: IosGuideRow? = rows.first(where: { $0.id == held }) ?? rows.last
-        let step: IosGuideRow? = next ?? last
-        return VStack(spacing: 0) {
-            header
-            bars
-            if let step {
-                words(step)
-                goButton(step)
-            }
-        }
-        .padding(.bottom, 14)
-        .onChange(of: next?.id, initial: true) { _, id in
-            if let id { held = id }
-        }
+        let large: Bool = textSize.isAccessibilitySize
+        return header(next: next, large: large)
+            .padding(.vertical, 14)
     }
 
-    private var header: some View {
+    private func header(next: IosGuideRow?, large: Bool) -> some View {
         let spoken: String = "\(guide.title), \(guide.countText)"
+        let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 14))
         return Button {
             guide.openSheet()
         } label: {
-            HStack(spacing: 6) {
-                Text(guide.title)
-                Spacer(minLength: 8)
-                Text(guide.countText).monospacedDigit()
-                Image(systemName: "chevron.forward").font(.footnote.weight(.semibold))
+            layout {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(guide.title).font(.headline).foregroundStyle(.primary)
+                        Spacer(minLength: 4)
+                        Text(guide.countText).font(.footnote).monospacedDigit().foregroundStyle(Palette.muted)
+                    }
+                    bars
+                }
+                Text(FirstRunWordsKt.CONTINUE)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Palette.ember)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 36)
+                    .background(Palette.ember.opacity(0.15), in: Capsule())
             }
-            .font(.footnote)
-            .foregroundStyle(Palette.muted)
-            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(spoken))
-        .accessibilityHint(Text(guide.hint))
+        .accessibilityHint(Text(next?.title ?? guide.hint))
+        .accessibilityAddTraits(.isButton)
     }
 
     /// One short bar a task.
@@ -124,61 +123,6 @@ struct GetStartedCard: View {
         }
         .animation(reduceMotion ? nil : .snappy, value: done)
         .accessibilityHidden(true)
-    }
-
-    /// The next step's symbol and words: the new one slides in, or only fades with Reduce Motion.
-    private func words(_ step: IosGuideRow) -> some View {
-        let large: Bool = textSize.isAccessibilitySize
-        // Room for the same number of lines whatever the step says, so the card keeps its height.
-        let lines: Int = large ? 12 : (textSize > .xLarge ? 3 : 2)
-        let slide: AnyTransition = reduceMotion ? .opacity : .push(from: .trailing)
-        return ZStack {
-            HStack(alignment: .top, spacing: 12) {
-                if !large {
-                    Image(systemName: step.symbol)
-                        .font(.title3)
-                        .foregroundStyle(Palette.ember)
-                        .frame(width: 46, height: 46)
-                        .background(Palette.ember.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .accessibilityHidden(true)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(step.title)
-                        .font(.headline)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(step.line)
-                        .font(.footnote)
-                        .foregroundStyle(Palette.muted)
-                        .lineLimit(lines, reservesSpace: !large)
-                }
-                .multilineTextAlignment(.leading)
-                Spacer(minLength: 0)
-            }
-            .accessibilityElement(children: .combine)
-            .id(step.id)
-            .transition(slide)
-        }
-        .padding(.vertical, 12)
-        .clipped()
-        .animation(.easeInOut(duration: 0.25), value: step.id)
-    }
-
-    /// Unseen, but still in its place, while the last bar fills.
-    private func goButton(_ step: IosGuideRow) -> some View {
-        let shown: Bool = step.button != nil
-        let name: String = step.button ?? " "
-        return Button {
-            guide.go(id: step.id)
-        } label: {
-            Text(name).font(.headline).frame(maxWidth: .infinity, minHeight: 44)
-        }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.capsule)
-        .tint(Palette.ember)
-        .accessibilityLabel(Text(step.buttonLabel))
-        .opacity(shown ? 1 : 0)
-        .disabled(!shown)
-        .accessibilityHidden(!shown)
     }
 
     private var finished: some View {

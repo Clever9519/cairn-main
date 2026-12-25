@@ -9,6 +9,9 @@ import SwiftUI
 struct NoteEditorScreen: View {
     let gallery: IosGallery
     let box: SessionBox<IosNoteEditor>
+    /// Build 24 (Owner: the tab bar vanished for a second after leaving a note): false as soon as the page is leaving,
+    /// so the tab bar comes back during the slide, not after the page has gone.
+    var hidesTabs = true
     let onClosed: () -> Void
     /// Items just ticked or cleared stay where they are for a moment, so the tick is seen: their state before it.
     @State private var held: [String: Bool] = [:]
@@ -58,13 +61,14 @@ struct NoteEditorScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         // Back saves first, so the system's own Back (and its swipe) is not used.
         .navigationBarBackButtonHidden()
-        .toolbar(.hidden, for: .tabBar)
+        .toolbar(hidesTabs ? .hidden : .visible, for: .tabBar)
         .toolbar { barItems }
         .modifier(OriginalsQuestion(adding: note.files, watch: box.watch))
         .onChange(of: note.photos.running) { was, now in if was && !now { note.photos.ended() } }
-        .onChange(of: gallery.cameraKey) { was, now in
-            // The camera, or its scanner, has closed: what it saved belongs to this note.
-            if was != 0 && now == 0 { note.attachNew() }
+        .onChange(of: gallery.cameraShown) { was, now in
+            // The camera, or its scanner, has closed: what it saved belongs to this note. Build 24: the note's own watch
+            // now ticks when the camera opens and closes, so this page sees the change (it never did before).
+            if was && !now { note.attachNew() }
         }
         .onChange(of: note.focusKey) { _, key in
             guard let key else { return }

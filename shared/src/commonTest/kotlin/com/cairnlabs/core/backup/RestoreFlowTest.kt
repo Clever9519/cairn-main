@@ -1120,6 +1120,37 @@ class RestoreFlowTest {
         assertTrue(drive.requests("DELETE").isEmpty())
     }
 
+    /**
+     * Build 24 (Owner: Cairn and Cairn share one Google project, so one hidden Drive folder): another vault's set
+     * there, one these words don't open, is shown, refused in plain words, and left exactly as it was. Nothing is
+     * deleted, from that set or from the one the phone can open.
+     */
+    @Test
+    fun aSetAnotherVaultMadeIsRefusedPlainlyAndLeftAlone() {
+        val mine = DriveBackup(seed = 0)
+        val theirs = DriveBackup(seed = 5)
+        val there = drive.allIds().associateWith { drive.bytesOf(it) }
+        drive.sent.clear()
+        nextSignIn = ::connected
+        val f = driveFlow()
+        f.chooseDrive()
+        assertEquals(RestoreStep.CHOOSE_SET, f.step, "two sets: the owner picks one")
+        val other = f.driveSets.first { it.hex == theirs.hex }
+        f.chooseSet(other)
+        if (f.step == RestoreStep.OTHER_PHONES) f.chooseReplaceOthers(false)
+        // Words of some other vault: valid words, not this set's.
+        val wrong = com.cairnlabs.core.crypto.RecoveryPhrase.generate().use { it.words() }
+        f.phraseEntered(wrong)
+        assertEquals(RestoreError.WRONG_PHRASE, f.error)
+        assertTrue(restored.isEmpty())
+        assertTrue(drive.requests("DELETE").isEmpty(), "a set it cannot open is never deleted")
+        for ((id, bytes) in there) {
+            assertTrue(drive.exists(id))
+            assertContentEquals(bytes, drive.bytesOf(id), "nothing on Drive is changed")
+        }
+        assertTrue(mine.hex != theirs.hex)
+    }
+
     @Test
     fun oneSetSkipsTheChoice() {
         DriveBackup()

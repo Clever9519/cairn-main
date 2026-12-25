@@ -61,7 +61,7 @@ struct NotesScreen: View {
             .navigationDestination(isPresented: Binding(get: { editor != nil && (loaded || openAnyway) }, set: { if !$0 { closeEditor() } })) {
                 // Build 22 (Owner: Notes and Journal may stutter): the page keeps its note while it slides out.
                 if let shown {
-                    NoteEditorScreen(gallery: gallery, box: shown) { closeEditor() }
+                    NoteEditorScreen(gallery: gallery, box: shown, hidesTabs: editor != nil) { closeEditor() }
                 }
             }
         }

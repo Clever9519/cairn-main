@@ -13,11 +13,16 @@ struct LockPage: View {
 
     private var tab: IosVaultTab { box.session }
 
+    /// Build 24 (Owner: the options were scattered): Apple's Settings rule (apple-design-skill, lists-and-tables.md):
+    /// what explains a row sits on that row, as its second line. Footers only for what covers a whole group. Every word
+    /// the page said before is still said, under the row it is about.
     var body: some View {
         let _ = box.watch.tick
         List {
             Section {
-                NavigationLink(value: VaultPage.changeSecret) { Text(V.changeRow(pattern: tab.pattern)) }
+                NavigationLink(value: VaultPage.changeSecret) {
+                    TwoLines(title: V.changeRow(pattern: tab.pattern), line: V.changeNote(pattern: tab.pattern))
+                }
                 if tab.faceIdShown {
                     Toggle(isOn: Binding(get: { tab.faceIdOn }, set: { tab.changeFaceId(on: $0) })) {
                         TwoLines(title: tab.faceIdName, line: V.FACE_ID_DETAIL)
@@ -37,14 +42,14 @@ struct LockPage: View {
                 }
             } header: {
                 Text(V.UNLOCKING)
-            } footer: {
-                Text(V.changeNote(pattern: tab.pattern))
             }
             Section {
-                Picker(V.LOCK_AFTER, selection: Binding(get: { Int(tab.idleMinutes) }, set: { tab.changeIdleMinutes(minutes: Int32($0)) })) {
+                Picker(selection: Binding(get: { Int(tab.idleMinutes) }, set: { tab.changeIdleMinutes(minutes: Int32($0)) })) {
                     ForEach(tab.idleChoices.map { Int($0.intValue) }, id: \.self) { minutes in
                         Text(V.minutes(n: Int32(minutes))).tag(minutes)
                     }
+                } label: {
+                    TwoLines(title: V.LOCK_AFTER, line: V.LOCK_AFTER_NOTE)
                 }
                 Toggle(isOn: Binding(get: { tab.shakeLocks }, set: { tab.changeShakeLocks(on: $0) })) {
                     TwoLines(title: V.SHAKE, line: V.SHAKE_DETAIL)
@@ -52,7 +57,8 @@ struct LockPage: View {
             } header: {
                 Text(V.LOCKING)
             } footer: {
-                Text(V.LOCK_AFTER_NOTE + "\n\n" + V.LOCKDOWN_TIP)
+                // A tip that is about the whole phone, not one row here: it stays a footer.
+                Label(V.LOCKDOWN_TIP, systemImage: "lock.trianglebadge.exclamationmark")
             }
             Section(V.GUESSES) {
                 // Off at once; on only after its warning.

@@ -48,7 +48,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.cairnlabs.app.dev
         MARKETING_VERSION: "1.0"
         # Raised by hand to the number of the Codemagic build; Help and Privacy shows it.
-        CURRENT_PROJECT_VERSION: "23"
+        CURRENT_PROJECT_VERSION: "24"
         # Build 22 (P33.14b): Google Drive's iPhone client ID from Google Cloud ("iOS" type, bundle ID as above), such as
         # 123456789012-abc123def456.apps.googleusercontent.com. Empty: the Backup page says Drive is not set up yet.
         GOOGLE_IOS_CLIENT_ID: ""

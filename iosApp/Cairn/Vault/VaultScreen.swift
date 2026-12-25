@@ -14,7 +14,7 @@ nonisolated(unsafe) let V = VaultWords.shared
 enum VaultPage: Hashable {
     case backup, lock, privacy, storage, deleted, history, about, help
     case changeSecret, words, decoySetup, decoy, decoyFind, duressSetup, duress
-    case phones
+    case phones, backupHelp
 }
 
 struct VaultScreen: View {
@@ -128,6 +128,7 @@ struct VaultScreen: View {
         case .duressSetup: DuressSetupPage(tab: tab, onDone: { pop() })
         case .duress: DuressPage(gallery: gallery, box: box, onDone: { pop() })
         case .phones: PhonesPage(gallery: gallery, box: box)
+        case .backupHelp: BackupHelpPage(gallery: gallery)
         }
     }
 

@@ -142,4 +142,30 @@ class IosBackupSourceTest {
         val page = code(root.resolve("iosApp/Cairn/Vault/BackupPage.swift"))
         assertTrue("if backup.iCloudOffered { askWhere = true } else { backup.chooseFolder() }" in page)
     }
+
+    /**
+     * Build 24 (Owner, build 23 results): the Notes tab bar came back a second late, the camera's photos and scans never
+     * reached the note, and the settings pages felt scattered.
+     */
+    @Test
+    fun build24NotesFixesAndCalmerSettings() {
+        val notesTab = code(ios.resolve("session/IosNotesTab.kt"))
+        val watched = notesTab.substringAfter("class IosNoteEditor").substringAfter("fun watched(): Any? {").substringBefore("return null")
+        assertTrue("host.cameraNow" in watched, "the note redraws when the camera opens and closes")
+        val attach = notesTab.substringAfter("fun attachNew() {").substringBefore("\n    }\n")
+        assertTrue("host.onWorker({ Attachments.added(was, vault.items) })" in attach, "read behind the camera's own saves")
+        val editor = code(root.resolve("iosApp/Cairn/Notes/NoteEditorScreen.swift"))
+        assertTrue(".onChange(of: gallery.cameraShown)" in editor && "if was && !now { note.attachNew() }" in editor)
+        assertTrue(".toolbar(hidesTabs ? .hidden : .visible, for: .tabBar)" in editor)
+        val list = code(root.resolve("iosApp/Cairn/Notes/NotesScreen.swift"))
+        assertTrue("hidesTabs: editor != nil" in list, "the tab bar comes back while the note slides out")
+        val page = code(root.resolve("iosApp/Cairn/Vault/BackupPage.swift"))
+        assertFalse("Text(V.RESTORE_BODY)" in page, "the long restore text lives on How Backups Work")
+        assertTrue("NavigationLink(value: VaultPage.backupHelp)" in page && "struct BackupHelpPage" in page)
+        assertTrue("V.RESTORE_BODY.components(separatedBy:" in page && "V.AUTOMATIC_NOTE" in page, "every word kept")
+        assertTrue("TwoLines(title: V.REMIND, line: V.REMIND_NOTE)" in page)
+        val lock = code(root.resolve("iosApp/Cairn/Vault/SettingsPages.swift")).substringAfter("struct LockPage").substringBefore("struct PrivacyPage")
+        assertTrue("TwoLines(title: V.changeRow(pattern: tab.pattern), line: V.changeNote(pattern: tab.pattern))" in lock)
+        assertTrue("TwoLines(title: V.LOCK_AFTER, line: V.LOCK_AFTER_NOTE)" in lock && "V.LOCKDOWN_TIP" in lock)
+    }
 }

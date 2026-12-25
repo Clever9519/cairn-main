@@ -192,19 +192,29 @@ struct RecoveryWordsPage: View {
     }
 }
 
-/// The twelve places, three columns of four, numbered. The one being typed is tinted; a tap picks another.
+/// The twelve places, numbered, in two columns, 1 to 6 down the left and 7 to 12 down the right, as every page that
+/// shows the words lays them out (build 24, Owner: the entry ran across the rows). The one being typed is tinted; a tap
+/// picks another. Typing still goes 1 to 12 (the model moves on by number), and VoiceOver reads one column, then the next.
 private struct WordGrid: View {
     let words: TwelveWordModel
     let watch: KotlinWatch
 
     var body: some View {
         let _ = watch.tick
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-            ForEach(0..<12, id: \.self) { i in
+        HStack(alignment: .top, spacing: 8) {
+            column(0..<6)
+            column(6..<12)
+        }
+    }
+
+    private func column(_ places: Range<Int>) -> some View {
+        VStack(spacing: 6) {
+            ForEach(places, id: \.self) { i in
                 // Each place is `Watched`: SwiftUI did not run the loop again for a new letter (build 17).
                 Watched(watch) { cell(i) }
             }
         }
+        .frame(maxWidth: .infinity)
     }
 
     private func cell(_ i: Int) -> some View {
@@ -216,7 +226,7 @@ private struct WordGrid: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, minHeight: 38)
+            .frame(maxWidth: .infinity, minHeight: 36)
             .background(
                 selected ? AnyShapeStyle(Palette.ember.opacity(0.14)) : AnyShapeStyle(Color(.secondarySystemGroupedBackground)),
                 in: .rect(cornerRadius: 10)

@@ -34,23 +34,29 @@ struct BackupPage: View {
             } footer: {
                 Text(V.BACKUP_NOTE)
             }
+            // Build 24 (Owner: the options were scattered): four groups, each row carrying its own explanation
+            // (apple-design-skill, lists-and-tables.md). The long explanations moved to How Backups Work, nothing lost.
             automatic(grey: top.switchesGrey)
-            drive(grey: top.switchesGrey)
+            driveNotices
             byHand
             Section {
-                Picker(V.REMIND, selection: Binding(get: { Int(backup.reminderDays) }, set: { backup.changeReminder(days: Int32($0)) })) {
+                Picker(selection: Binding(get: { Int(backup.reminderDays) }, set: { backup.changeReminder(days: Int32($0)) })) {
                     ForEach(backup.reminders, id: \.value) { choice in
                         Text(choice.title).tag(Int(choice.value))
                     }
+                } label: {
+                    TwoLines(title: V.REMIND, line: V.REMIND_NOTE)
                 }
-            } footer: {
-                Text(V.REMIND_NOTE)
+                NavigationLink(value: VaultPage.words) { TwoLines(title: V.WORDS_ROW, line: tab.wordsDetail) }.disabled(backup.saving)
+            } header: {
+                Text(V.RECOVERY)
             }
             Section {
-                NavigationLink(value: VaultPage.words) { TwoLines(title: V.WORDS_ROW, line: tab.wordsDetail) }.disabled(backup.saving)
-            }
-            Section(V.RESTORE_ROW) {
-                Text(V.RESTORE_BODY).font(.subheadline).foregroundStyle(Palette.muted).padding(.vertical, 4)
+                NavigationLink(value: VaultPage.backupHelp) {
+                    Label { TwoLines(title: V.HOW_BACKUPS_WORK, line: V.HOW_BACKUPS_WORK_LINE) } icon: {
+                        Image(systemName: "questionmark.circle").foregroundStyle(Palette.ember)
+                    }
+                }
             }
         }
         .modifier(VaultPageBars(title: V.BACKUP, gallery: gallery))
@@ -70,7 +76,7 @@ struct BackupPage: View {
             Button(V.DRIVE_OFF_AND_DELETE, role: .destructive) { backup.turnDriveOff(delete: true) }
             Button(V.CANCEL, role: .cancel) {}
         } message: {
-            Text(V.DRIVE_OFF_BODY)
+            Text(backup.driveShared ? "\(V.DRIVE_OFF_BODY)\n\n\(V.DRIVE_OFF_SHARED)" : V.DRIVE_OFF_BODY)
         }
         .confirmationDialog(V.BACKUP_WHERE_TITLE, isPresented: $askWhere, titleVisibility: .visible) {
             Button(V.ICLOUD_DRIVE) { backup.chooseICloud() }
@@ -121,31 +127,15 @@ struct BackupPage: View {
         .padding(.bottom, 4)
     }
 
+    /// The folder, Google Drive and how often, in one group: they are one feature with two places to copy to.
     private func automatic(grey: Bool) -> some View {
         Section {
             Toggle(isOn: Binding(get: { backup.folderOn }, set: { setFolder($0) })) {
-                TwoLines(title: V.FOLDER, line: backup.folderOn ? backup.folderName : V.OFF)
+                TwoLines(title: V.FOLDER, line: backup.folderOn ? backup.folderName : V.FOLDER_OFF_LINE)
             }
             .disabled(grey)
-            if backup.folderOn || backup.driveOn {
-                Picker(V.HOW_OFTEN, selection: Binding(get: { Int(backup.interval) }, set: { backup.changeInterval(value: Int32($0)) })) {
-                    ForEach(backup.intervals, id: \.value) { choice in
-                        Text(choice.title).tag(Int(choice.value))
-                    }
-                }
-                .disabled(grey)
-            }
-        } header: {
-            Text(V.AUTOMATIC)
-        } footer: {
-            Text(V.AUTOMATIC_NOTE)
-        }
-    }
-
-    /// Build 22 (P33.14b): Google Drive, as Android's row. Google refusing the sign-in shows a quiet Reconnect line here,
-    /// never a pop-up.
-    @ViewBuilder private func drive(grey: Bool) -> some View {
-        Section {
+            // Build 22 (P33.14b): Google Drive, as Android's row. Google refusing the sign-in shows a quiet Reconnect
+            // line here, never a pop-up.
             Toggle(isOn: Binding(get: { backup.driveOn }, set: { setDrive($0) })) {
                 TwoLines(title: V.DRIVE, line: backup.driveLine)
             }
@@ -154,6 +144,14 @@ struct BackupPage: View {
                 Button(V.DRIVE_RECONNECT) { backup.reconnectDrive() }
                     .tint(Palette.ember)
                     .disabled(grey)
+            }
+            if backup.folderOn || backup.driveOn {
+                Picker(V.HOW_OFTEN, selection: Binding(get: { Int(backup.interval) }, set: { backup.changeInterval(value: Int32($0)) })) {
+                    ForEach(backup.intervals, id: \.value) { choice in
+                        Text(choice.title).tag(Int(choice.value))
+                    }
+                }
+                .disabled(grey)
             }
             if backup.driveOn {
                 Toggle(isOn: Binding(get: { backup.mobileData }, set: { backup.setMobileData(on: $0) })) {
@@ -172,10 +170,11 @@ struct BackupPage: View {
                 }
                 .disabled(grey)
             }
+        } header: {
+            Text(V.AUTOMATIC)
         } footer: {
-            if backup.driveNeedsSignIn { Text(V.DRIVE_RECONNECT_NOTE) }
+            Text(backup.driveNeedsSignIn ? V.DRIVE_RECONNECT_NOTE : V.AUTOMATIC_SHORT)
         }
-        driveNotices
     }
 
     /// Build 23: what the last Drive sync needs the owner for, each said once and in words (Android's DriveSyncNotices).
@@ -342,6 +341,32 @@ struct SaidOnce: ViewModifier {
     func body(content: Content) -> some View {
         content.alert(text ?? "", isPresented: Binding(get: { text != nil }, set: { if !$0 { onSeen() } })) {
             Button(W.OK) { onSeen() }
+        }
+    }
+}
+
+/// Build 24: the long explanations the Backup page used to carry in footers, on one page of their own, every word kept.
+struct BackupHelpPage: View {
+    let gallery: IosGallery
+
+    var body: some View {
+        List {
+            section(V.ABOUT_AUTOMATIC, symbol: "clock.arrow.circlepath", paragraphs: [V.BACKUP_NOTE, V.AUTOMATIC_NOTE])
+            section(V.ABOUT_DRIVE, symbol: "externaldrive.badge.icloud", paragraphs: [V.ABOUT_DRIVE_TEXT])
+            section(V.ABOUT_FILE, symbol: "doc.badge.arrow.up", paragraphs: [V.BY_HAND_NOTE])
+            section(V.ABOUT_RESTORE, symbol: "arrow.counterclockwise", paragraphs: V.RESTORE_BODY.components(separatedBy: "\n\n"))
+        }
+        .listStyle(.insetGrouped)
+        .modifier(VaultPageBars(title: V.HOW_BACKUPS_WORK, gallery: gallery))
+    }
+
+    private func section(_ title: String, symbol: String, paragraphs: [String]) -> some View {
+        Section {
+            ForEach(Array(paragraphs.enumerated()), id: \.offset) { _, text in
+                Text(text).font(.subheadline).fixedSize(horizontal: false, vertical: true).padding(.vertical, 2)
+            }
+        } header: {
+            Label(title, systemImage: symbol)
         }
     }
 }

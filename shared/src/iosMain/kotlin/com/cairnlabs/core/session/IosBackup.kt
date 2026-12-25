@@ -194,6 +194,9 @@ class IosBackup internal constructor(private val host: IosAppHost, private val v
 
     val removingAPhone: Boolean get() = removingPhone
 
+    /** Build 24: another phone uses this copy too, so deleting it from Drive deletes that phone's backup as well. */
+    val driveShared: Boolean get() = (sync?.devices?.count { !it.revoked && !it.isThisPhone } ?: 0) > 0
+
     /**
      * After its question: [index] stops writing to the backup at its next sync. Nothing is deleted from it or from Drive
      * (§26.7). [name] must still match, so a list that moved under the owner's finger removes nothing.

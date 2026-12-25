@@ -351,6 +351,9 @@ class IosNoteEditor internal constructor(
         kept
         photos.watched()
         files.watched()
+        // Build 24 (Owner: the camera's photos and scans never reached the note): the page now redraws when the
+        // camera opens and closes, so it sees the close and asks for what is new.
+        host.cameraNow
         return null
     }
 
@@ -501,9 +504,14 @@ class IosNoteEditor internal constructor(
     fun attachNew() {
         val was = before ?: return
         if (closed || vault.isLocked) return
-        val added = Attachments.added(was, vault.items)
-        before = was + added
-        if (added.isNotEmpty()) model.attach(added)
+        // Build 24: read on the vault's worker, behind the camera's own saves (one queue), so the last photo or scan
+        // taken just before the camera closed is in the list too.
+        host.onWorker({ Attachments.added(was, vault.items) }) { result ->
+            val added = result.getOrNull() ?: return@onWorker
+            if (closed || vault.isLocked) return@onWorker
+            before = (before ?: was) + added
+            if (added.isNotEmpty()) model.attach(added)
+        }
     }
 
     val kindLabels: List<String> get() = AttachKind.entries.map { it.label }

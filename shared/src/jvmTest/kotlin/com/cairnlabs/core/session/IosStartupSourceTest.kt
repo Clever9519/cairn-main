@@ -122,7 +122,7 @@ class IosStartupSourceTest {
         val at = steps.map { launch.indexOf(it) }
         assertTrue(at.none { it < 0 }, "every step is there: ${steps.zip(at)}")
         assertEquals(at.sorted(), at, "in order: ${steps.zip(at)}")
-        assertTrue(launch.contains("sweep = { housekeeping.atLaunch() }"))
+        assertTrue(launch.contains("housekeeping.atLaunch()\n                com.cairnlabs.core.share.IosShareInbox.collect(files)"))
         assertTrue(launch.contains("worker = ::onWorker"))
         assertTrue(launch.contains("lowPriority = ::onLowPriority"))
         assertTrue(launch.contains("{ files.keepOutOfSystemBackup() }, { noBackup.keepOutOfSystemBackup() }"))
@@ -132,10 +132,14 @@ class IosStartupSourceTest {
     fun theLockSweepsOnTheWorkerAndTheNoticeHearsScreenshots() {
         val locking = startup.substringAfter("private fun startLocking").substringBefore("private fun watchProtectedData")
         assertTrue(locking.contains("background = ::onWorker"))
-        assertTrue(locking.contains("onLocked = { onWorker { housekeeping.onLock() } }"))
+        assertTrue(locking.contains("onWorker {\n                    housekeeping.onLock()"))
+        // Build 23 (share-in, parked until App Groups): the shared folder follows each lock and unlock, and items move
+        // in on the serial worker before the unlock's own work.
+        assertTrue(locking.contains("com.cairnlabs.core.share.IosShareInbox.mirror(it)"))
+        assertTrue(locking.contains("onForeground = { files?.let { f -> onWorker { com.cairnlabs.core.share.IosShareInbox.collect(f) } } }"))
         assertTrue(locking.contains("afterWork = { block -> onWorker { onMain(block) } }"))
         assertTrue(locking.contains("ScreenshotNotice(manager) { driver.covered }"))
-        assertTrue(locking.contains("IosLifecycle(driver, onScreenshot = { notice.onScreenshot() }, readCapture = { captureWatch?.read() }).start()"))
+        assertTrue(locking.contains("driver, onScreenshot = { notice.onScreenshot() }, readCapture = { captureWatch?.read() },"))
         assertTrue(startup.contains("dispatch_queue_create(\"worker\", null)"), "one serial queue for the vault")
     }
 

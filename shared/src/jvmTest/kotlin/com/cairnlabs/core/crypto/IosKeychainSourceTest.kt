@@ -39,11 +39,16 @@ class IosKeychainSourceTest {
     fun everyAccessibilityIsThisDeviceOnly() {
         val used = Regex("""kSecAttrAccessible\w*""").findAll(keychain).map { it.value }.toSet()
         assertEquals(
-            setOf("kSecAttrAccessible", "kSecAttrAccessibleWhenUnlockedThisDeviceOnly", "kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly"),
+            // Build 22: AfterFirstUnlock for Google Drive's renewal key alone, still this device only.
+            setOf(
+                "kSecAttrAccessible", "kSecAttrAccessibleWhenUnlockedThisDeviceOnly", "kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly",
+                "kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly",
+            ),
             used,
             "no other accessibility value appears",
         )
         assertTrue(write.contains("CFDictionaryAddValue(query, kSecAttrAccessible, kSecAttrAccessibleWhenUnlockedThisDeviceOnly)"))
+        assertTrue(write.contains("KeychainCodes.PROTECTION_AFTER_FIRST_UNLOCK ->\n                    CFDictionaryAddValue(query, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)"))
     }
 
     @Test

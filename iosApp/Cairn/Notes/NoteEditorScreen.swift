@@ -71,7 +71,15 @@ struct NoteEditorScreen: View {
             focus = key
             note.focusTaken()
         }
-        .onAppear { if note.isNew, note.title.isEmpty, note.body.isEmpty, !note.isChecklist { focus = "body" } }
+        .onAppear {
+            // Build 22 (Owner: Notes may stutter): the keyboard rose during the page's slide, and both stuttered. It comes
+            // up as the slide ends.
+            guard note.isNew, note.title.isEmpty, note.body.isEmpty, !note.isChecklist else { return }
+            Task {
+                try? await Task.sleep(for: .milliseconds(350))
+                if focus == nil { focus = "body" }
+            }
+        }
         .onDisappear {
             closeSound()
             closeReader()

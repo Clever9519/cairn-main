@@ -174,13 +174,17 @@ class IosCameraPreviewView : UIView(frame = CGRectZero.readValue()) {
 
     private var curtain: UIView? = null
 
-    /** The last picture, blurred, over the preview until [lift]. Nothing if a curtain is there already. Main thread. */
+    /**
+     * The picture, blurred, until [lift]: a blur over the live preview, which keeps its last frame while the session
+     * changes. Build 22 (Owner: the camera's changes should not flash): a snapshot of a preview layer is black, so the
+     * old curtain went black at every change. Nothing if a curtain is there already. Main thread.
+     */
     internal fun hold() {
         if (curtain != null) return
-        val cover = newCurtain()
-        snapshotViewAfterScreenUpdates(false)?.let { last ->
-            last.setFrame(bounds)
-            cover.addSubview(last)
+        val cover = UIView(frame = bounds).apply {
+            autoresizingMask = UIViewAutoresizingFlexibleWidth or UIViewAutoresizingFlexibleHeight
+            userInteractionEnabled = false
+            alpha = 0.0
         }
         val blur = UIVisualEffectView(effect = UIBlurEffect.effectWithStyle(UIBlurEffectStyle.UIBlurEffectStyleDark))
         blur.setFrame(bounds)
@@ -188,13 +192,14 @@ class IosCameraPreviewView : UIView(frame = CGRectZero.readValue()) {
         cover.addSubview(blur)
         addSubview(cover)
         curtain = cover
+        UIView.animateWithDuration(HOLD_S, animations = { cover.alpha = 1.0 })
     }
 
-    /** The curtain fades and goes. Main thread. */
-    internal fun lift() {
+    /** The curtain fades and goes, over [seconds]. Main thread. */
+    internal fun lift(seconds: Double = CURTAIN_S) {
         val cover = curtain ?: return
         curtain = null
-        UIView.animateWithDuration(CURTAIN_S, animations = { cover.alpha = 0.0 }, completion = { _ -> cover.removeFromSuperview() })
+        UIView.animateWithDuration(seconds, animations = { cover.alpha = 0.0 }, completion = { _ -> cover.removeFromSuperview() })
     }
 
     private fun newCurtain(): UIView = UIView(frame = bounds).apply {
@@ -227,6 +232,12 @@ class IosCameraPreviewView : UIView(frame = CGRectZero.readValue()) {
 
 /** How long the curtain takes to fade. */
 private const val CURTAIN_S = 0.22
+
+/** How long the first picture takes to come up. */
+private const val FIRST_CURTAIN_S = 0.35
+
+/** How long the blur takes to come over the picture at a change. */
+private const val HOLD_S = 0.15
 
 /**
  * The camera for one lens on iPhone (P33.11), Apple's AVFoundation behind the shared [CameraEngine], as CameraX is on
@@ -584,10 +595,13 @@ class IosCameraEngine(
         fun look() {
             if (released || covered || changes > 0) return
             val waited = (NSProcessInfo.processInfo.systemUptime - from) * 1000
-            val light = first || (waited >= CURTAIN_LEAST_MS && device?.adjustingExposure != true)
+            // Build 22 (Owner's recording: the first picture popped in dark, then brightened): the first lift waits a
+            // little for the light too, and fades more slowly, so the picture comes up already near its brightness.
+            val settled = device?.adjustingExposure != true
+            val light = if (first) settled || waited >= FIRST_LIGHT_MS else waited >= CURTAIN_LEAST_MS && settled
             val runs = preview.previewLayer.previewing && light
             if (!runs && waited < CURTAIN_MOST_MS) return after(CURTAIN_POLL_MS) { look() }
-            preview.lift()
+            preview.lift(if (first) FIRST_CURTAIN_S else CURTAIN_S)
             if (!firstFrameSeen) {
                 firstFrameSeen = true
                 events.onFirstFrame()
@@ -1191,6 +1205,8 @@ class IosCameraEngine(
         private const val FRAME_LONG_SIDE = 640
         private const val CURTAIN_POLL_MS = 30L
         private const val CURTAIN_LEAST_MS = 200.0
+        /** The longest the first picture waits for the light to settle, counted from the session opening. */
+        private const val FIRST_LIGHT_MS = 350.0
         private const val CURTAIN_MOST_MS = 1_200.0
         private const val TURN_MS = 350L
         private const val SCREEN_FLASH_MS = 450L

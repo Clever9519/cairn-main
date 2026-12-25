@@ -41,6 +41,10 @@ final class CameraBox {
 struct CameraLayer: View {
     let gallery: IosGallery
     @State private var box: CameraBox?
+    /// Build 22 (Owner: "camera launch animation to be fixed as well. also doc scan"): the camera grows in from the
+    /// screen that opened it, as Apple's does, while its lens opens; with Reduce Motion it only fades. Leaving stays instant.
+    @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
@@ -49,10 +53,15 @@ struct CameraLayer: View {
                 CameraRoot(box: box)
             }
         }
+        .scaleEffect(shown || reduceMotion ? 1 : 0.92)
+        .opacity(shown ? 1 : 0)
         .onAppear {
-            guard box == nil, let camera = gallery.openCamera() else { return }
-            box = CameraBox(camera)
-            camera.start()
+            // The lens starts first: it opens while the screen grows in.
+            if box == nil, let camera = gallery.openCamera() {
+                box = CameraBox(camera)
+                camera.start()
+            }
+            withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .smooth(duration: 0.32)) { shown = true }
         }
         .onDisappear {
             box?.close()

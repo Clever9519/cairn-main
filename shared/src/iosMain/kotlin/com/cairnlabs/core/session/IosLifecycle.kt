@@ -63,6 +63,8 @@ internal class IosLifecycle(
     private val driver: IosLockDriver,
     private val onScreenshot: () -> Unit = {},
     private val readCapture: () -> Unit = {},
+    /** Build 23: before the unlock screen can take a PIN (share-in, parked until App Groups). */
+    private val onForeground: () -> Unit = {},
 ) {
     private val observers = mutableListOf<NSObjectProtocol>()
 
@@ -71,6 +73,7 @@ internal class IosLifecycle(
         on(UIApplicationWillResignActiveNotification) { driver.resigned() }
         on(UIApplicationDidEnterBackgroundNotification) { driver.background() }
         on(UIApplicationWillEnterForegroundNotification) {
+            onForeground()
             readCapture()
             driver.foreground()
         }

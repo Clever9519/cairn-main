@@ -86,6 +86,8 @@ internal object IosFolderMark {
     /** The folder [mark] names, wherever it is now, or null if it is gone. Its access has to be started. */
     fun find(mark: String): NSURL? {
         if (mark.isEmpty()) return null
+        // Build 23 (parked): the app's own iCloud Drive folder, found again each time; it needs no bookmark.
+        if (mark == IosICloud.MARK) return IosICloud.folder()
         val data = NSData.create(base64EncodedString = mark, options = NSDataBase64DecodingIgnoreUnknownCharacters) ?: return null
         return NSURL.URLByResolvingBookmarkData(
             data, options = NSURLBookmarkResolutionWithoutUI, relativeToURL = null, bookmarkDataIsStale = null, error = null,

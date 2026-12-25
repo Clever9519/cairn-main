@@ -145,7 +145,9 @@ struct CameraScreen: View {
                         RoundGlassButton(name: "Camera Settings", symbol: "slider.horizontal.3") {
                             withAnimation(.snappy(duration: 0.25)) { settings.toggle() }
                         }
-                        .disabled(!camera.previewing)
+                        // Build 22: full brightness while the lens opens (no grey that then snaps on); touch waits.
+                        .disabled(!camera.previewing && !camera.opening)
+                        .allowsHitTesting(camera.previewing)
                         .turnsWithPhone()
                     }
                 }
@@ -207,7 +209,11 @@ struct CameraScreen: View {
             .overlay { Color.black.opacity(blink).allowsHitTesting(false).accessibilityHidden(true) }
             .overlay { if let notice = camera.notice { noticeCard(camera, notice) } }
             .overlay(alignment: .top) { lines(camera).padding(.top, camera.scanning ? 72 : 12).padding(.horizontal, 16) }
-            .overlay(alignment: .bottom) { if camera.zoomOffered && !camera.recording { zooms(camera).padding(.bottom, 14) } }
+            .overlay(alignment: .bottom) {
+                // Build 22: the zoom buttons fade in with the picture rather than popping on before it.
+                ZStack { if camera.zoomOffered && !camera.recording { zooms(camera).padding(.bottom, 14).transition(.opacity) } }
+                    .animation(.easeOut(duration: 0.25), value: camera.zoomOffered && !camera.recording)
+            }
             .overlay(alignment: .bottom) { pageUndo(camera).padding(.bottom, camera.zoomOffered ? 66 : 14) }
             .overlay {
                 if settings {
@@ -375,7 +381,8 @@ struct CameraScreen: View {
                     .dynamicTypeSize(...DynamicTypeSize.xLarge)
                 } else if camera.switchOffered {
                     RoundGlassButton(name: "Switch Camera", symbol: "arrow.triangle.2.circlepath") { camera.switchLens() }
-                        .disabled(!camera.switchEnabled)
+                        .disabled(!camera.switchEnabled && !camera.opening)
+                        .allowsHitTesting(camera.switchEnabled)
                         .turnsWithPhone()
                 } else {
                     Color.clear.frame(width: 52, height: 52)
@@ -408,7 +415,8 @@ struct CameraScreen: View {
             .contentShape(.circle)
         }
         .buttonStyle(.plain)
-        .opacity(camera.shutterEnabled ? 1 : 0.5)
+        // Build 22 (Owner's recording: grey for half a second, then white): ready-looking while the lens opens.
+        .opacity(camera.shutterEnabled || camera.opening ? 1 : 0.5)
         .disabled(!camera.shutterEnabled)
         .accessibilityLabel(shutterName(camera))
     }
@@ -505,60 +513,81 @@ private struct AutoRing: View {
     }
 }
 
-/// Video, Photo and Doc Scan on one glass bar, as the scan editor's tools are (Owner, 2026-12-24): the chosen one in
-/// Ember on a light patch that slides. Three places of one width, so Photo stays exactly over the shutter (build 19). A
-/// note's camera has no Doc Scan: its place stays empty and the glass ends before it.
+/// Video, Photo and Doc Scan on one tight bar (Owner, build 22: "tighter bar, animation should be same as we have for
+/// navigation bar in photos page"). The Photos tab bar is the system's own, so its highlight moves as the system's
+/// segmented control does: this is that control, not a copy of its motion. Equal places, so Photo stays exactly over the
+/// shutter (build 19); the modes not chosen are dimmer, and each change ticks. A note's camera has no Doc Scan: its place
+/// stays empty and the bar ends before it.
 private struct ModeBar: View {
     let labels: [String]
     let chosen: Int
     let choose: (Int) -> Void
 
-    @ScaledMetric(relativeTo: .subheadline) private var place: CGFloat = 90
+    @ScaledMetric(relativeTo: .footnote) private var place: CGFloat = 78
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var space
-
-    private let rim: CGFloat = 4
 
     var body: some View {
         HStack(spacing: 0) {
-            ForEach(Array(labels.enumerated()), id: \.offset) { i, label in
-                Button { choose(i) } label: { words(label, i == chosen) }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(i == chosen ? .isSelected : [])
-            }
-            if labels.count == 2 { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
+            ModeSegments(labels: labels, chosen: chosen, animate: !reduceMotion, choose: choose)
+                .frame(width: place * CGFloat(labels.count))
+            if labels.count == 2 { Color.clear.frame(width: place, height: 1) }
         }
-        .padding(.horizontal, rim)
-        .frame(maxWidth: place * 3 + rim * 2)
-        .frame(height: 44)
-        .background { glass.allowsHitTesting(false) }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: chosen)
+        .frame(width: place * 3, height: 44)
+        .sensoryFeedback(.selection, trigger: chosen)
+    }
+}
+
+/// The system's segmented control, dark, with equal segments: its thumb is the same Liquid Glass lens as the tab bar's.
+private struct ModeSegments: UIViewRepresentable {
+    let labels: [String]
+    let chosen: Int
+    let animate: Bool
+    let choose: (Int) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(choose: choose) }
+
+    func makeUIView(context: Context) -> UISegmentedControl {
+        let control = UISegmentedControl(items: labels)
+        control.overrideUserInterfaceStyle = .dark
+        control.apportionsSegmentWidthsByContent = false
+        let font = UIFontMetrics(forTextStyle: .footnote).scaledFont(for: .systemFont(ofSize: 13, weight: .semibold), maximumPointSize: 19)
+        control.setTitleTextAttributes([.font: font, .foregroundColor: UIColor.white.withAlphaComponent(0.7)], for: .normal)
+        control.setTitleTextAttributes([.font: font, .foregroundColor: UIColor.white], for: .selected)
+        control.selectedSegmentIndex = chosen
+        control.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
+        control.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        return control
     }
 
-    private var glass: some View {
-        GeometryReader { room in
-            let third: CGFloat = max(0, room.size.width - rim * 2) / 3
-            let wide: CGFloat = labels.count == 2 ? third * 2 + rim * 2 : room.size.width
-            Color.clear
-                .frame(width: wide, height: room.size.height)
-                .glassEffect(.regular, in: Capsule())
+    func updateUIView(_ control: UISegmentedControl, context: Context) {
+        context.coordinator.choose = choose
+        let now: [String] = (0..<control.numberOfSegments).map { control.titleForSegment(at: $0) ?? "" }
+        if now != labels {
+            control.removeAllSegments()
+            for (i, label) in labels.enumerated() { control.insertSegment(withTitle: label, at: i, animated: false) }
+        }
+        // Not isEnabled: that greys the bar at every shot and every lens change.
+        control.isUserInteractionEnabled = context.environment.isEnabled
+        guard control.selectedSegmentIndex != chosen else { return }
+        // A swipe on the picture moves the thumb as a tap does.
+        if animate {
+            UIView.animate(withDuration: 0.3, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
+                control.selectedSegmentIndex = chosen
+                control.layoutIfNeeded()
+            }
+        } else {
+            control.selectedSegmentIndex = chosen
         }
     }
 
-    private func words(_ label: String, _ on: Bool) -> some View {
-        Text(label)
-            .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
-            .foregroundStyle(on ? Palette.emberFill : Color.white)
-            .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .background {
-                if on {
-                    Capsule().fill(Color.white.opacity(0.16))
-                        .padding(.vertical, rim)
-                        .matchedGeometryEffect(id: "mode", in: space)
-                }
-            }
-            .contentShape(.rect)
+    @MainActor
+    final class Coordinator: NSObject {
+        var choose: (Int) -> Void
+        init(choose: @escaping (Int) -> Void) { self.choose = choose }
+
+        @objc func changed(_ control: UISegmentedControl) {
+            choose(control.selectedSegmentIndex)
+        }
     }
 }
 

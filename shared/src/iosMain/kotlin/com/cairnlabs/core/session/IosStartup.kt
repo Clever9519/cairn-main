@@ -93,6 +93,7 @@ object IosStartup {
         val madeBackups = IosBackups(
             files = files, noBackup = noBackup, backgroundTime = AppBackgroundTime(),
             worker = ::onWorker, main = ::onMain, phoneLocked = { !protectedData },
+            keychain = keychain,
         )
         backups = madeBackups
         madeKeys.forgetBackups = { madeBackups.sets.forget() }
@@ -104,7 +105,11 @@ object IosStartup {
             lowPriority = ::onLowPriority,
             // 2 and 3: the lock, covered from the start, then the app's lifecycle and the screenshot observer.
             startLocking = { startLocking(housekeeping, madeBackups) },
-            sweep = { housekeeping.atLaunch() },
+            sweep = {
+                housekeeping.atLaunch()
+                com.cairnlabs.core.share.IosShareInbox.collect(files)
+                com.cairnlabs.core.share.IosShareInbox.mirror(files)
+            },
             protectedDataAvailable = { protectedData },
             keepOutOfSystemBackup = listOf({ files.keepOutOfSystemBackup() }, { noBackup.keepOutOfSystemBackup() }),
             // 4. An erase the app was killed in is finished, every Keychain item with it (as Android's finishIfPending).
@@ -210,7 +215,13 @@ object IosStartup {
             clock = IosClock::sinceBootMs,
             background = ::onWorker,
             // Rule 6: the share and recording copies go at every lock, on the worker.
-            onLocked = { onWorker { housekeeping.onLock() } },
+            onLocked = {
+                onWorker {
+                    housekeeping.onLock()
+                    // Build 23 (parked until App Groups): the shared folder keeps the current header and inbox key.
+                    files?.let { com.cairnlabs.core.share.IosShareInbox.mirror(it) }
+                }
+            },
             asleepMs = IosClock::asleepMs,
             // P33.14a: the backup set is sealed while the keys are still there; the copy to the folder needs none.
             // Build 15 (Owner: "locking while typing does lose" the note): every lock, the Lock button and the idle
@@ -219,7 +230,10 @@ object IosStartup {
                 runCatching { host?.saveOpenNote() }
                 backups.beforeLock(vault)
             },
-            afterUnlock = backups::afterUnlock,
+            afterUnlock = { vault ->
+                backups.afterUnlock(vault)
+                files?.let { f -> onWorker { com.cairnlabs.core.share.IosShareInbox.mirror(f) } }
+            },
         )
         val driver = IosLockDriver(
             manager = manager,
@@ -232,7 +246,11 @@ object IosStartup {
         )
         val notice = ScreenshotNotice(manager) { driver.covered }
         started = Started(driver, notice)
-        IosLifecycle(driver, onScreenshot = { notice.onScreenshot() }, readCapture = { captureWatch?.read() }).start()
+        IosLifecycle(
+            driver, onScreenshot = { notice.onScreenshot() }, readCapture = { captureWatch?.read() },
+            // On the serial worker, so it runs before the unlock's own work, which folds the inbox in.
+            onForeground = { files?.let { f -> onWorker { com.cairnlabs.core.share.IosShareInbox.collect(f) } } },
+        ).start()
     }
 
     private fun watchProtectedData() {

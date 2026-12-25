@@ -169,6 +169,15 @@ object KeychainCodes {
     /** `kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly` with access control `biometryCurrentSet`, no passcode fallback. */
     const val PROTECTION_FACE_ID = 2
 
+    /**
+     * `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, no access control (build 22): Google Drive's renewal key, read by
+     * a background backup while the phone is locked. Never in iCloud or an iPhone backup; erasing the vault deletes it.
+     */
+    const val PROTECTION_AFTER_FIRST_UNLOCK = 3
+
+    /** Google Drive's renewal key (build 22, P33.14b). */
+    const val ACCOUNT_DRIVE_REFRESH = "drive.refresh.v1"
+
     const val SUCCESS = 0
     const val USER_CANCELED = -128
     const val AUTH_FAILED = -25293

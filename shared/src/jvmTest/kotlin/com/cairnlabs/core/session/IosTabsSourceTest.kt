@@ -162,7 +162,10 @@ class IosTabsSourceTest {
         for (box in listOf("box", "audio", "files", "notes")) assertTrue("$box?.close()" in home, box)
         assertTrue(".onDisappear { closePlayer() }" in swift.getValue("AudioScreen.swift"))
         assertTrue(".onDisappear { box.close() }" in swift.getValue("RecorderScreen.swift"))
-        assertTrue(".onDisappear { closeEditor() }" in swift.getValue("NotesScreen.swift"))
+        // Build 22: a slide out closes the note after the slide; the tab going closes it at once.
+        val notes = swift.getValue("NotesScreen.swift")
+        assertTrue(".onDisappear { closeEditor(now: true) }" in notes && "if now { return finish() }" in notes)
+        assertTrue("closing.close()" in notes.substringAfter("private func closeEditor(now: Bool = false) {"))
         // Lock stands alone, top right, on each of them.
         for (name in listOf("AudioScreen.swift", "FilesScreen.swift", "ReaderScreen.swift", "NotesScreen.swift", "NoteEditorScreen.swift")) {
             assertTrue("ToolbarItem(placement: .topBarTrailing) { LockButton(gallery: gallery) }" in swift.getValue(name), name)

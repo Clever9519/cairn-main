@@ -4,7 +4,8 @@ import SwiftUI
 /*
  * P33.9: restore from a backup, "Everything's back.", and the recovery-words reset or repair, on the shared
  * `RestoreFlow` and `RepairFlow` (Android's `RestoreScreen`, `RestoredScreen` and `RepairScreen`). The backup is read in
- * place from the Files app (P33.6); Google Drive waits for P33.14b, so its row is not shown.
+ * place from the Files app (P33.6), or from Google Drive once a client ID is in the build (build 22). Build 23 draws them
+ * in Apple's structure (RecoveryChrome.swift).
  */
 @MainActor
 @Observable
@@ -47,98 +48,156 @@ struct RestoreView: View {
 private struct RestoreSteps: View {
     let session: RestoreSession
     let watch: KotlinWatch
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let _ = watch.tick
-        let flow = session.flow
-        let step = flow.step
+        let step = session.flow.step
+        page(session.flow, step)
+            .id(step.ordinal)
+            .transition(.opacity)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: step.ordinal)
+    }
+
+    @ViewBuilder private func page(_ flow: RestoreFlow, _ step: RestoreStep) -> some View {
         if step == RestoreStep.start {
             start(flow)
         } else if step == RestoreStep.needsScreenLock {
-            MessagePage(
-                symbol: "lock", title: IphoneFirstRunWords.shared.NO_PASSCODE_TITLE, text: IphoneFirstRunWords.shared.NO_PASSCODE_BODY,
-                main: (IphoneFirstRunWords.shared.CHECK_AGAIN, { session.chooseAgain() }),
-                top: TopBar(back: "Back", onBack: { session.cancel() })
-            )
+            RecoveryPage(title: "", lead: .back({ session.cancel() })) {
+                MessagePage(
+                    symbol: "lock", title: IphoneFirstRunWords.shared.NO_PASSCODE_TITLE, text: IphoneFirstRunWords.shared.NO_PASSCODE_BODY,
+                    main: (IphoneFirstRunWords.shared.CHECK_AGAIN, { session.chooseAgain() })
+                )
+            }
         } else if step == RestoreStep.offerCopy {
-            MessagePage(
-                symbol: "info.circle", title: FirstRunWordsKt.RESTORE_COPY_TITLE, text: FirstRunWordsKt.RESTORE_COPY_OFFER,
-                main: (iphoneCase(FirstRunWordsKt.RESTORE_COPY), { session.doCopyToPhone() }),
-                second: (iphoneCase(FirstRunWordsKt.RESTORE_CHOOSE_ANOTHER), { session.declineCopy() })
-            )
+            RecoveryPage(title: "", lead: .hidden) {
+                MessagePage(
+                    symbol: "info.circle", title: FirstRunWordsKt.RESTORE_COPY_TITLE, text: FirstRunWordsKt.RESTORE_COPY_OFFER,
+                    main: (iphoneCase(FirstRunWordsKt.RESTORE_COPY), { session.doCopyToPhone() }),
+                    second: (iphoneCase(FirstRunWordsKt.RESTORE_CHOOSE_ANOTHER), { session.declineCopy() })
+                )
+            }
         } else if step == RestoreStep.copying {
-            ProgressPage(
-                title: iphoneCase(FirstRunWordsKt.RESTORE_COPYING), text: FirstRunWordsKt.RESTORE_COPYING_BODY,
-                progress: flow.copyProgress >= 0 ? Double(flow.copyProgress) : nil
-            )
+            RecoveryPage(title: "", lead: .hidden) {
+                ProgressPage(
+                    title: iphoneCase(FirstRunWordsKt.RESTORE_COPYING), text: FirstRunWordsKt.RESTORE_COPYING_BODY,
+                    progress: flow.copyProgress >= 0 ? Double(flow.copyProgress) : nil
+                )
+            }
+        } else if step == RestoreStep.chooseSet {
+            chooseSet(flow)
+        } else if step == RestoreStep.otherPhones {
+            otherPhones()
         } else if step == RestoreStep.phrase {
-            WordEntryPage(
-                title: iphoneCase(FirstRunWordsKt.RESTORE_WORDS_TITLE),
-                note: flow.newestOfSeveral ? FirstRunWordsKt.RESTORE_NEWEST : nil,
+            RecoveryWordsPage(
+                navTitle: IphoneRecoveryWords.WORDS_NAV,
+                heading: FirstRunWordsKt.RESTORE_WORDS_TITLE,
+                note: session.downloadLine ?? (flow.newestOfSeveral ? FirstRunWordsKt.RESTORE_NEWEST : nil),
                 error: phraseError(flow),
                 text: FirstRunWordsKt.RESTORE_WORDS_BODY,
                 words: session.words, watch: watch, busy: flow.checking,
-                onCancel: { session.back() }, onContinue: { session.submitWords() }
+                lead: .back({ session.back() }), onContinue: { session.submitWords() }
             )
         } else if step == RestoreStep.chooseKind || step == RestoreStep.enter || step == RestoreStep.warnings || step == RestoreStep.confirm {
-            NewSecretPage(model: session.secret, watch: watch, onBack: { session.back() })
+            RecoveryPage(title: "", lead: .back({ session.back() })) {
+                NewSecretPage(model: session.secret, watch: watch, showsTopBar: false, onBack: { session.back() })
+            }
         } else if step == RestoreStep.restoring {
-            restoring(flow)
+            RecoveryPage(title: "", lead: .hidden) { restoring(flow) }
         } else if step == RestoreStep.consent {
-            MessagePage(
-                symbol: "exclamationmark.triangle", alarm: true, title: iphoneCase(FirstRunWordsKt.RESTORE_CONSENT_TITLE),
-                text: FirstRunWordsKt.restoreConsentText(
-                    unreadableItems: flow.unreadableItems, missingThumbnails: flow.missingThumbnails, fileVerified: flow.fileVerified
-                ),
-                main: (iphoneCase(FirstRunWordsKt.RESTORE_THE_REST), { session.agreeToPartial() }),
-                second: (FirstRunWordsKt.CANCEL, { session.cancel() })
-            )
+            RecoveryPage(title: "", lead: .hidden) {
+                MessagePage(
+                    symbol: "exclamationmark.triangle", alarm: true, title: iphoneCase(FirstRunWordsKt.RESTORE_CONSENT_TITLE),
+                    text: FirstRunWordsKt.restoreConsentText(
+                        unreadableItems: flow.unreadableItems, missingThumbnails: flow.missingThumbnails, fileVerified: flow.fileVerified
+                    ),
+                    main: (iphoneCase(FirstRunWordsKt.RESTORE_THE_REST), { session.agreeToPartial() }),
+                    second: (FirstRunWordsKt.CANCEL, { session.cancel() })
+                )
+            }
         } else if step == RestoreStep.failed {
-            MessagePage(
-                symbol: "exclamationmark.octagon", alarm: true, title: iphoneCase(FirstRunWordsKt.RESTORE_FAILED_TITLE),
-                text: FirstRunWordsKt.restoreErrorText(error: flow.error ?? RestoreError.failed, neededBytes: flow.neededBytes, availableBytes: flow.availableBytes),
-                main: flow.canRetry ? (iphoneCase(FirstRunWordsKt.TRY_AGAIN), { session.retry() }) : nil,
-                second: (FirstRunWordsKt.BACK, { session.cancel() })
-            )
+            RecoveryPage(title: "", lead: .hidden) {
+                MessagePage(
+                    symbol: "exclamationmark.octagon", alarm: true, title: iphoneCase(FirstRunWordsKt.RESTORE_FAILED_TITLE),
+                    text: FirstRunWordsKt.restoreErrorText(error: flow.error ?? RestoreError.failed, neededBytes: flow.neededBytes, availableBytes: flow.availableBytes),
+                    main: flow.canRetry ? (iphoneCase(FirstRunWordsKt.TRY_AGAIN), { session.retry() }) : nil,
+                    second: (FirstRunWordsKt.BACK, { session.cancel() })
+                )
+            }
         } else {
-            // Opening the file (Drive's own steps are not offered on iPhone yet).
-            ProgressPage(title: FirstRunWordsKt.RESTORE_OPENING)
+            // Opening the file, or finding the backups on Google Drive.
+            RecoveryPage(title: "", lead: .hidden) { ProgressPage(title: FirstRunWordsKt.RESTORE_OPENING) }
         }
     }
 
-    /// "Restore", "Welcome back.", and where the backup is: a folder (the newest backup in it) or a single file.
+    /// The first page: where the backup is. Folder and Google Drive first, a single file under Other (P27.6).
     private func start(_ flow: RestoreFlow) -> some View {
-        VStack(spacing: 0) {
-            TopBar(back: FirstRunWordsKt.CANCEL, onBack: { session.cancel() })
+        RecoveryPage(title: iphoneCase(FirstRunWordsKt.RESTORE_TITLE), large: true, lead: .cancel({ session.cancel() })) {
             List {
                 Section {
-                    VStack(spacing: 8) {
-                        Image(systemName: "checkmark.shield").font(.system(size: 44)).foregroundStyle(Palette.ember).accessibilityHidden(true)
-                        PageTitle(text: FirstRunWordsKt.RESTORE_TITLE)
-                        Text(FirstRunWordsKt.RESTORE_WELCOME).font(.headline)
-                        PageBody(text: FirstRunWordsKt.RESTORE_START_TEXT)
-                        if let error = flow.error {
-                            NoticeLine(text: FirstRunWordsKt.restoreErrorText(error: error, neededBytes: flow.neededBytes, availableBytes: flow.availableBytes))
+                    RecoveryIntro(
+                        symbol: "arrow.clockwise.icloud",
+                        title: FirstRunWordsKt.RESTORE_WELCOME,
+                        text: FirstRunWordsKt.RESTORE_START_TEXT,
+                        error: flow.error.map {
+                            FirstRunWordsKt.restoreErrorText(error: $0, neededBytes: flow.neededBytes, availableBytes: flow.availableBytes)
+                        }
+                    )
+                }
+                Section(IphoneRecoveryWords.WHERE) {
+                    RecoveryRow(symbol: "folder", title: iphoneCase(FirstRunWordsKt.RESTORE_FOLDER), detail: FirstRunWordsKt.RESTORE_FOLDER_DETAIL) {
+                        session.chooseFolder()
+                    }
+                    // Build 22: from the Google account it was backed up to, once a client ID is in this build.
+                    if session.canRestoreFromDrive {
+                        RecoveryRow(symbol: "externaldrive.badge.icloud", title: FirstRunWordsKt.RESTORE_DRIVE, detail: FirstRunWordsKt.RESTORE_DRIVE_DETAIL) {
+                            session.chooseDrive()
                         }
                     }
-                    .frame(maxWidth: .infinity)
-                    .listRowBackground(Color.clear)
                 }
-                Section(iphoneCase(FirstRunWordsKt.RESTORE_WHERE.lowercased())) {
-                    Button { session.chooseFolder() } label: {
-                        Label {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(iphoneCase(FirstRunWordsKt.RESTORE_FOLDER)).foregroundStyle(Color.primary)
-                                Text(FirstRunWordsKt.RESTORE_FOLDER_DETAIL).font(.footnote).foregroundStyle(Palette.muted)
-                            }
-                        } icon: { Image(systemName: "folder") }
+                Section(IphoneRecoveryWords.OTHER) {
+                    RecoveryRow(symbol: "doc", title: iphoneCase(FirstRunWordsKt.RESTORE_FILE)) { session.chooseFile() }
+                }
+            }
+            .listStyle(.insetGrouped)
+        }
+    }
+
+    /// Build 22: several backups on the Google account; the newest first, marked Latest. One tap restores it.
+    private func chooseSet(_ flow: RestoreFlow) -> some View {
+        let lines: [String] = session.driveSetLines(now: Int64(Date().timeIntervalSince1970 * 1000))
+        return RecoveryPage(title: iphoneCase(FirstRunWordsKt.RESTORE_CHOOSE_BACKUP), lead: .back({ session.backToStart() })) {
+            List {
+                Section {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                        RecoveryRow(
+                            symbol: "checkmark.shield", title: line, value: index == 0 ? FirstRunWordsKt.RESTORE_LATEST : nil
+                        ) { session.chooseSet(index: Int32(index)) }
                     }
+                } footer: {
+                    Text(FirstRunWordsKt.RESTORE_CHOOSE_BACKUP_BODY)
                 }
-                Section(iphoneCase(FirstRunWordsKt.RESTORE_OTHER.lowercased())) {
-                    Button { session.chooseFile() } label: {
-                        Label {
-                            Text(iphoneCase(FirstRunWordsKt.RESTORE_FILE)).foregroundStyle(Color.primary)
-                        } icon: { Image(systemName: "doc") }
+            }
+            .listStyle(.insetGrouped)
+        }
+    }
+
+    /// Build 22 (P35.20): no default; the answer decides whether the other phone keeps syncing with this backup.
+    private func otherPhones() -> some View {
+        RecoveryPage(title: IphoneRecoveryWords.OTHER_PHONES_NAV, lead: .back({ session.back() })) {
+            List {
+                Section {
+                    Text(FirstRunWordsKt.RESTORE_OTHER_PHONES).font(.title3.bold())
+                        .accessibilityAddTraits(.isHeader)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
+                }
+                Section {
+                    RecoveryRow(symbol: "iphone.gen3.radiowaves.left.and.right", title: FirstRunWordsKt.RESTORE_KEEP_BOTH, detail: FirstRunWordsKt.RESTORE_KEEP_BOTH_DETAIL) {
+                        session.replaceOthers(replace: false)
+                    }
+                    RecoveryRow(symbol: "iphone.gen3", title: FirstRunWordsKt.RESTORE_ONLY_THIS, detail: FirstRunWordsKt.RESTORE_ONLY_THIS_DETAIL) {
+                        session.replaceOthers(replace: true)
                     }
                 }
             }
@@ -173,38 +232,13 @@ private struct RestoreSteps: View {
     }
 }
 
-/// The twelve words typed on the app's keypad, with Cancel and Continue (restore and the reset).
-struct WordEntryPage: View {
-    let title: String
-    var note: String? = nil
-    let error: String?
-    let text: String
-    let words: TwelveWordModel
-    let watch: KotlinWatch
-    let busy: Bool
-    let onCancel: () -> Void
-    let onContinue: () -> Void
-
-    var body: some View {
-        let _ = watch.tick
-        ScrollPage(top: TopBar(back: FirstRunWordsKt.CANCEL, onBack: onCancel)) {
-            // Short and small above the keypad, so the whole page fits the iPhone 12 without a scroll (build 15).
-            Text(title).font(.headline).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
-            if let note { smallLine(note) }
-            if let error { NoticeLine(text: error) } else { smallLine(text) }
-            WordEntry(words: words, watch: watch, busy: busy)
-        } buttons: {
-            MainButton(title: busy ? FirstRunWordsKt.CHECKING : FirstRunWordsKt.CONTINUE, action: onContinue)
-                .disabled(busy || !words.complete)
-        }
-        // The typed words leave with the page, as Android's: a wrong phrase keeps them for fixing, any other step not.
-        .onDisappear { words.clear() }
-    }
-
-    private func smallLine(_ text: String) -> some View {
-        Text(text).font(.footnote).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-    }
+/// Build 23: the recovery pages' own short words (navigation titles stay under 15 letters, toolbars.md › Titles).
+enum IphoneRecoveryWords {
+    static let WORDS_NAV = "Recovery Words"
+    static let RESET_NAV = "Reset"
+    static let OTHER_PHONES_NAV = "Other Phones"
+    static let WHERE = "Where's your backup?"
+    static let OTHER = "Other"
 }
 
 /// "Everything's back.": what came back, by kind, then Open My Vault. The vault is already open behind it.
@@ -303,42 +337,58 @@ struct RepairView: View {
 private struct RepairSteps: View {
     let session: RepairSession
     let watch: KotlinWatch
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let _ = watch.tick
-        let flow = session.flow
-        let step = flow.step
+        let step = session.flow.step
+        page(session.flow, step)
+            .id(step.ordinal)
+            .transition(.opacity)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: step.ordinal)
+    }
+
+    @ViewBuilder private func page(_ flow: RepairFlow, _ step: RepairStep) -> some View {
         if step == RepairStep.phrase {
-            WordEntryPage(
-                title: iphoneCase(FirstRunWordsKt.repairTitle(reason: session.reason)),
+            RecoveryWordsPage(
+                navTitle: session.reason == RepairReason.forgot ? IphoneRecoveryWords.RESET_NAV : IphoneRecoveryWords.WORDS_NAV,
+                heading: FirstRunWordsKt.repairTitle(reason: session.reason),
                 error: phraseError(flow),
                 text: FirstRunWordsKt.REPAIR_WORDS_BODY,
                 words: session.words, watch: watch, busy: flow.checking,
-                onCancel: { session.cancel() }, onContinue: { session.submitWords() }
+                lead: .cancel({ session.cancel() }), onContinue: { session.submitWords() }
             )
         } else if step == RepairStep.chooseKind || step == RepairStep.enter || step == RepairStep.warnings || step == RepairStep.confirm {
-            NewSecretPage(model: session.secret, watch: watch, onBack: { session.back() })
+            RecoveryPage(title: "", lead: .back({ session.back() })) {
+                NewSecretPage(model: session.secret, watch: watch, showsTopBar: false, onBack: { session.back() })
+            }
         } else if step == RepairStep.repairing {
-            ProgressPage(title: iphoneCase(FirstRunWordsKt.repairWorkingTitle(reason: session.reason)), text: FirstRunWordsKt.TAKES_A_FEW_SECONDS)
+            RecoveryPage(title: "", lead: .hidden) {
+                ProgressPage(title: iphoneCase(FirstRunWordsKt.repairWorkingTitle(reason: session.reason)), text: FirstRunWordsKt.TAKES_A_FEW_SECONDS)
+            }
         } else if step == RepairStep.consent {
             let n = flow.unreadableCount
-            MessagePage(
-                symbol: "exclamationmark.triangle", alarm: true, title: FirstRunWordsKt.repairConsentTitle(n: n),
-                text: FirstRunWordsKt.repairConsentBody(n: n),
-                main: (iphoneCase(FirstRunWordsKt.repairConsentButton(n: n)), { session.agreeToLeaveOut() }),
-                second: (FirstRunWordsKt.CANCEL, { session.cancel() })
-            )
+            RecoveryPage(title: "", lead: .hidden) {
+                MessagePage(
+                    symbol: "exclamationmark.triangle", alarm: true, title: FirstRunWordsKt.repairConsentTitle(n: n),
+                    text: FirstRunWordsKt.repairConsentBody(n: n),
+                    main: (iphoneCase(FirstRunWordsKt.repairConsentButton(n: n)), { session.agreeToLeaveOut() }),
+                    second: (FirstRunWordsKt.CANCEL, { session.cancel() })
+                )
+            }
         } else {
             let unrepairable = flow.error == RepairError.unrepairable
-            MessagePage(
-                symbol: "exclamationmark.octagon", alarm: true, title: iphoneCase(FirstRunWordsKt.REPAIR_FAILED_TITLE),
-                text: FirstRunWordsKt.repairFailedText(
-                    error: flow.error,
-                    headerTooDamaged: session.headerTooDamaged
-                ),
-                main: unrepairable ? nil : (iphoneCase(FirstRunWordsKt.TRY_AGAIN), { session.retry() }),
-                second: (unrepairable ? FirstRunWordsKt.BACK : FirstRunWordsKt.CANCEL, { session.cancel() })
-            )
+            RecoveryPage(title: "", lead: .hidden) {
+                MessagePage(
+                    symbol: "exclamationmark.octagon", alarm: true, title: iphoneCase(FirstRunWordsKt.REPAIR_FAILED_TITLE),
+                    text: FirstRunWordsKt.repairFailedText(
+                        error: flow.error,
+                        headerTooDamaged: session.headerTooDamaged
+                    ),
+                    main: unrepairable ? nil : (iphoneCase(FirstRunWordsKt.TRY_AGAIN), { session.retry() }),
+                    second: (unrepairable ? FirstRunWordsKt.BACK : FirstRunWordsKt.CANCEL, { session.cancel() })
+                )
+            }
         }
     }
 

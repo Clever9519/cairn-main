@@ -126,7 +126,11 @@ class IosAppHostSourceTest {
             val graces = Regex("beginGrace\\(([^)]*)\\)").findAll(text).map { it.groupValues[1] }.toList()
             if (path == "IosAppHost.kt") {
                 assertEquals(
-                    listOf("com.cairnlabs.core.session.GraceKind.OPEN_IN_APP", "com.cairnlabs.core.session.GraceKind.SHARE_SHEET", "com.cairnlabs.core.session.GraceKind.CAMERA, sealsFirst = true"),
+                    // Build 22 (P33.14b): Google's sign-in page for Drive, rule 5's 180 s account grace, as on Android.
+                    listOf(
+                        "com.cairnlabs.core.session.GraceKind.OPEN_IN_APP", "com.cairnlabs.core.session.GraceKind.SHARE_SHEET",
+                        "com.cairnlabs.core.session.GraceKind.GOOGLE_ACCOUNT", "com.cairnlabs.core.session.GraceKind.CAMERA, sealsFirst = true",
+                    ),
                     graces,
                     path,
                 )

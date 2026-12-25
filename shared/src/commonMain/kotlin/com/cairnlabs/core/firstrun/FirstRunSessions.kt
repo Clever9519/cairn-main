@@ -191,6 +191,7 @@ class RestoreSession internal constructor(val flow: RestoreFlow, private val nav
     fun watched(): Any? {
         flow.step; flow.error; flow.copyProgress; flow.restoredItems; flow.totalItems; flow.unreadableItems
         flow.missingThumbnails; flow.newestOfSeveral; flow.checking; flow.fileVerified; flow.neededBytes; flow.availableBytes
+        flow.driveSets; flow.chosenSet
         secret.watched()
         words.watched()
         return null
@@ -227,6 +228,36 @@ class RestoreSession internal constructor(val flow: RestoreFlow, private val nav
     fun agreeToPartial() {
         if (flow.step == RestoreStep.CONSENT) flow.agreeToPartial()
     }
+
+    // ---- From Google Drive (iPhone build 22, as Android's P10.9 and P35.20) ----
+
+    /** The start page offers Google Drive: a client ID is in this build. */
+    val canRestoreFromDrive: Boolean get() = flow.canRestoreFromDrive
+
+    fun chooseDrive() {
+        if (canRestoreFromDrive && (flow.step == RestoreStep.START || flow.step == RestoreStep.NEEDS_SCREEN_LOCK)) flow.chooseDrive()
+    }
+
+    /** "Choose a backup": one line for each set on the account, the newest first ("Last upload today · 2.40 GB"). */
+    fun driveSetLines(now: Long): List<String> = flow.driveSets.map { com.cairnlabs.core.ui.driveSetText(it.lastUploadAt, it.bytes, now) }
+
+    fun chooseSet(index: Int) {
+        if (flow.step != RestoreStep.CHOOSE_SET) return
+        flow.driveSets.getOrNull(index)?.let(flow::chooseSet)
+    }
+
+    /** Back from "Choose a backup", or from the question about other phones with one set. */
+    fun backToStart() {
+        if (flow.step == RestoreStep.CHOOSE_SET || flow.step == RestoreStep.OTHER_PHONES) flow.backToStart()
+    }
+
+    /** "Are you still using another phone with this backup?": false keeps both in step, true uses only this phone. */
+    fun replaceOthers(replace: Boolean) {
+        if (flow.step == RestoreStep.OTHER_PHONES) flow.chooseReplaceOthers(replace)
+    }
+
+    /** Above the twelve words when the backup is on Drive: how much it downloads. Null for a file or folder. */
+    val downloadLine: String? get() = flow.chosenSet?.let { com.cairnlabs.core.ui.driveDownloadText(it.bytes) }
 
     fun retry() {
         if (flow.step == RestoreStep.FAILED && flow.canRetry) flow.retry()

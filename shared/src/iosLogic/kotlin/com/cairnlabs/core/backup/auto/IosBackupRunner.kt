@@ -41,6 +41,34 @@ fun nextFolderRunAt(state: AutoBackupState, headHere: Long?, now: Long): Long? {
 }
 
 /**
+ * Whether Google Drive should be brought up to date without being asked (build 22, P33.14b), as Android's Drive jobs:
+ * a copy being deleted, what the open vault left to send ([outboxUnsent]) and an upload broken off go at once; "After
+ * changes" at every lock and unlock (the run copies only what Drive lacks, so a run with nothing new is one listing) and
+ * once a day; the others by the time since the last success. Never is never due, but a deletion still is.
+ */
+fun driveRunDue(state: AutoBackupState, outboxUnsent: Boolean, now: Long): Boolean {
+    val drive = state.drive ?: return false
+    if (drive.deleting || outboxUnsent || drive.pending != null) return true
+    val days = state.interval.scheduledDays ?: return false
+    if (state.interval == BackupInterval.AFTER_CHANGES) return true
+    val since = now - drive.lastSuccessAt
+    return drive.lastSuccessAt == 0L || since < 0 || since >= days * DAY_MS
+}
+
+/** When iPhone is next asked for background time with a network for Drive, or null when nothing runs by itself. */
+fun nextDriveRunAt(state: AutoBackupState, outboxUnsent: Boolean, now: Long): Long? {
+    val drive = state.drive ?: return null
+    val days = state.interval.scheduledDays ?: (if (drive.deleting) 1 else return null)
+    val dueNow = drive.deleting || outboxUnsent || drive.pending != null || drive.lastSuccessAt == 0L ||
+        now - drive.lastSuccessAt !in 0L until days * DAY_MS
+    return if (dueNow) {
+        now + if (drive.lastProblem == null) AGAIN_MS else AGAIN_AFTER_PROBLEM_MS
+    } else {
+        drive.lastSuccessAt + days * DAY_MS
+    }
+}
+
+/**
  * When the folder backup runs on iPhone (P33.14a, choice 4), where nothing like Android's WorkManager exists:
  * - after every lock and every unlock, if it is due ([ifDue]);
  * - at once, when the owner asks ([now]);
@@ -74,6 +102,9 @@ class IosBackupRunner(
     private val backgroundTime: BackgroundTime,
     private val plan: (Long?) -> Unit,
     private val clock: () -> Long,
+    /** Build 22: Drive's runner gives its own rules; the folder's are the default. */
+    private val dueNow: (AutoBackupState, Long) -> Boolean = { state, now -> folderRunDue(state, headHere(), now) },
+    private val nextAt: (AutoBackupState, Long) -> Long? = { state, now -> nextFolderRunAt(state, headHere(), now) },
 ) {
     private class Job(val asked: Boolean, val system: Boolean) {
         @kotlin.concurrent.Volatile
@@ -156,7 +187,7 @@ class IosBackupRunner(
     private fun planNext(then: () -> Unit) = queue {
         // Before the first unlock after a restart the file cannot be read: what was asked of iPhone then stays.
         when (val found = runCatching { states.readIfIntact() }.getOrNull()) {
-            is AutoBackupStateStore.Intact.Present -> plan(nextFolderRunAt(found.state, runCatching(headHere).getOrNull(), clock()))
+            is AutoBackupStateStore.Intact.Present -> plan(runCatching { nextAt(found.state, clock()) }.getOrNull())
             AutoBackupStateStore.Intact.Missing -> plan(null)
             AutoBackupStateStore.Intact.Damaged, null -> Unit
         }
@@ -195,7 +226,7 @@ class IosBackupRunner(
     }
 
     private fun due(): Boolean =
-        runCatching { folderRunDue(states.read(), headHere(), clock()) }.getOrDefault(false)
+        runCatching { dueNow(states.read(), clock()) }.getOrDefault(false)
 
     /** iOS takes the time back in a moment. Main thread. */
     private fun ranOut(job: Job) {

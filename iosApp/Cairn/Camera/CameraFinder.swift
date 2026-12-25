@@ -18,6 +18,7 @@ struct CameraFinder: View {
     @State private var touch = CameraTouch()
     @State private var pinched: CGFloat = 1
     @GestureState private var touching = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let _ = box.watch.tick
@@ -31,7 +32,13 @@ struct CameraFinder: View {
             if camera.previewing && !camera.gridLines.isEmpty {
                 GridLines(stops: camera.gridLines.map { $0.doubleValue }).frame(width: kept(camera).width, height: kept(camera).height)
             }
-            if camera.scanning && camera.previewing { ScanOverlay(box: box, size: size, toast: $toast) }
+            // Build 22: Doc Scan's frame fades in with the picture, not after it.
+            ZStack {
+                if camera.scanning && camera.previewing {
+                    ScanOverlay(box: box, size: size, toast: $toast).transition(.opacity)
+                }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: camera.scanning && camera.previewing)
             LevelMark(box: box)
             if let mark { FocusRing(box: box, mark: mark, size: size) }
             if camera.countdown > 0 {

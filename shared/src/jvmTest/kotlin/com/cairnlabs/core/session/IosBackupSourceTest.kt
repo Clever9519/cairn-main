@@ -89,7 +89,7 @@ class IosBackupSourceTest {
     fun theSetIsSealedBeforeTheKeysGoAndIphoneIsAskedAtLaunch() {
         val locking = startup.substringAfter("private fun startLocking").substringBefore("private fun watchProtectedData")
         // Build 15: the open note is saved first, then the backup set is sealed, both with the keys still there.
-        assertTrue("host?.saveOpenNote()" in locking && "backups.beforeLock(vault)" in locking && "afterUnlock = backups::afterUnlock" in locking)
+        assertTrue("host?.saveOpenNote()" in locking && "backups.beforeLock(vault)" in locking && "backups.afterUnlock(vault)" in locking)
         assertTrue(locking.indexOf("host?.saveOpenNote()") < locking.indexOf("backups.beforeLock(vault)"))
         val launch = startup.substringAfter("fun launch(").substringBefore("fun attach(")
         assertEquals(1, Regex("madeBackups\\.register\\(\\)").findAll(launch).count())
@@ -101,5 +101,45 @@ class IosBackupSourceTest {
         val lock = host.substringAfter("lock.manager.addLockListener {").substringBefore("refreshPanicSensor()")
         assertTrue("backupPicker.close()" in lock)
         assertTrue("vault != null && !vault.isLocked" in host.substringAfter("private fun pickForBackup").substringBefore("override fun newAutoBackup"))
+    }
+
+    /**
+     * Build 23 (Android's P34.7): the phones that share the vault through Drive, and what a sync needs the owner for.
+     * Removing a phone or deleting held items happens only after its own question, names the phone by place and name
+     * (a list that moved removes nothing), and deletes nothing on Drive.
+     */
+    @Test
+    fun theBackupPageShowsThePhonesInTheDriveBackup() {
+        val session = code(ios.resolve("session/IosBackup.kt"))
+        assertTrue("class IosPhone internal constructor(val index: Int, val name: String, val line: String, val removable: Boolean)" in session)
+        val remove = session.substringAfter("fun removePhone(").substringBefore("\n    }\n")
+        assertTrue("d.isThisPhone || d.revoked || com.cairnlabs.core.ui.deviceName(d) != name" in remove)
+        assertTrue("host.removeSyncDevice(vault, d)" in remove)
+        assertTrue("host.decideHeldDeletes(vault, keep)" in session)
+        assertTrue("host.driveSyncView; removingPhone; holdingDeletes" in session, "the page redraws when a sync reports")
+        val page = code(root.resolve("iosApp/Cairn/Vault/BackupPage.swift"))
+        assertTrue("NavigationLink(value: VaultPage.phones)" in page)
+        assertTrue("backup.revokedText" in page && "backup.heldDeletesText" in page && "backup.oldAppText" in page)
+        // Delete Them Here Too asks first; Keep Them does not need to.
+        assertTrue("askHeldDelete = true" in page && "backup.answerHeldDeletes(keep: false)" in page.substringAfter(".alert(V.HELD_DELETE_TITLE"))
+        val phones = code(root.resolve("iosApp/Cairn/Vault/PhonesPage.swift"))
+        assertTrue("removing = phone" in phones)
+        assertEquals(1, Regex("backup\\.removePhone\\(").findAll(phones).count(), "only from the question's Remove")
+        assertTrue("backup.removePhone(index: phone.index, name: phone.name)" in phones.substringAfter(".alert("))
+    }
+
+    /**
+     * Build 23, parked: iCloud backup is the folder backup pointed at the app's own iCloud Drive folder (the same sealed
+     * set, Apple's file coordination). Off until a container is named, so this build offers no iCloud choice.
+     */
+    @Test
+    fun iCloudBackupIsTheFolderBackupAndStaysOffUntilAContainerIsNamed() {
+        val icloud = code(ios.resolve("backup/auto/IosICloud.kt"))
+        assertTrue("const val CONTAINER: String = \"\"" in icloud, "off in this build")
+        assertTrue("CONTAINER.isNotEmpty() && NSFileManager.defaultManager.ubiquityIdentityToken != null" in icloud)
+        assertTrue("if (mark == IosICloud.MARK) return IosICloud.folder()" in folder, "found again each time, no bookmark")
+        assertTrue("if (iCloudNext)" in backups && "PickedFolder(IosICloud.MARK, IosICloud.LABEL)" in backups)
+        val page = code(root.resolve("iosApp/Cairn/Vault/BackupPage.swift"))
+        assertTrue("if backup.iCloudOffered { askWhere = true } else { backup.chooseFolder() }" in page)
     }
 }

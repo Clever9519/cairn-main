@@ -142,13 +142,38 @@ class IosCameraSourceTest {
     /** Build 19: the modes stand close together with Photo over the shutter, and the save page's switches are large. */
     @Test
     fun theModesAreCloseAndTheSaveSwitchesAreLarge() {
-        val bar = screens.getValue("CameraScreen.swift").substringAfter("private struct ModeBar")
-        assertTrue(".frame(maxWidth: .infinity, minHeight: 44)" in bar, "one width each: Photo is in the middle")
-        assertTrue("if labels.count == 2 { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }" in bar, "also in a note's camera")
-        assertTrue(".glassEffect(.regular, in: Capsule())" in bar && "reduceMotion ? nil" in bar && ".isSelected" in bar)
+        val bar = screens.getValue("CameraScreen.swift").substringAfter("private struct ModeBar").substringBefore("final class PhoneTurn")
+        // Build 22 (Owner: "tighter bar, animation should be same as we have for navigation bar in photos page"): the
+        // system's segmented control, whose thumb moves as the system tab bar's does, in equal places.
+        assertTrue("UISegmentedControl(items: labels)" in bar && "apportionsSegmentWidthsByContent = false" in bar, "one width each: Photo is in the middle")
+        assertTrue(".frame(width: place * CGFloat(labels.count))" in bar && ".frame(width: place * 3, height: 44)" in bar)
+        assertTrue("if labels.count == 2 { Color.clear.frame(width: place, height: 1) }" in bar, "also in a note's camera")
+        assertTrue("private var place: CGFloat = 78" in bar, "tighter than build 21's 90")
+        assertTrue("withAlphaComponent(0.7)], for: .normal)" in bar, "the modes not chosen are dimmer")
+        assertTrue(".sensoryFeedback(.selection, trigger: chosen)" in bar && "animate: !reduceMotion" in bar)
+        assertTrue("control.isUserInteractionEnabled = context.environment.isEnabled" in bar && "control.isEnabled" !in bar)
+        assertFalse("glassEffect" in bar || "matchedGeometryEffect" in bar, "no copy of the tab bar's motion")
         assertEquals(2, Regex("WideChoice\\(options:").findAll(part("SavePage")).count())
         assertFalse(".segmented" in part("SavePage"))
         assertTrue("minHeight: 44" in part("WideChoice") && ".isSelected" in part("WideChoice"))
+    }
+
+    /** Build 22 (Owner: "camera launch animation to be fixed as well. also doc scan"): no black flash, a soft way in. */
+    @Test
+    fun theCameraGrowsInAndNeverFlashesBlack() {
+        val home = screens.getValue("CameraHome.swift").substringAfter("struct CameraLayer").substringBefore("private struct CameraRoot")
+        assertTrue(".scaleEffect(shown || reduceMotion ? 1 : 0.92)" in home && ".opacity(shown ? 1 : 0)" in home)
+        assertTrue(home.indexOf("camera.start()") < home.indexOf("withAnimation("), "the lens opens while the screen grows in")
+        val finder = screens.getValue("CameraFinder.swift")
+        assertTrue("ScanOverlay(box: box, size: size, toast: \$toast).transition(.opacity)" in finder)
+        assertTrue(".animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: camera.scanning && camera.previewing)" in finder)
+        val engine = kotlin("camera/IosCameraEngine.kt")
+        val hold = engine.substringAfter("internal fun hold() {").substringBefore("internal fun lift(")
+        assertFalse("snapshotViewAfterScreenUpdates" in hold || "newCurtain()" in hold, "a preview layer's snapshot is black")
+        assertTrue("alpha = 0.0" in hold && "animateWithDuration(HOLD_S" in hold)
+        assertTrue("preview.lift(if (first) FIRST_CURTAIN_S else CURTAIN_S)" in engine, "the first picture comes up slower")
+        val screen = screens.getValue("CameraScreen.swift")
+        assertTrue(".opacity(camera.shutterEnabled || camera.opening ? 1 : 0.5)" in screen, "no grey shutter while the lens opens")
     }
 
     /** Build 19: each mode shows its own settings only, split as Android's quick settings are. */

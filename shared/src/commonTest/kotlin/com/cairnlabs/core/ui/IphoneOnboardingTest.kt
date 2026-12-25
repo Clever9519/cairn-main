@@ -61,9 +61,9 @@ class IphoneOnboardingTest {
         assertEquals("Argon2id and Secure Enclave", w.ONBOARDING[1].rows[1].title)
         assertEquals("Argon2id and Secure Enclave", w.HOW_ROWS[1].title)
         assertTrue("Without this iPhone" in w.HOW_ROWS[1].line)
-        // As the policy and About Security say, until P33.14b and P33.16 bring something online.
-        assertEquals("This version never connects to the internet", w.ONBOARDING[2].rows.last().line)
-        assertTrue("this version never connects to it" in VaultWords.OFFLINE_DETAIL)
+        // As the policy and About Security say: build 22 (P33.14b) brings Google Drive backup, and nothing else, online.
+        assertEquals("Online only for cloud backup, if you turn it on", w.ONBOARDING[2].rows.last().line)
+        assertTrue("only while Drive backup is on" in VaultWords.OFFLINE_DETAIL)
         assertEquals("Opens the decoy and erases the real one on this iPhone", w.ONBOARDING[3].rows[1].line)
         assertEquals("Turn on backup, to a folder you choose. It is encrypted before it leaves your iPhone.", w.ONBOARDING[4].body)
         assertEquals(listOf("Encrypted here", "Your folder", "New iPhone"), w.BACKUP_PATH)

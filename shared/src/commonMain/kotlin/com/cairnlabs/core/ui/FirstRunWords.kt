@@ -531,6 +531,18 @@ const val RESTORE_OTHER = "OTHER"
 const val RESTORE_FOLDER = "A backup folder"
 const val RESTORE_FOLDER_DETAIL = "The newest backup in it is used"
 const val RESTORE_FILE = "A single .vault file"
+
+// Restoring from Google Drive, in Android's words (BackupScreens), for the iPhone's SwiftUI pages (build 22).
+const val RESTORE_DRIVE = "Google Drive"
+const val RESTORE_DRIVE_DETAIL = "The account it was backed up to"
+const val RESTORE_CHOOSE_BACKUP = "Choose a backup"
+const val RESTORE_CHOOSE_BACKUP_BODY = "This Google account has more than one backup. The newest is first."
+const val RESTORE_LATEST = "Latest"
+const val RESTORE_OTHER_PHONES = "Are you still using another phone with this backup?"
+const val RESTORE_KEEP_BOTH = "Yes, keep both in step"
+const val RESTORE_KEEP_BOTH_DETAIL = "This phone joins the backup. Photos and changes show up on both phones."
+const val RESTORE_ONLY_THIS = "No, use only this phone"
+const val RESTORE_ONLY_THIS_DETAIL = "Any other phone stops backing up and keeps what it has."
 const val RESTORE_OPENING = "Opening the backup"
 const val RESTORE_COPY_TITLE = "Copy the backup onto this phone first?"
 const val RESTORE_COPY = "Copy and continue"
@@ -630,7 +642,7 @@ object IphoneFirstRunWords {
                 shared(2, 1, "externaldrive.badge.xmark"),
                 shared(2, 2, "eye.slash"),
                 // True for this build only: P33.14b (cloud backup) and P33.16 (purchases) change it with the policy.
-                IphoneOnboardingRow("airplane", "Works in Airplane Mode", "This version never connects to the internet"),
+                IphoneOnboardingRow("airplane", "Works in Airplane Mode", "Online only for cloud backup, if you turn it on"),
             ),
         ),
         // Decoy and duress only (D5): no disguise and no intruder photo on iPhone.

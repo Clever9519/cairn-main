@@ -1,5 +1,8 @@
 package com.cairnlabs.core.session
 
+import com.cairnlabs.core.backup.auto.driveStatusLine
+import com.cairnlabs.core.backup.auto.maskAccount
+
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -28,6 +31,9 @@ import com.cairnlabs.core.ui.iphoneCase
 /** One line of a list of choices: what Swift gives back, and what it shows. */
 class IosChoice internal constructor(val value: Int, val title: String)
 
+/** One phone in the Drive backup, for the SwiftUI list (build 23): its place, name and line; never its id. */
+class IosPhone internal constructor(val index: Int, val name: String, val line: String, val removable: Boolean)
+
 /**
  * P33.14a: the "Backup and Recovery" page (`iosApp/Cairn/Vault/BackupPage.swift`): the folder, how often, Back Up Now,
  * saving one backup file, checking one, and the reminder. Kept by [IosVaultTab] for as long as the tab is.
@@ -52,9 +58,11 @@ class IosBackup internal constructor(private val host: IosAppHost, private val v
     fun watched(): Any? {
         auto.visible; auto.state; auto.busy; auto.message; auto.backingUp; auto.copying(DestinationKind.FOLDER)
         auto.requestedLine(DestinationKind.FOLDER)
+        auto.copying(DestinationKind.DRIVE); auto.requestedLine(DestinationKind.DRIVE); auto.showingDriveNotice
         export.step; export.progress; export.result
         check.running; check.progress; check.result
         reminder; reminderFailed; seen
+        host.driveSyncView; removingPhone; holdingDeletes
         return null
     }
 
@@ -122,10 +130,122 @@ class IosBackup internal constructor(private val host: IosAppHost, private val v
     private val backingUp: Boolean get() = auto.backingUp
 
     fun backUpNow() {
-        if (ready && folderOn && wordsSaved) auto.backUpNow()
+        if (ready && (folderOn || driveOn) && wordsSaved) auto.backUpNow()
     }
 
+    // ---- Google Drive (build 22, P33.14b): Android's model, iPhone's sign-in ----
+
+    /** A client ID is in this build: without one the row says so and cannot be turned on. */
+    val driveSetUp: Boolean get() = host.driveConfigured
+    val driveOn: Boolean get() = auto.state.drive != null
+
+    /** The account, masked, and where its backup stands; "Off" while there is none. */
+    val driveLine: String
+        get() {
+            val drive = auto.state.drive ?: return if (driveSetUp) VaultWords.OFF else VaultWords.DRIVE_NOT_SET_UP
+            val stands = auto.requestedLine(DestinationKind.DRIVE) ?: driveStatusLine(drive, host.nowMillis(), auto.copying(DestinationKind.DRIVE))
+            return maskAccount(drive.account) + "\n" + stands
+        }
+
+    /** Google refused the renewal key: the quiet Reconnect line shows, and nothing opens by itself. */
+    val driveNeedsSignIn: Boolean get() = open && auto.driveNeedsSignIn
+
+    fun reconnectDrive() {
+        if (ready && driveNeedsSignIn) auto.signInAgain()
+    }
+
+    /** The question before Google's page opens, once. */
+    val askingDrive: Boolean get() = open && auto.showingDriveNotice
+
+    fun turnDriveOn() {
+        if (ready && wordsSaved && driveSetUp && !driveOn) auto.turnDriveOn()
+    }
+
+    fun confirmDrive() = auto.confirmDriveNotice()
+    fun cancelDrive() = auto.dismissDriveNotice()
+
+    /** After its question. The copy on Drive stays unless [delete]. */
+    fun turnDriveOff(delete: Boolean) {
+        if (ready && driveOn) auto.turnDriveOff(delete)
+    }
+
+    val mobileData: Boolean get() = auto.state.driveOnMobileData
+    fun setMobileData(on: Boolean) {
+        if (ready && on != mobileData) auto.setDriveOnMobileData(on)
+    }
+
+    // ---- Phones in the Drive backup (build 23, Android's P34.7) ----
+
+    private val sync: com.cairnlabs.core.backup.auto.DriveSyncView? get() = if (open && driveOn) host.driveSyncView else null
+    private var removingPhone by mutableStateOf(false)
+    private var holdingDeletes by mutableStateOf(false)
+
+    /** "Phones using this backup": shown once a sync has seen at least this phone, and not after another took over. */
+    val phonesShown: Boolean get() = sync?.let { v -> !v.revoked && v.devices.any { !it.revoked } } ?: false
+    val phonesCount: Int get() = sync?.devices?.count { !it.revoked } ?: 0
+    val phonesDetail: String get() = if (phonesCount <= 1) "Only this phone" else "This phone and ${phonesCount - 1} more"
+    val phonesIntro: String get() = com.cairnlabs.core.ui.DEVICES_INTRO
+
+    /** This phone first, then the others by when they were last seen, then removed ones. */
+    val phones: List<IosPhone>
+        get() = com.cairnlabs.core.ui.orderedDevices(sync?.devices.orEmpty()).mapIndexed { i, d ->
+            IosPhone(i, com.cairnlabs.core.ui.deviceName(d), com.cairnlabs.core.ui.deviceLine(d), removable = !d.isThisPhone && !d.revoked)
+        }
+
+    val removingAPhone: Boolean get() = removingPhone
+
+    /**
+     * After its question: [index] stops writing to the backup at its next sync. Nothing is deleted from it or from Drive
+     * (§26.7). [name] must still match, so a list that moved under the owner's finger removes nothing.
+     */
+    fun removePhone(index: Int, name: String) {
+        val view = sync ?: return
+        if (removingPhone || !ready) return
+        val d = com.cairnlabs.core.ui.orderedDevices(view.devices).getOrNull(index) ?: return
+        if (d.isThisPhone || d.revoked || com.cairnlabs.core.ui.deviceName(d) != name) return
+        removingPhone = true
+        host.removeSyncDevice(vault, d) { ok ->
+            removingPhone = false
+            if (!ok) reminderFailed = true
+        }
+    }
+
+    /** Another phone deleted many items at once; they wait here until the owner answers (§26.8). Null when none wait. */
+    val heldDeletesText: String? get() = sync?.heldDeletes?.takeIf { it > 0 }?.let { com.cairnlabs.core.ui.heldDeletesNotice(it) }
+    val heldDeletesCount: Int get() = sync?.heldDeletes ?: 0
+    val holdingAnswer: Boolean get() = holdingDeletes
+
+    /** Keep them on every phone ([keep]), or delete them here too, after its own question. */
+    fun answerHeldDeletes(keep: Boolean) {
+        if (holdingDeletes || !ready || heldDeletesCount == 0) return
+        holdingDeletes = true
+        host.decideHeldDeletes(vault, keep) { ok ->
+            holdingDeletes = false
+            if (!ok) reminderFailed = true
+        }
+    }
+
+    /** Another phone took this one off the backup; everything here stays. */
+    val revokedText: String? get() = if (open && host.driveSyncView?.revoked == true) com.cairnlabs.core.ui.REVOKED_NOTICE else null
+    fun dismissRevoked() {
+        if (open) host.dismissRevokedNotice(vault)
+    }
+
+    /** An older Cairn on another phone writes the backup, so this one waits. */
+    val oldAppText: String? get() = if (sync?.oldAppSeen == true) com.cairnlabs.core.ui.OLD_APP_NOTICE else null
+
     // ---- Automatic ----
+
+    /** Build 23 (parked): iCloud is set up in this build and on this phone, so the page asks iCloud Drive or a folder. */
+    val iCloudOffered: Boolean get() = com.cairnlabs.core.backup.auto.IosICloud.available()
+    val iCloudChosen: Boolean get() = auto.state.folder?.treeUri == com.cairnlabs.core.backup.auto.IosICloud.MARK
+
+    /** Back up to the app's iCloud Drive folder: the same sealed set as a folder, with no picker. */
+    fun chooseICloud() {
+        if (!ready || !wordsSaved || !iCloudOffered) return
+        host.chooseICloudNext()
+        if (folderOn) auto.chooseFolderAgain() else auto.turnFolderOn()
+    }
 
     fun chooseFolder() {
         if (!ready || !wordsSaved) return

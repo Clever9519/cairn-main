@@ -64,6 +64,40 @@ object VaultWords {
     const val AUTOMATIC_NOTE =
         "A copy starts when you leave the app and goes on the next time you open it. iPhone may also run it in the " +
             "background, at a moment iPhone picks. Pick a folder in Files. One on this iPhone alone is lost with the iPhone."
+    // Build 22 (P33.14b): Google Drive on iPhone, in Android's words where they fit.
+    const val DRIVE = "Google Drive"
+    const val DRIVE_NOT_SET_UP = "Not set up in this build yet"
+    const val DRIVE_ASK_TITLE = "Back up to Google Drive?"
+    const val DRIVE_ASK_BODY = DRIVE_NOTE
+    const val DRIVE_ASK_SEALED = "Sealed here, stored there. The copy opens only with your 12 words."
+    const val DRIVE_ASK_ONCE = "You sign in to Google once. After that it backs up by itself, with nothing to tap."
+    const val DRIVE_RECONNECT = "Reconnect Google Drive"
+    // Where automatic backup goes, once iCloud is set up (build 23, parked).
+    const val BACKUP_WHERE_TITLE = "Back up to"
+    const val BACKUP_WHERE_BODY = "Either way the backup is sealed on this iPhone first. Only your 12 recovery words open it."
+    const val ICLOUD_DRIVE = "iCloud Drive"
+    const val CHOOSE_A_FOLDER = "Choose a Folder"
+
+    // Phones in the Drive backup (build 23), in Android's words (SyncDevicesUi).
+    const val OK = "OK"
+    const val PHONES_ROW = "Phones Using This Backup"
+    const val PHONES_TITLE = "Phones"
+    const val KEEP_THEM = "Keep Them"
+    const val DELETE_HERE_TOO = "Delete Them Here Too"
+    const val HELD_DELETE_TITLE = "Delete them on this iPhone too?"
+    fun heldDeleteBody(count: Int): String =
+        (if (count == 1) "1 item" else "$count items") + " will be deleted from this iPhone, as they were on the other phone. This can't be undone."
+    fun removePhoneTitle(name: String): String = "Remove $name?"
+    const val REMOVE_PHONE_BODY =
+        "It stops backing up to this Google Drive at its next sync. Nothing is deleted from it or from Drive. " +
+            "To use it again, restore it from Google Drive with the 12 recovery words."
+    const val DRIVE_RECONNECT_NOTE = "Google stopped this iPhone's access, so backup to Google Drive is paused. Reconnect to go on."
+    const val DRIVE_OFF_TITLE = "Turn off Google Drive backup?"
+    const val DRIVE_OFF_BODY = "The backup already on Google Drive stays there unless you delete it. This iPhone forgets its Google sign-in."
+    const val DRIVE_OFF_AND_DELETE = "Turn Off and Delete from Drive"
+    const val MOBILE_DATA = "Use Mobile Data"
+    const val MOBILE_DATA_ON = "Google Drive backup also uses mobile data."
+    const val MOBILE_DATA_OFF = "Google Drive backup waits for Wi-Fi."
     const val FOLDER_OFF_TITLE = "Turn off automatic backup?"
     const val FOLDER_OFF_BODY = "The copy already in the folder stays there."
     const val TURN_OFF = "Turn Off"
@@ -251,7 +285,7 @@ object VaultWords {
 
     // ---- About security ----
     const val OFFLINE = "Offline Vault"
-    const val OFFLINE_DETAIL = "Cairn works without the internet, and this version never connects to it. No account, no ads, no analytics."
+    const val OFFLINE_DETAIL = "Cairn works without the internet. It connects only to your Google Drive, and only while Drive backup is on. No account of ours, no ads, no analytics."
 
     // ---- Help and privacy (P33.22) ----
     val EMAIL_US = iphoneCase(HelpText.EMAIL)

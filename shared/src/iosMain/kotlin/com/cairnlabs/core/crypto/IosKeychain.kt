@@ -39,6 +39,7 @@ import platform.Security.SecItemDelete
 import platform.Security.kSecAccessControlBiometryCurrentSet
 import platform.Security.kSecAttrAccessControl
 import platform.Security.kSecAttrAccessible
+import platform.Security.kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
 import platform.Security.kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
 import platform.Security.kSecAttrAccessibleWhenUnlockedThisDeviceOnly
 import platform.Security.kSecAttrAccount
@@ -62,10 +63,12 @@ import platform.posix.memset
  * [KeychainStore] on iPhone: the Security framework's C calls (P33.4 job C; CLAUDE.md, rule 2 on iPhone).
  *
  * - **Every item** is a generic password under [SERVICE], **"this device only"** and **`kSecAttrSynchronizable` false**,
- *   so it never goes to iCloud Keychain or another phone. There are exactly two protections:
+ *   so it never goes to iCloud Keychain or another phone. There are three protections:
  *   [KeychainCodes.PROTECTION_DEVICE_KEY] is `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` (the Enclave key's wrapped
  *   form, VAULT_FORMAT §25.2); [KeychainCodes.PROTECTION_FACE_ID] is `kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly`
- *   with access control `biometryCurrentSet` and no passcode fallback (the Face ID slot's key, §25.3).
+ *   with access control `biometryCurrentSet` and no passcode fallback (the Face ID slot's key, §25.3);
+ *   [KeychainCodes.PROTECTION_AFTER_FIRST_UNLOCK] is `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` (Google Drive's
+ *   renewal key, build 22, read by a background backup while the phone is locked).
  * - **Memory:** every Core Foundation object made here is released in `finally`. A value written goes through one
  *   mutable `CFData` of our own, wiped before release. A value read is copied once into a new `ByteArray` (the
  *   caller's, who wipes it) and the `CFData` iOS returned is released. **That `CFData` is iOS's own copy and cannot be
@@ -117,7 +120,9 @@ internal class IosKeychain : KeychainStore {
     }
 
     override fun write(account: String, value: ByteArray, protection: Int): Int {
-        if (protection != KeychainCodes.PROTECTION_DEVICE_KEY && protection != KeychainCodes.PROTECTION_FACE_ID) return PARAM
+        if (protection != KeychainCodes.PROTECTION_DEVICE_KEY && protection != KeychainCodes.PROTECTION_FACE_ID &&
+            protection != KeychainCodes.PROTECTION_AFTER_FIRST_UNLOCK
+        ) return PARAM
         val cf = CfObjects()
         var data: CFMutableDataRef? = null
         try {
@@ -130,6 +135,8 @@ internal class IosKeychain : KeychainStore {
             when (protection) {
                 KeychainCodes.PROTECTION_DEVICE_KEY ->
                     CFDictionaryAddValue(query, kSecAttrAccessible, kSecAttrAccessibleWhenUnlockedThisDeviceOnly)
+                KeychainCodes.PROTECTION_AFTER_FIRST_UNLOCK ->
+                    CFDictionaryAddValue(query, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
                 KeychainCodes.PROTECTION_FACE_ID -> {
                     // Released only by a face or finger enrolled now; dropped by iOS if the passcode is removed.
                     val access = cf.own(

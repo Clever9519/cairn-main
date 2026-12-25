@@ -317,7 +317,7 @@ class VaultSessionsTest {
             }
             add(VaultWords.ERASE_BODY)
             add(VaultWords.RESTORE_BODY)
-            add(VaultWords.OFFLINE_DETAIL)
+            // Build 22: OFFLINE_DETAIL names Google Drive, the one thing the iPhone app now connects to (IphoneOnboardingTest).
             add(VaultWords.LOCK_AFTER_NOTE)
             add(VaultWords.SAVE_FILE_BODY)
         }.joinToString("\n")

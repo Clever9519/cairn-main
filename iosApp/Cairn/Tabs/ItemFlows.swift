@@ -24,7 +24,12 @@ final class SessionBox<Session: AnyObject>: Identifiable {
         end = close
     }
 
+    private var closed = false
+
+    /// Once only: a page that slides out closes its box after the slide, and a lock meanwhile closes it at once (build 22).
     func close() {
+        guard !closed else { return }
+        closed = true
         watch.close()
         end()
     }

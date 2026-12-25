@@ -48,7 +48,8 @@ class IosAppProjectSourceTest {
         val modes = plist.substringAfter("<key>UIBackgroundModes</key>").substringBefore("</array>")
         assertEquals(listOf("processing"), Regex("<string>(.*?)</string>").findAll(modes).map { it.groupValues[1] }.toList())
         val tasks = plist.substringAfter("<key>BGTaskSchedulerPermittedIdentifiers</key>").substringBefore("</array>")
-        assertEquals(listOf("\$(PRODUCT_BUNDLE_IDENTIFIER).backup"), Regex("<string>(.*?)</string>").findAll(tasks).map { it.groupValues[1] }.toList())
+        // Build 22: Google Drive's runs have their own, since they need a network.
+        assertEquals(listOf("\$(PRODUCT_BUNDLE_IDENTIFIER).backup", "\$(PRODUCT_BUNDLE_IDENTIFIER).drive"), Regex("<string>(.*?)</string>").findAll(tasks).map { it.groupValues[1] }.toList())
         assertTrue("\"BackgroundTasks\"" in project)
     }
 

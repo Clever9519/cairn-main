@@ -81,5 +81,8 @@ object IphoneLicencesText {
                 "Skia (Google): BSD 3-Clause License.",
             ),
         ),
+        // Build 23 (release prep): the licences' own words, as Apache 2.0 section 4 and the BSD notice ask.
+        IphonePrivacyPolicyText.Section("Skia: BSD 3-Clause License", IphoneLicenceFullTexts.SKIA_BSD),
+        IphonePrivacyPolicyText.Section("Apache License 2.0", IphoneLicenceFullTexts.APACHE_2),
     )
 }

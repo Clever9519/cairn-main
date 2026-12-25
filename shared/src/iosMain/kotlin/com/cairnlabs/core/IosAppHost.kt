@@ -184,8 +184,151 @@ internal class IosAppHost(
                 audioRecorder = null
                 noteEditor = null
                 refreshPanicSensor()
+                // Build 22: what the last Drive sync saw is this vault's alone; another area may open next.
+                syncView = null
+                syncChanged = null
+                sealAsked++
             }
         }
+        // Build 22 (P33.14b): Google's screens under rule 5's 180 s grace.
+        backups.grace = {
+            val token = lock.beginGrace(com.cairnlabs.core.session.GraceKind.GOOGLE_ACCOUNT)
+            val release: () -> Unit = { token.release() }
+            release
+        }
+        // P35.26 on iPhone: while the owner's vault is open, the keyless run leaves what waits to the open vault's sync.
+        com.cairnlabs.core.backup.auto.DriveTurn.openCheck = { backups.sets.isOpen }
+        // P35.11: Drive's first upload ended: this phone joins the set's phones now, not at the next unlock.
+        com.cairnlabs.core.backup.auto.DriveTurn.onFirstCopy = {
+            main {
+                val vault = lock.manager.vault
+                if (vault != null && !vault.isLocked) onDriveSync { syncNow(vault) }
+            }
+        }
+        // P35.18: a sync owed for want of Wi-Fi goes when the network changes.
+        backups.network.onChange = { main { syncIfOwed() } }
+    }
+
+    // ---- Google Drive: the open vault's sync with its set (build 22, P33.14b; Android's P34.6 to P35.26) ----
+
+    /** Drive syncs only, beside the vault's worker and the keyless run, so a slow upload holds up nothing else. */
+    private val driveSyncQueue = platform.darwin.dispatch_queue_create("drive-sync", null)
+
+    private fun onDriveSync(block: () -> Unit) = platform.darwin.dispatch_async(driveSyncQueue, block)
+
+    /** The Drive gate (rule 3) is the backups' own: a request goes out only while Drive backup is on, to Google's Drive address. */
+    private val deviceSync by lazy {
+        com.cairnlabs.core.backup.auto.DeviceSync(
+            sets = backups.sets,
+            states = backups.states,
+            openStore = { account, setHex, goOn -> backups.driveStore(account, setHex) { !goOn() } },
+            device = {
+                val at = nowMillis()
+                val model = platform.UIKit.UIDevice.currentDevice.model.trim().take(40)
+                com.cairnlabs.core.format.v2.SyncDevice(model.ifEmpty { "iPhone" }, com.cairnlabs.core.format.v2.SyncDevice.IPHONE, at, at)
+            },
+            now = ::nowMillis,
+            onView = { vault, view -> main { if (!vault.isLocked) syncView = view } },
+            network = { backups.network.conditions() },
+            letNetworkSettle = { platform.posix.sleep(2u) },
+        )
+    }
+
+    /** What the last Drive sync saw, for the Backup page; gone at a lock. Main thread only. */
+    private var syncView by mutableStateOf<com.cairnlabs.core.backup.auto.DriveSyncView?>(null)
+
+    override val driveSyncView: com.cairnlabs.core.backup.auto.DriveSyncView? get() = syncView
+
+    /** Makes the open vault's screens read the index again after a sync brought something. Main thread only; gone at a lock. */
+    private var syncChanged: (() -> Unit)? = null
+
+    /** One sync on the Drive queue; then the screens read the index again if another phone's changes came in. Never throws. */
+    private fun syncNow(vault: UnlockedVaultV2, sync: () -> com.cairnlabs.core.engine.v2.VaultSyncOutcome? = { deviceSync.run(vault) }) {
+        val before = runCatching { vault.manifest.generation }.getOrNull()
+        val outcome = runCatching(sync).getOrNull()
+        val changed = when (outcome) {
+            is com.cairnlabs.core.engine.v2.VaultSyncOutcome.Synced -> outcome.changed || outcome.received > 0
+            null -> runCatching { vault.manifest.generation }.getOrNull() != before
+            else -> false
+        }
+        main {
+            if (changed && !vault.isLocked) syncChanged?.invoke()
+            sealSoon()
+        }
+    }
+
+    private var owedQueued = false
+
+    /** A sync left out or stopped for want of Wi-Fi, when the network allows it now. Main thread. */
+    private fun syncIfOwed() {
+        val vault = lock.manager.vault
+        if (vault == null || vault.isLocked || owedQueued) return
+        owedQueued = true
+        onDriveSync {
+            main { owedQueued = false }
+            if (deviceSync.waiting) syncNow(vault) { deviceSync.catchUp(vault) }
+        }
+    }
+
+    /** Each change asks again; only the last ask seals. Main thread only. */
+    private var sealAsked = 0
+
+    /**
+     * P35.26: a few seconds after the last change, what waits for Drive is sealed and the keyless run asked, as the lock
+     * will, in case iOS ends the app before that. On iPhone no smaller copies are made first: photos go as they are.
+     */
+    private fun sealSoon() {
+        val mine = ++sealAsked
+        platform.darwin.dispatch_after(
+            platform.darwin.dispatch_time(platform.darwin.DISPATCH_TIME_NOW, com.cairnlabs.core.backup.auto.SEAL_AFTER_MS * platform.darwin.NSEC_PER_MSEC.toLong()),
+            platform.darwin.dispatch_get_main_queue(),
+        ) {
+            if (mine != sealAsked) return@dispatch_after
+            val vault = lock.manager.vault?.takeIf { !it.isLocked } ?: return@dispatch_after
+            worker {
+                if (vault.isLocked || vault.manifest.sync == null || com.cairnlabs.core.backup.auto.DriveTurn.running) return@worker
+                val waiting = runCatching { com.cairnlabs.core.backup.auto.sealWhileOpen(backups.sets, vault, backups.states) }.getOrDefault(false)
+                if (waiting) backups.driveRunner.ifDue()
+            }
+        }
+    }
+
+    override fun syncDrive(vault: UnlockedVaultV2, onChanged: () -> Unit) {
+        syncChanged = onChanged
+        // Called under the vault's change lock: it only posts.
+        vault.onChangeToSend = { main { sealSoon() } }
+        sealSoon()
+        worker {
+            val waiting = runCatching { deviceSync.viewAtUnlock(vault) }.getOrNull()
+            if (waiting != null) main { if (!vault.isLocked && syncView == null) syncView = waiting }
+            onDriveSync { syncNow(vault) }
+        }
+    }
+
+    override fun removeSyncDevice(vault: UnlockedVaultV2, device: com.cairnlabs.core.sync.DeviceView, onDone: (Boolean) -> Unit) {
+        onDriveSync {
+            val ok = runCatching { deviceSync.removeDevice(vault, device.id, device.merged) }.isSuccess
+            main {
+                if (ok && !vault.isLocked) syncView = syncView?.withRemoved(device.id)
+                onDone(ok)
+            }
+        }
+    }
+
+    override fun decideHeldDeletes(vault: UnlockedVaultV2, keep: Boolean, onDone: (Boolean) -> Unit) {
+        worker {
+            val ok = runCatching { deviceSync.decideHeld(vault, keep) }.isSuccess
+            main {
+                if (ok && !vault.isLocked) syncView = syncView?.copy(heldDeletes = 0)
+                onDone(ok)
+            }
+            if (ok) onDriveSync { syncNow(vault) }
+        }
+    }
+
+    override fun dismissRevokedNotice(vault: UnlockedVaultV2) {
+        syncView = syncView?.copy(revoked = false)
+        worker { runCatching { deviceSync.dismissTakenOver(vault) } }
     }
 
     // ---- P33.11: the camera, drawn in SwiftUI (iosApp/Cairn/Camera) through session/IosCamera.kt ----
@@ -610,6 +753,7 @@ internal class IosAppHost(
         override fun erase(): Boolean {
             // A copy under way must not see the files go: it would take them for deleted ones in the owner's backup too.
             backups.runner.cancel()
+            backups.driveRunner.cancel()
             val erased = keys.eraser.erase()
             if (erased) {
                 // P10.6 decision 8: the phone's own backup set goes with the vault, and the folder's saved permission.
@@ -993,9 +1137,47 @@ internal class IosAppHost(
             releasePicked()
             onAlreadyExists()
         },
-        deviceName = { "iPhone" },
+        // Build 22 (P10.9 on iPhone): the restore alone opens this permit; the gate lets a request through only while it is
+        // open or Drive backup is on (rule 3).
+        permit = restorePermit,
+        connectDrive = ::connectDriveForRestore,
+        onRestoredFromDrive = { account, setHex ->
+            backups.states.update { it.copy(oldDriveSet = com.cairnlabs.core.backup.auto.OldDriveSet(account, setHex)) }
+        },
+        canRestoreFromDrive = backups.auth.configured,
+        // P34.5: a join keeps backing up into the set it joined, on the account it came from; the Keychain holds its sign-in.
+        onJoinedDriveSet = { account, _, items ->
+            backups.states.update {
+                it.copy(
+                    drive = com.cairnlabs.core.backup.auto.DriveDestinationState(account, itemsThere = items, lastSuccessAt = nowMillis()),
+                    oldDriveSet = null,
+                    sharesSet = true,
+                )
+            }
+        },
+        deviceName = { platform.UIKit.UIDevice.currentDevice.model.trim().ifEmpty { "iPhone" } },
         now = ::nowMillis,
     )
+
+    /** The process's one restore permit (P10.9 decision 1). Only `RestoreFlow` opens it; it lives in memory. */
+    private val restorePermit = com.cairnlabs.core.backup.drive.NetworkPermit()
+
+    /** Main thread. Google's page for a restore, with no grace (there is no vault), then the account's sets through the gate. */
+    private fun connectDriveForRestore(onResult: (com.cairnlabs.core.backup.DriveSignIn) -> Unit) {
+        backups.auth.authorize(
+            account = null,
+            onFailed = { onResult(com.cairnlabs.core.backup.DriveSignIn.Failed) },
+            onResult = { email ->
+                if (email == null) {
+                    onResult(com.cairnlabs.core.backup.DriveSignIn.Cancelled)
+                } else {
+                    val sets = backups.restoreSets(email, restorePermit, noBackup, com.cairnlabs.core.engine.VaultPaths.RESTORE)
+                    onResult(com.cairnlabs.core.backup.DriveSignIn.Connected(email, sets))
+                }
+            },
+            withGrace = false,
+        )
+    }
 
     private fun pickForRestore(folder: Boolean, onPicked: (IosPickedUrl?) -> Unit) {
         val opened = documentPicker.open(folder) { url ->
@@ -1145,6 +1327,9 @@ internal class IosAppHost(
 
     override fun lastAutoBackupAt(vault: UnlockedVaultV2): Long = backups.lastSuccessAt(vault)
 
+    /** Build 22: a Google client ID is in this build ([com.cairnlabs.core.backup.drive.IosDriveAuth.clientId]). */
+    internal val driveConfigured: Boolean get() = backups.auth.configured
+
     override fun autoBackupTrouble(vault: UnlockedVaultV2) = backups.trouble(vault)
 
     /** Apple's picker opens on top of the app, so it needs no grace (rule 5 on iPhone); the idle lock waits. */
@@ -1185,6 +1370,11 @@ internal class IosAppHost(
     }
 
     private var folderPlatform: com.cairnlabs.core.backup.auto.IosAutoBackup? = null
+
+    /** Build 23 (parked until the iCloud entitlement): the next folder choice is the app's iCloud Drive folder. */
+    internal fun chooseICloudNext() {
+        folderPlatform?.iCloudNext = true
+    }
     private var backupSaving: com.cairnlabs.core.backup.BackupExportModel? = null
     private var backupDocument: com.cairnlabs.core.backup.IosBackupDocument? = null
 

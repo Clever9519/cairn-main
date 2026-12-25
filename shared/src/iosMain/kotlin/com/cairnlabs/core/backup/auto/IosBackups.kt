@@ -28,7 +28,7 @@ import kotlin.native.ref.WeakReference
 
 /**
  * Automatic backup to a folder on iPhone (P33.14a), made once at launch by `IosStartup`: the sealed set ([sets]), its
- * state, and the runs ([runner]). As Android's `App`, without Google Drive (P33.14b) and iCloud.
+ * state, and the runs ([runner], and Drive's [driveRunner] since build 22). As Android's `App`, without iCloud.
  *
  * - [beforeLock]: the set is sealed with the keys still open (rule 5: it never waits and never fails the lock), written on
  *   the vault's worker, and then the run is asked for.
@@ -45,6 +45,7 @@ internal class IosBackups(
     private val main: (() -> Unit) -> Unit,
     /** The phone is locked: another app's folder may refuse for that reason alone. Any thread. */
     private val phoneLocked: () -> Boolean,
+    keychain: com.cairnlabs.core.crypto.KeychainStore,
 ) {
     val states = AutoBackupStateStore(noBackup)
     private val bundles = BackupSetStore(noBackup)
@@ -68,8 +69,113 @@ internal class IosBackups(
         clock = ::now,
     )
 
+    // ---- Google Drive (build 22, P33.14b) ----
+
+    /** Drive's own queue: a slow upload never holds up the folder's copy or the vault. */
+    private val driveQueue = dispatch_queue_create("drive", null)
+
+    /** Rule 5: Google's screens under the 180 s grace; the host sets it. Returns the release. */
+    @kotlin.concurrent.Volatile
+    var grace: () -> (() -> Unit) = { {} }
+
+    val auth = com.cairnlabs.core.backup.drive.IosDriveAuth(
+        keychain = keychain,
+        worker = { block -> dispatch_async(driveQueue, block) },
+        main = main,
+        grace = { grace() },
+    )
+
+    val network = com.cairnlabs.core.backup.drive.net.IosNetworkWatch()
+
+    /** Rule 3: the only way out, and only while Drive backup is on, to Google's Drive address. */
+    private val driveHttp = com.cairnlabs.core.backup.drive.DriveHttp(com.cairnlabs.core.backup.drive.net.IosDriveTransport()) {
+        runCatching { states.read().drive != null }.getOrDefault(false)
+    }
+
+    private fun outboxUnsent(): Boolean = runCatching { bundles.readOutbox()?.sent == false }.getOrDefault(false)
+
+    val driveRunner: IosBackupRunner = IosBackupRunner(
+        states = states,
+        headHere = { bundles.read()?.headGeneration },
+        copy = ::copyToDrive,
+        interrupt = {},
+        queue = { block -> dispatch_async(driveQueue, block) },
+        post = main,
+        later = { ms, block -> dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ms * NSEC_PER_MSEC.toLong()), dispatch_get_main_queue(), block) },
+        backgroundTime = backgroundTime,
+        plan = ::askIphoneForDrive,
+        clock = ::now,
+        dueNow = { state, at -> driveRunDue(state, outboxUnsent(), at) },
+        nextAt = { state, at -> nextDriveRunAt(state, outboxUnsent(), at) },
+    )
+
+    fun driveClient(account: String): com.cairnlabs.core.backup.drive.DriveClient =
+        com.cairnlabs.core.backup.drive.DriveClient(driveHttp, auth.tokens(account), sleep = { ms -> platform.posix.usleep((ms * 1000).toUInt()) }, random = { kotlin.random.Random.nextDouble() })
+
+    private fun pendingOf(account: String): PendingUpload? = runCatching { states.read().drive?.takeIf { it.account == account }?.pending }.getOrNull()
+
+    /** Through the store's update, never a stale snapshot, as on Android. */
+    private fun keepPending(account: String, pending: PendingUpload?) {
+        states.update { current ->
+            val drive = current.drive
+            if (drive != null && drive.account == account) current.copy(drive = drive.copy(pending = pending)) else current
+        }
+    }
+
+    /**
+     * A restore's view of [account]'s sets (P10.9 on iPhone), through the restore's gate: a request goes out only while
+     * Drive backup is on or the restore's [permit] is open (rule 3). Pieces wait in [temp] at [dir], one at a time.
+     */
+    fun restoreSets(account: String, permit: com.cairnlabs.core.backup.drive.NetworkPermit, temp: VaultFileSystem, dir: String): com.cairnlabs.core.backup.drive.DriveSets {
+        val gate = com.cairnlabs.core.backup.drive.restoreGate(
+            com.cairnlabs.core.backup.drive.net.IosDriveTransport(),
+            driveBackupOn = { runCatching { states.read().drive != null }.getOrDefault(false) },
+            permit = permit,
+        )
+        val sleep: (Long) -> Unit = { ms -> platform.posix.usleep((ms * 1000).toUInt()) }
+        val client = com.cairnlabs.core.backup.drive.DriveClient(gate, auth.tokens(account), sleep, random = { kotlin.random.Random.nextDouble() })
+        return com.cairnlabs.core.backup.drive.DriveSets(client, temp, dir, sleep)
+    }
+
+    fun driveStore(account: String, setHex: String, stop: () -> Boolean): com.cairnlabs.core.backup.drive.DriveSyncStore =
+        com.cairnlabs.core.backup.drive.DriveSyncStore(driveClient(account), setHex, resume = { pendingOf(account) }, saveResume = { keepPending(account, it) }, stop = stop)
+
+    /** One Drive run, on [driveQueue]: as Android's worker, with no key. Wi-Fi only unless the owner allowed mobile data. */
+    private fun copyToDrive(stop: () -> Boolean): RunOutcome {
+        val state = states.read()
+        val drive = state.drive ?: return RunOutcome.NOTHING
+        val net = network.conditions()
+        if (!net.connected || (!state.driveOnMobileData && !net.unmetered && !drive.deleting)) return RunOutcome.NOTHING
+        val run = BackupRun(
+            kind = DestinationKind.DRIVE,
+            bundles = bundles,
+            states = states,
+            open = { now, setId, halt ->
+                now.drive?.account?.takeIf { it.isNotEmpty() }?.let { account ->
+                    com.cairnlabs.core.backup.drive.DriveDestination(
+                        client = driveClient(account),
+                        setHex = BackupSetV1.folderName(setId),
+                        resume = { pendingOf(account) },
+                        saveResume = { keepPending(account, it) },
+                        stop = halt,
+                    )
+                }
+            },
+            pieces = pieces::open,
+            openSet = { now, setId, halt -> now.drive?.account?.takeIf { it.isNotEmpty() }?.let { driveStore(it, BackupSetV1.folderName(setId), halt) } },
+            now = ::now,
+        )
+        val outcome = run.run(stop) { _, _ -> }
+        if (outcome == RunOutcome.DONE && drive.deleting) {
+            run.accountToRevoke?.let { auth.revoke(it) }
+            if (runCatching { states.read().drive == null }.getOrDefault(false)) driveRunner.cancel()
+        }
+        return outcome
+    }
+
     val sets = BackupSets(store = bundles, clock = ::now, beforeForget = {
         runner.cancel()
+        driveRunner.cancel()
         // A run ending just now may write its state back after the forget: looked at again once it has ended. A state with
         // Google Drive in it is kept for the vault itself (keepJoinedDrive).
         dispatch_async(queue) {
@@ -113,6 +219,7 @@ internal class IosBackups(
             runCatching { sets.locked(vault) }
             // Before the lock's own time is given back, so there is no moment without any.
             runner.ifDue()
+            driveRunner.ifDue()
         }
     }
 
@@ -121,6 +228,7 @@ internal class IosBackups(
         runCatching { sets.afterUnlock(vault) }
         readStanding(vault)
         runner.ifDue()
+        driveRunner.ifDue()
     }
 
     // ---- What the cards may say (Android's SetStanding) ----
@@ -164,15 +272,42 @@ internal class IosBackups(
     private val taskName: String? = (NSBundle.mainBundle.objectForInfoDictionaryKey("BGTaskSchedulerPermittedIdentifiers") as? List<*>)
         ?.filterIsInstance<String>()?.firstOrNull { it.endsWith(".backup") }
 
+    /** Drive's background time (build 22): its own name, since it needs a network and the folder's does not. */
+    private val driveTaskName: String? = (NSBundle.mainBundle.objectForInfoDictionaryKey("BGTaskSchedulerPermittedIdentifiers") as? List<*>)
+        ?.filterIsInstance<String>()?.firstOrNull { it.endsWith(".drive") }
+
     /** Before `didFinishLaunching` returns, once: iOS ends an app that registers later, or under a name it does not allow. */
     fun register() {
-        val name = taskName ?: return
-        BGTaskScheduler.sharedScheduler.registerForTaskWithIdentifier(name, usingQueue = dispatch_get_main_queue()) { task ->
-            if (task != null) {
-                val expired = runner.inBackground { done -> task.setTaskCompletedWithSuccess(done) }
-                task.expirationHandler = { main(expired) }
+        taskName?.let { name ->
+            BGTaskScheduler.sharedScheduler.registerForTaskWithIdentifier(name, usingQueue = dispatch_get_main_queue()) { task ->
+                if (task != null) {
+                    val expired = runner.inBackground { done -> task.setTaskCompletedWithSuccess(done) }
+                    task.expirationHandler = { main(expired) }
+                }
             }
         }
+        driveTaskName?.let { name ->
+            BGTaskScheduler.sharedScheduler.registerForTaskWithIdentifier(name, usingQueue = dispatch_get_main_queue()) { task ->
+                if (task != null) {
+                    val expired = driveRunner.inBackground { done -> task.setTaskCompletedWithSuccess(done) }
+                    task.expirationHandler = { main(expired) }
+                }
+            }
+        }
+    }
+
+    /** As [askIphone], with a network required: Wi-Fi or mobile data is then decided by the run itself. */
+    private fun askIphoneForDrive(at: Long?) {
+        val name = driveTaskName ?: return
+        if (at == null) {
+            BGTaskScheduler.sharedScheduler.cancelTaskRequestWithIdentifier(name)
+            return
+        }
+        val request = BGProcessingTaskRequest(identifier = name)
+        request.requiresNetworkConnectivity = true
+        request.requiresExternalPower = false
+        request.earliestBeginDate = NSDate.dateWithTimeIntervalSince1970(at / 1000.0)
+        BGTaskScheduler.sharedScheduler.submitTaskRequest(request, error = null)
     }
 
     /** Any thread. No network, and no charger asked for: iPhone picks the moment. A refusal is not an error. */
@@ -195,8 +330,8 @@ internal class IosBackups(
 }
 
 /**
- * [AutoBackupPlatform] on iPhone: Apple's folder picker, the folder's bookmark and [IosBackups.runner]. No Google Drive yet
- * (P33.14b): nothing here opens a connection.
+ * [AutoBackupPlatform] on iPhone: Apple's folder picker, the folder's bookmark and [IosBackups.runner]; Google Drive
+ * (build 22, P33.14b) through [IosBackups.auth] and [IosBackups.driveRunner].
  *
  * @param pick opens the folder picker on top of the app, so it needs no grace (rule 5 on iPhone); null when nothing was
  * picked or the vault locked meanwhile. Main thread.
@@ -210,7 +345,21 @@ internal class IosAutoBackup(
     private val isLocked: () -> Boolean,
 ) : AutoBackupPlatform {
 
-    override fun pickFolder(onResult: (PickedFolder?) -> Unit) = pick { url ->
+    /** Build 23 (parked): the next choice is the app's iCloud Drive folder, with no picker. Main thread. */
+    var iCloudNext = false
+
+    override fun pickFolder(onResult: (PickedFolder?) -> Unit) {
+        if (iCloudNext) {
+            iCloudNext = false
+            if (IosICloud.available()) {
+                onResult(PickedFolder(IosICloud.MARK, IosICloud.LABEL))
+                return
+            }
+        }
+        pickInFiles(onResult)
+    }
+
+    private fun pickInFiles(onResult: (PickedFolder?) -> Unit) = pick { url ->
         if (url == null) {
             onResult(null)
         } else {
@@ -248,26 +397,40 @@ internal class IosAutoBackup(
     /** The permission is the bookmark itself, which goes with the state that held it. */
     override fun release(treeUri: String) = Unit
 
-    override fun schedule(state: AutoBackupState) = backups.runner.planNext()
-
-    override fun runNow(kind: DestinationKind) {
-        if (kind == DestinationKind.FOLDER) backups.runner.now()
+    override fun schedule(state: AutoBackupState) {
+        backups.runner.planNext()
+        backups.driveRunner.planNext()
     }
 
-    override fun cancel(kind: DestinationKind) {
-        if (kind == DestinationKind.FOLDER) backups.runner.cancel()
+    override fun runNow(kind: DestinationKind) = when (kind) {
+        DestinationKind.FOLDER -> backups.runner.now()
+        DestinationKind.DRIVE -> backups.driveRunner.now()
     }
 
-    override fun cancelAll() = backups.runner.cancel()
+    override fun cancel(kind: DestinationKind) = when (kind) {
+        DestinationKind.FOLDER -> backups.runner.cancel()
+        DestinationKind.DRIVE -> backups.driveRunner.cancel()
+    }
 
-    override fun nowJob(kind: DestinationKind): NowJob = if (kind == DestinationKind.FOLDER) backups.runner.nowJob() else NowJob.NONE
+    override fun cancelAll() {
+        backups.runner.cancel()
+        backups.driveRunner.cancel()
+    }
+
+    override fun nowJob(kind: DestinationKind): NowJob = when (kind) {
+        DestinationKind.FOLDER -> backups.runner.nowJob()
+        DestinationKind.DRIVE -> backups.driveRunner.nowJob()
+    }
+
+    override fun conditions(): PhoneConditions = backups.network.conditions()
 
     override fun askNotifications() = Unit
 
     override fun now(): Long = IosBackups.now()
 
-    // P33.14b.
-    override fun authorizeDrive(account: String?, onFailed: () -> Unit, onResult: (String?) -> Unit) = onFailed()
+    /** Build 22 (P33.14b): Google's page in Apple's sheet, once; then the Keychain's renewal key ([IosDriveAuth]). */
+    override fun authorizeDrive(account: String?, onFailed: () -> Unit, onResult: (String?) -> Unit) =
+        backups.auth.authorize(account, onFailed, onResult)
 
-    override fun revokeDrive(account: String) = Unit
+    override fun revokeDrive(account: String) = backups.auth.revoke(account)
 }

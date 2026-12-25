@@ -15,7 +15,8 @@ class IphonePrivacyPolicyTest {
         for (covers in listOf(true, false)) {
             val said = text(covers).lowercase()
             for (other in listOf(
-                "android", "google", "play billing", "play store", "keystore", "fingerprint", "intruder", "gallery", "uninstall", "clear its data",
+                // Build 22: Google is named for Drive backup now; nothing else of Google's.
+                "android", "google play", "play billing", "play store", "keystore", "fingerprint", "intruder", "gallery", "uninstall", "clear its data",
                 "blocked screenshots", "blocks screenshots", "cairn pro ", "upi", "://", "—", "[", "]", "bring everything back",
             )) {
                 assertFalse(other in said, other)
@@ -28,7 +29,7 @@ class IphonePrivacyPolicyTest {
         val said = text(false)
         for (fact in listOf(
             "Secure Enclave", "Keychain", "Face ID", "Touch ID", "a folder you choose", "iCloud Drive", "photo library", "libsodium",
-            "never connects to it", "no cloud backup of its own", "sells nothing", "iOS does not let an app block screenshots",
+            "only for Google Drive backup", "drive.appdata", "Google's own page in Apple's secure sheet", "sells nothing", "iOS does not let an app block screenshots",
             "Apple does not promise", "If you delete Cairn, the vault on that iPhone is deleted", "Motion sensors", SUPPORT_EMAIL,
         )) {
             assertTrue(fact in said, fact)

@@ -32,7 +32,7 @@ class IosFirstRunSourceTest {
 
     @Test
     fun everyScreenIsThere() {
-        for (name in listOf("AppRoot.swift", "Pads.swift", "Pages.swift", "NewSecretPage.swift", "SetupView.swift", "Words.swift", "UnlockView.swift", "Recovery.swift", "ProofPage.swift")) {
+        for (name in listOf("AppRoot.swift", "Pads.swift", "Pages.swift", "NewSecretPage.swift", "SetupView.swift", "Words.swift", "UnlockView.swift", "Recovery.swift", "RecoveryChrome.swift", "ProofPage.swift")) {
             assertTrue(name in swift, name)
         }
     }
@@ -57,18 +57,20 @@ class IosFirstRunSourceTest {
         val words = swift.getValue("Words.swift")
         assertTrue("session.wordAt(i: Int32($0))" in words)
         assertTrue("word(i) ?? \"\"" in words, "read where it is drawn")
-        assertTrue(words.split("privacySensitive()").size >= 4, "every place a word is drawn")
+        assertTrue(words.split("privacySensitive()").size >= 2, "every place a word is drawn")
+        // Typing them (build 23): the place, the line being typed and each offered word.
+        assertTrue(swift.getValue("RecoveryChrome.swift").split("privacySensitive()").size >= 5)
         assertFalse(".words()" in words, "the whole list never comes to Swift")
         assertFalse(Regex("flow\\.words\\b").containsMatchIn(words))
     }
 
     @Test
     fun noWordIsKeptInAnActionAndTypedWordsLeaveWithTheirPage() {
-        val words = swift.getValue("Words.swift")
-        assertFalse("take(word:" in words, "a suggestion is taken by its place, not its word")
-        assertTrue("takeSuggestion(i: Int32(i))" in words)
-        val recovery = swift.getValue("Recovery.swift")
-        assertTrue(".onDisappear { words.clear() }" in recovery.substringAfter("struct WordEntryPage"))
+        assertFalse("take(word:" in swift.getValue("Words.swift"), "a suggestion is taken by its place, not its word")
+        val chrome = swift.getValue("RecoveryChrome.swift")
+        assertTrue(".onDisappear { words.clear() }" in chrome.substringAfter("struct RecoveryWordsPage"))
+        assertFalse("take(word:" in chrome)
+        assertTrue("takeSuggestion(i: Int32(i))" in chrome)
     }
 
     /** The flows refuse a button on the wrong step; the screens call the sessions' guarded ones (a double tap). */
@@ -86,18 +88,21 @@ class IosFirstRunSourceTest {
         assertEquals(3, Regex("\\.buttonStyle\\(StillButtonStyle\\(\\)\\)").findAll(pads).count(), "digit, Delete and OK")
         assertTrue("onPress(Int32(place))" in pads, "a key sends its place; Kotlin knows the digit")
         assertTrue("PatternGrid.shared.hit(" in pads, "the dot under the finger is found by the shared geometry")
-        val keypad = swift.getValue("Words.swift").substringAfter("private var keypad")
-        assertEquals(2, Regex("\\.buttonStyle\\(StillButtonStyle\\(\\)\\)").findAll(keypad).count(), "letters and Delete")
+        // Build 23: the word keyboard is drawn like the iPhone's but keeps no press look and no key pop-up.
+        val keyboard = swift.getValue("RecoveryChrome.swift").substringAfter("private struct WordKeyboard")
+        assertEquals(3, Regex("\\.buttonStyle\\(StillButtonStyle\\(\\)\\)").findAll(keyboard).count(), "letters, Delete and the offered words")
     }
 
     @Test
     fun everyLetterKeyKeepsItsWidth() {
         // iPhone 12 check 7 (2026-12-22): Delete's higher layout priority took the third row, so z to m vanished and
         // the reset could not be finished. Every key in a row shares the width.
-        val words = swift.getValue("Words.swift")
-        assertFalse("layoutPriority" in words)
-        assertTrue("\"zxcvbnm\"" in words.substringAfter("private var keypad"))
-        val suggestions = words.substringAfter("private var suggestions").substringBefore("private var keypad")
+        val keyboard = swift.getValue("RecoveryChrome.swift").substringAfter("private struct WordKeyboard")
+        assertFalse("layoutPriority" in keyboard)
+        // One width for every letter key, worked out from the keyboard's width; Delete gets its own fixed share.
+        assertTrue("let key = (geo.size.width - side * 2 - gap * 9) / 10" in keyboard)
+        assertTrue("Array(\"zxcvbnm\")" in keyboard && "row(\"qwertyuiop\"" in keyboard && "row(\"asdfghjkl\"" in keyboard)
+        val suggestions = keyboard.substringAfter("private func suggestion(")
         assertTrue("lineLimit(1)" in suggestions && "minimumScaleFactor" in suggestions, "four long words still fit one row")
     }
 
@@ -131,7 +136,7 @@ class IosFirstRunSourceTest {
     @Test
     fun everyViewThatReadsKotlinReadsItsWatch() {
         val all = swift.values.joinToString("\n")
-        for (view in listOf("struct NewSecretPage", "struct PinPadView", "struct PatternPadView", "struct WordEntryPage", "struct WordEntry:", "struct RestoredView", "struct WordsPage", "struct ProofPage")) {
+        for (view in listOf("struct NewSecretPage", "struct PinPadView", "struct PatternPadView", "struct RecoveryWordsPage", "struct WordGrid", "struct CurrentWord", "struct WordKeyboard", "struct RestoredView", "struct WordsPage", "struct ProofPage")) {
             val body = all.substringAfter(view).substringAfter("var body: some View {").trimStart()
             assertTrue(body.startsWith("let _ = watch.tick") || body.startsWith("let _ = model.watch.tick"), view)
         }
@@ -144,10 +149,12 @@ class IosFirstRunSourceTest {
      */
     @Test
     fun whatALoopDrawsFromKotlinIsWatched() {
-        val words = swift.getValue("Words.swift")
-        for (part in listOf("Watched(watch) { slot(i) }", "Watched(watch) { suggestion(i) }", "Watched(watch) { deleteKey }")) {
-            assertTrue(part in words, part)
+        val chrome = swift.getValue("RecoveryChrome.swift")
+        for (part in listOf("Watched(watch) { cell(i) }", "Watched(watch) { suggestion(i) }", "Watched(watch) { suggestionBar }", "Watched(watch) { deleteKey(width:")) {
+            assertTrue(part in chrome, part)
         }
+        val recoveryPage = chrome.substringAfter("struct RecoveryPage<").substringBefore("var body")
+        assertTrue("private let content: Content" in recoveryPage, "the page keeps what its builder made, not the builder")
         val page = swift.getValue("Pages.swift").substringAfter("struct ScrollPage<").substringBefore("var body")
         assertTrue("let content: Content" in page && "let buttons: Buttons" in page)
         assertFalse("let content: ()" in page || "let buttons: ()" in page)
@@ -208,5 +215,30 @@ class IosFirstRunSourceTest {
         assertTrue(".accessibilityHidden(true)" in cat)
         assertTrue("CatPieces.of(mood)" in cat, "the paths are made once")
         assertFalse("Path(" in cat.substringBefore("private enum CatPieces").substringAfter("struct MoodCat"), "not each frame")
+    }
+
+    /**
+     * Owner, 2026-12-24: the forgot-PIN and restore pages "still is an Android layout". Build 23 puts them in Apple's
+     * structure (Apple design skill): a real navigation bar with Back or Cancel and the one action on the right, choices
+     * as inset grouped lists, and the app's own keyboard drawn like the iPhone's. The old floating row and the
+     * capitalised section labels are gone from these pages; setup keeps its own pages.
+     */
+    @Test
+    fun restoreAndResetUseApplesStructure() {
+        val recovery = swift.getValue("Recovery.swift")
+        val steps = recovery.substringAfter("private struct RestoreSteps").substringBefore("struct RestoredView") +
+            recovery.substringAfter("private struct RepairSteps")
+        assertFalse("TopBar(" in steps, "no Android-style floating row on these pages")
+        assertFalse("RESTORE_WHERE.lowercased()" in steps)
+        assertTrue("RecoveryWordsPage(" in steps && "listStyle(.insetGrouped)" in steps)
+        assertEquals(2, Regex("showsTopBar: false").findAll(steps).count(), "the new PIN page sits under the bar, once in each flow")
+        val chrome = swift.getValue("RecoveryChrome.swift")
+        assertTrue("NavigationStack {" in chrome && ".navigationTitle(title)" in chrome)
+        assertTrue("placement: .cancellationAction" in chrome && "placement: .confirmationAction" in chrome)
+        assertTrue("systemImage: \"chevron.backward\"" in chrome, "the standard Back")
+        assertTrue("words.complete" in chrome, "Continue waits for all twelve words")
+        // Still no system keyboard anywhere in these pages.
+        for (banned in listOf("TextField", "SecureField", "UIKeyInput", ".keyboardType")) assertFalse(banned in chrome, banned)
+        assertTrue("words.letter(c: code)" in chrome && "words.delete()" in chrome)
     }
 }

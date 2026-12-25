@@ -22,6 +22,8 @@ struct NotesScreen: View {
     @State private var share: [String]?
     @State private var delete: [String]?
     @State private var pickDate: String?
+    /// The note the editor page draws: kept while the page slides out after [editor] is gone (build 22).
+    @State private var shown: SessionBox<IosNoteEditor>?
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.horizontalSizeClass) private var widthClass
 
@@ -57,8 +59,9 @@ struct NotesScreen: View {
                 DeletedScreen(gallery: gallery, open: { tab.openDeleted() }, onGone: { tab.refresh() })
             }
             .navigationDestination(isPresented: Binding(get: { editor != nil && (loaded || openAnyway) }, set: { if !$0 { closeEditor() } })) {
-                if let editor {
-                    NoteEditorScreen(gallery: gallery, box: editor) { closeEditor() }
+                // Build 22 (Owner: Notes and Journal may stutter): the page keeps its note while it slides out.
+                if let shown {
+                    NoteEditorScreen(gallery: gallery, box: shown) { closeEditor() }
                 }
             }
         }
@@ -68,7 +71,7 @@ struct NotesScreen: View {
         ))
         .onAppear { if tab.takeNoteRequest() { start(0) } }
         .onChange(of: box.watch.tick) { _, _ in if tab.takeNoteRequest() { start(0) } }
-        .onDisappear { closeEditor() }
+        .onDisappear { closeEditor(now: true) }
     }
 
     private func page(_ scroll: ScrollViewProxy) -> some View {
@@ -330,17 +333,31 @@ struct NotesScreen: View {
         openAnyway = false
         let opened = SessionBox(made, read: { made.watched() }, close: { made.close() })
         editor = opened
+        shown = opened
         Task {
             try? await Task.sleep(for: .milliseconds(500))
             if editor === opened { openAnyway = true }
         }
     }
 
-    private func closeEditor() {
-        editor?.close()
+    /// Build 22 (Owner: Notes and Journal may stutter): the page went blank as it slid out, and the list was read again
+    /// during the slide. Now the page slides out with its note, and the note closes and the list is read once it has gone.
+    /// [now]: the whole tab went (a lock, another tab): close at once.
+    private func closeEditor(now: Bool = false) {
+        let closing = editor ?? shown
         editor = nil
         openAnyway = false
-        tab.refresh()
+        guard let closing else { return }
+        func finish() {
+            if shown === closing { shown = nil }
+            closing.close()
+            tab.refresh()
+        }
+        if now { return finish() }
+        Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            finish()
+        }
     }
 }
 

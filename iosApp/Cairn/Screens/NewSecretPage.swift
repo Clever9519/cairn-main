@@ -13,6 +13,8 @@ struct NewSecretPage: View {
     let watch: KotlinWatch
     /// Setup's page shows the small cat, which covers its eyes while anything is entered.
     var showCat = false
+    /// Build 23: the restore and the reset draw their own navigation bar around this page, so it hides its own row.
+    var showsTopBar = true
     let onBack: () -> Void
 
     @Environment(\.dynamicTypeSize) private var textSize
@@ -24,7 +26,7 @@ struct NewSecretPage: View {
         let pin = model.pin
         let pattern = model.patternPadModel
         VStack(spacing: 0) {
-            TopBar(back: "Back", onBack: onBack)
+            if showsTopBar { TopBar(back: "Back", onBack: onBack) }
             ScrollView {
                 VStack(spacing: 10) {
                     if showCat && !textSize.isAccessibilitySize {

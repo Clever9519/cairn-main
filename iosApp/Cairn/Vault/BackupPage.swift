@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 
 /*
- * P33.14a: Backup and Recovery, on `IosBackup`, as the approved board without Google Drive and iCloud. P33.22: the ring
+ * P33.14a: Backup and Recovery, on `IosBackup`, as the approved board without iCloud; Google Drive since build 22. P33.22: the ring
  * with the cat at the top (the shared `IosBackup.top`) with its one main button, Automatic
  * Backup (a folder, how often), By Hand (save one file, check one), the reminder, the recovery words.
  * Copying and checking run in Kotlin; this page only shows how far they are. Nothing here deletes a backup.
@@ -15,6 +15,9 @@ struct BackupPage: View {
     /// Opens the recovery words page, in the Vault tab's own stack.
     let onWords: () -> Void
     @State private var askOff = false
+    @State private var askDriveOff = false
+    @State private var askHeldDelete = false
+    @State private var askWhere = false
 
     private var tab: IosVaultTab { box.session }
     private var backup: IosBackup { box.session.backup }
@@ -32,6 +35,7 @@ struct BackupPage: View {
                 Text(V.BACKUP_NOTE)
             }
             automatic(grey: top.switchesGrey)
+            drive(grey: top.switchesGrey)
             byHand
             Section {
                 Picker(V.REMIND, selection: Binding(get: { Int(backup.reminderDays) }, set: { backup.changeReminder(days: Int32($0)) })) {
@@ -60,6 +64,33 @@ struct BackupPage: View {
             Button(V.CANCEL, role: .cancel) {}
         } message: {
             Text(V.FOLDER_OFF_BODY)
+        }
+        .confirmationDialog(V.DRIVE_OFF_TITLE, isPresented: $askDriveOff, titleVisibility: .visible) {
+            Button(V.TURN_OFF) { backup.turnDriveOff(delete: false) }
+            Button(V.DRIVE_OFF_AND_DELETE, role: .destructive) { backup.turnDriveOff(delete: true) }
+            Button(V.CANCEL, role: .cancel) {}
+        } message: {
+            Text(V.DRIVE_OFF_BODY)
+        }
+        .confirmationDialog(V.BACKUP_WHERE_TITLE, isPresented: $askWhere, titleVisibility: .visible) {
+            Button(V.ICLOUD_DRIVE) { backup.chooseICloud() }
+            Button(V.CHOOSE_A_FOLDER) { backup.chooseFolder() }
+            Button(V.CANCEL, role: .cancel) {}
+        } message: {
+            Text(V.BACKUP_WHERE_BODY)
+        }
+        .alert(V.HELD_DELETE_TITLE, isPresented: $askHeldDelete) {
+            Button(V.DELETE, role: .destructive) { backup.answerHeldDeletes(keep: false) }
+            Button(V.CANCEL, role: .cancel) {}
+        } message: {
+            Text(V.heldDeleteBody(count: backup.heldDeletesCount))
+        }
+        // Build 22: asked once, before Google's page opens in Apple's sheet.
+        .alert(V.DRIVE_ASK_TITLE, isPresented: Binding(get: { backup.askingDrive }, set: { if !$0 { backup.cancelDrive() } })) {
+            Button(V.CONTINUE) { backup.confirmDrive() }
+            Button(V.CANCEL, role: .cancel) { backup.cancelDrive() }
+        } message: {
+            Text("\(V.DRIVE_ASK_BODY)\n\n\(V.DRIVE_ASK_SEALED) \(V.DRIVE_ASK_ONCE)")
         }
         .modifier(SaidOnce(text: backup.problem) { backup.dismissProblem() })
         .modifier(SaidOnce(text: backup.saveResult) { backup.dismissSaveResult() })
@@ -96,7 +127,7 @@ struct BackupPage: View {
                 TwoLines(title: V.FOLDER, line: backup.folderOn ? backup.folderName : V.OFF)
             }
             .disabled(grey)
-            if backup.folderOn {
+            if backup.folderOn || backup.driveOn {
                 Picker(V.HOW_OFTEN, selection: Binding(get: { Int(backup.interval) }, set: { backup.changeInterval(value: Int32($0)) })) {
                     ForEach(backup.intervals, id: \.value) { choice in
                         Text(choice.title).tag(Int(choice.value))
@@ -111,9 +142,78 @@ struct BackupPage: View {
         }
     }
 
+    /// Build 22 (P33.14b): Google Drive, as Android's row. Google refusing the sign-in shows a quiet Reconnect line here,
+    /// never a pop-up.
+    @ViewBuilder private func drive(grey: Bool) -> some View {
+        Section {
+            Toggle(isOn: Binding(get: { backup.driveOn }, set: { setDrive($0) })) {
+                TwoLines(title: V.DRIVE, line: backup.driveLine)
+            }
+            .disabled(grey || (!backup.driveSetUp && !backup.driveOn))
+            if backup.driveNeedsSignIn {
+                Button(V.DRIVE_RECONNECT) { backup.reconnectDrive() }
+                    .tint(Palette.ember)
+                    .disabled(grey)
+            }
+            if backup.driveOn {
+                Toggle(isOn: Binding(get: { backup.mobileData }, set: { backup.setMobileData(on: $0) })) {
+                    TwoLines(title: V.MOBILE_DATA, line: backup.mobileData ? V.MOBILE_DATA_ON : V.MOBILE_DATA_OFF)
+                }
+                .disabled(grey)
+            }
+            // Build 23 (Android's P34.7): the phones that share this vault through Drive, on a page of their own.
+            if backup.phonesShown {
+                NavigationLink(value: VaultPage.phones) {
+                    LabeledContent {
+                        Text("\(backup.phonesCount)")
+                    } label: {
+                        TwoLines(title: V.PHONES_ROW, line: backup.phonesDetail)
+                    }
+                }
+                .disabled(grey)
+            }
+        } footer: {
+            if backup.driveNeedsSignIn { Text(V.DRIVE_RECONNECT_NOTE) }
+        }
+        driveNotices
+    }
+
+    /// Build 23: what the last Drive sync needs the owner for, each said once and in words (Android's DriveSyncNotices).
+    @ViewBuilder private var driveNotices: some View {
+        if let text = backup.revokedText {
+            Section {
+                Label { Text(text) } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.amberText) }
+                Button(V.OK) { backup.dismissRevoked() }
+            }
+        }
+        if let text = backup.heldDeletesText {
+            Section {
+                Label { Text(text) } icon: { Image(systemName: "trash.slash").foregroundStyle(Palette.amberText) }
+                Button(V.KEEP_THEM) { backup.answerHeldDeletes(keep: true) }
+                    .disabled(backup.holdingAnswer)
+                Button(V.DELETE_HERE_TOO, role: .destructive) { askHeldDelete = true }
+                    .disabled(backup.holdingAnswer)
+            }
+        }
+        if let text = backup.oldAppText {
+            Section {
+                Label { Text(text) } icon: { Image(systemName: "clock.arrow.circlepath").foregroundStyle(Palette.amberText) }
+            }
+        }
+    }
+
+    private func setDrive(_ on: Bool) {
+        if on {
+            backup.turnDriveOn()
+        } else {
+            askDriveOff = true
+        }
+    }
+
     private func setFolder(_ on: Bool) {
         if on {
-            backup.chooseFolder()
+            // Build 23 (parked until the iCloud entitlement): with iCloud set up, ask where first.
+            if backup.iCloudOffered { askWhere = true } else { backup.chooseFolder() }
         } else {
             askOff = true
         }

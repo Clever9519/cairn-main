@@ -1,0 +1,12 @@
+SAMPLE MEMBERSHIP CARD
+Surname
+TESTER
+Given names
+ADAM LEE
+Date of birth
+05 JAN 1966
+Card no.
+X25826780
+Expires
+16.08.2034
+C<XXXTESTER<<ADAM<LEE<<<<<<<<<<<<<<<

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  P15.4 disguise icon "files" (monochrome layer): an original shape in the brand's line style (2.6 wide, round caps and joins), inside the 66 dp
+  safe zone of the 108 dp canvas. The path data is DisguiseArt's in :shared, which Settings draws for its preview; DisguiseResourcesTest keeps them equal.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M32,40Q32,34 38,34L48,34L54,41L70,41Q76,41 76,47L76,70Q76,76 70,76L38,76Q32,76 32,70Z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M32,52L76,52"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

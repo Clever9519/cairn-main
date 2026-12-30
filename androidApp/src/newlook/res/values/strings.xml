@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- P36.15: the try-out of the new design, beside the release app and "Cairn test". -->
+    <string name="app_name" tools:ignore="MissingTranslation">Cairn new look</string>
+</resources>

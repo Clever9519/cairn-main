@@ -1,0 +1,224 @@
+# P33.0b: the iPhone app's Xcode project, made on the Mac by XcodeGen (`xcodegen generate` in iosApp/); no .xcodeproj is
+# kept in git (docs/ios/DECISIONS.md, 2026-12-16). Plan: docs/superpowers/plans/2026-12-16-ios-p33-0b-empty-app.md §1.C.
+#
+# - Test builds are "Cairn Dev", com.cairnlabs.app.dev, so the free test Apple ID never claims com.cairnlabs.app.
+# - iOS 26 and up, iPhone only. No entitlements file: Sideloadly's free Apple ID gives the default Keychain group.
+# - The Kotlin framework `Shared` is static and is linked from Gradle's output, made first by
+#   `./gradlew :shared:linkReleaseFrameworkIosArm64 :shared:linkDebugFrameworkIosSimulatorArm64` (Release: both
+#   linkReleaseFramework tasks). The folder is chosen by SDK.
+# - Unsigned on Codemagic: the phone build signs nothing (Sideloadly signs the .ipa); the simulator build is signed only
+#   "to run locally", which needs no Apple account.
+name: Cairn
+
+options:
+  # Only for the click-through's test program (CairnUITests, below); the app names its own id.
+  bundleIdPrefix: com.cairnlabs.app.dev
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+
+configs:
+  Debug: debug
+  Release: release
+
+packages:
+  CairnKeys:
+    path: CairnKeys
+
+targets:
+  Cairn:
+    type: application
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: Cairn
+        excludes:
+          - Info.plist
+          # Notes on where the models came from, not a resource.
+          - Models/README.txt
+          # Named below instead.
+          - Models/Corners.mlmodel
+          - PrivacyInfo.xcprivacy
+      # Apple's privacy manifest: named, so that it is surely copied to the app's root, where Apple looks for it.
+      - path: Cairn/PrivacyInfo.xcprivacy
+        buildPhase: resources
+      # P33.23: named, so that Xcode compiles it (Corners.mlmodelc in the app) and never only copies it.
+      - path: Cairn/Models/Corners.mlmodel
+        buildPhase: sources
+    dependencies:
+      - package: CairnKeys
+        product: CairnKeys
+    scheme: {}
+    # Owner, 2026-12-30: no build that can reach the App Store while COVER_WHILE_RECORDING is off. Test builds pass.
+    preBuildScripts:
+      - name: The screen is covered while it is recorded
+        script: sh "$SRCROOT/../tools/ios_release_check.sh"
+        basedOnDependencyAnalysis: false
+    settings:
+      base:
+        # The check above reads a file outside this folder.
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        PRODUCT_NAME: "Cairn Dev"
+        PRODUCT_MODULE_NAME: Cairn
+        PRODUCT_BUNDLE_IDENTIFIER: com.cairnlabs.app.dev
+        MARKETING_VERSION: "1.0"
+        # Raised by hand to the number of the Codemagic build; Help and Privacy shows it.
+        CURRENT_PROJECT_VERSION: "26"
+        # Build 22 (P33.14b): Google Drive's iPhone client ID from Google Cloud ("iOS" type, bundle ID as above), such as
+        # 123456789012-abc123def456.apps.googleusercontent.com. Empty: the Backup page says Drive is not set up yet.
+        GOOGLE_IOS_CLIENT_ID: ""
+        INFOPLIST_FILE: Cairn/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+        SWIFT_VERSION: "6.0"
+        # One executable, no separate debug dylib that a re-signing tool (Sideloadly) could leave unsigned.
+        ENABLE_DEBUG_DYLIB: NO
+        ENABLE_PREVIEWS: NO
+        # P33.23's Models/Corners.mlmodel is compiled into the bundle as Corners.mlmodelc and loaded by Kotlin
+        # (CoreMlCorners); no Swift class is generated for it. The Smart features' models are not in the app: each is
+        # downloaded once when its feature is turned on and compiled on the phone (Models/README.txt, 2026-12-25).
+        COREML_CODEGEN_LANGUAGE: None
+        # P33.8: the app icon (light, dark and tinted, drawn by tools/make_ios_icon.py) and Ember as the accent colour.
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        # Only the arm64 simulator framework is built.
+        EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
+        # The Kotlin framework (static, libsodium and Skia inside). -lc++: the Kotlin runtime and Skia are C++.
+        # The system frameworks the Kotlin code calls (Security, LocalAuthentication, UIKit, Foundation, CoreFoundation)
+        # and the ones Skia's klib asks for (Metal, CoreGraphics, CoreText, UIKit) are named here, since a static
+        # library cannot carry them; QuartzCore for Compose's display link and Metal layer at P33.6, IOSurface for
+        # Compose's Metal drawing, and P33.6's photo picker (PhotosUI), pictures (ImageIO) and file types
+        # (UniformTypeIdentifiers). CoreML: the Smart features' downloaded models, compiled and run on the phone (IosClipModels,
+        # IosCoreMl, IosModelCompiler; Owner 2026-12-25), part of iOS.
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-framework"
+          - "Shared"
+          - "-lc++"
+          # PDF text (2026-12-25) and P33.11's PDF streams: the system zlib that platform.zlib calls.
+          - "-lz"
+          - "-framework"
+          - "Security"
+          - "-framework"
+          - "LocalAuthentication"
+          - "-framework"
+          - "UIKit"
+          - "-framework"
+          - "Foundation"
+          - "-framework"
+          - "CoreFoundation"
+          # P33.14a: iPhone's own time for the automatic backup.
+          - "-framework"
+          - "BackgroundTasks"
+          - "-framework"
+          - "Metal"
+          - "-framework"
+          - "CoreGraphics"
+          - "-framework"
+          - "CoreText"
+          - "-framework"
+          - "QuartzCore"
+          - "-framework"
+          - "IOSurface"
+          - "-framework"
+          - "PhotosUI"
+          - "-framework"
+          - "ImageIO"
+          - "-framework"
+          - "UniformTypeIdentifiers"
+          # P33.10b: picked videos' details and first frame, and the player (AVFoundation, CoreMedia, AVKit).
+          - "-framework"
+          - "AVFoundation"
+          - "-framework"
+          - "CoreMedia"
+          - "-framework"
+          - "AVKit"
+          # P33.11: page corners (Vision), camera frames, the level, the shutter sound, and the PDF's streams (zlib).
+          - "-framework"
+          - "Vision"
+          # P33.23: the page-corner model; photo search's two encoders (2026-12-25).
+          - "-framework"
+          - "CoreML"
+          - "-framework"
+          - "CoreVideo"
+          - "-framework"
+          - "CoreMotion"
+          - "-framework"
+          - "AudioToolbox"
+          # P33.12: PDFs shown and measured from memory.
+          - "-framework"
+          - "PDFKit"
+        # Signing: none for the phone (Sideloadly signs), "run locally" for the simulator.
+        CODE_SIGN_STYLE: Manual
+        DEVELOPMENT_TEAM: ""
+        PROVISIONING_PROFILE_SPECIFIER: ""
+        CODE_SIGN_ENTITLEMENTS: ""
+        CODE_SIGN_IDENTITY: ""
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGNING_ALLOWED[sdk=iphoneos*]: NO
+        CODE_SIGN_IDENTITY[sdk=iphonesimulator*]: "-"
+        CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]: YES
+      configs:
+        Debug:
+          # P33.23: the phone's test build has the optimised Kotlin framework. The scanner's pixel work is Kotlin, and
+          # without optimising it was far too slow to judge on a phone, and warmed it. The Swift side stays Debug.
+          FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*]:
+            - "$(inherited)"
+            - "$(SRCROOT)/../shared/build/bin/iosArm64/releaseFramework"
+          FRAMEWORK_SEARCH_PATHS[sdk=iphonesimulator*]:
+            - "$(inherited)"
+            - "$(SRCROOT)/../shared/build/bin/iosSimulatorArm64/debugFramework"
+        Release:
+          FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*]:
+            - "$(inherited)"
+            - "$(SRCROOT)/../shared/build/bin/iosArm64/releaseFramework"
+          FRAMEWORK_SEARCH_PATHS[sdk=iphonesimulator*]:
+            - "$(inherited)"
+            - "$(SRCROOT)/../shared/build/bin/iosSimulatorArm64/releaseFramework"
+
+  # The click-through (2026-12-29): a test program of Xcode's own kind that taps through the Debug app on a simulator and
+  # takes pictures (tools/ios_clicks.py, codemagic.yaml). It is not part of the app and never in the .ipa: only the scheme
+  # CairnClicks builds it, and the app has nothing in it for the test's sake.
+  CairnUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: CairnUITests
+    dependencies:
+      - target: Cairn
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Cairn
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "6.0"
+        EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
+        # "Run locally" on the simulator, as the app; never for a phone.
+        CODE_SIGN_STYLE: Manual
+        DEVELOPMENT_TEAM: ""
+        PROVISIONING_PROFILE_SPECIFIER: ""
+        CODE_SIGN_IDENTITY: ""
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGNING_ALLOWED[sdk=iphoneos*]: NO
+        CODE_SIGN_IDENTITY[sdk=iphonesimulator*]: "-"
+        CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]: YES
+
+schemes:
+  CairnClicks:
+    build:
+      targets:
+        Cairn: [test]
+        CairnUITests: [test]
+    test:
+      config: Debug
+      targets:
+        - CairnUITests
+      # Xcode takes no picture and no film by itself: it would take one of the 12 words too, and a film counts as screen
+      # recording, for which the app's cover goes up. The walk takes its own.
+      captureScreenshotsAutomatically: false
+      preferredScreenCaptureFormat: screenshots

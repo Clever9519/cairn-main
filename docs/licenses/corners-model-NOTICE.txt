@@ -1,0 +1,21 @@
+Page-corner model used by the document scanner
+
+File: androidApp/src/main/assets/scan/corners.onnx (in the app: assets/scan/corners.onnx)
+SHA-256: 4882f465e4fc57b6b1ade4d50efe0f245fd73e5bb294f74f2d97256ca4fcf48c (1,823,651 bytes), used unchanged.
+It is part of the app and runs only on the phone. It is never downloaded.
+
+The model
+- doccornernet_lean.onnx from scanic by marquaye (github.com/marquaye/scanic).
+  MIT License, Copyright (c) 2025 marquaye. Full text: scanic-MIT.txt.
+- Its network is DocCornerNet-CoordClass (github.com/mapo80/DocCornerNet-CoordClass).
+  MIT License, Copyright (c) 2024. Full text: DocCornerNet-CoordClass-MIT.txt.
+
+Run with ONNX Runtime (github.com/microsoft/onnxruntime), MIT License, Copyright (c) Microsoft Corporation.
+
+Training data credited
+The model's weights were trained on pictures that include these collections:
+- SmartDoc 2015, challenge 1 (ICDAR 2015 smartphone document capture competition), CC BY 4.0.
+- COCO (Common Objects in Context), images and annotations CC BY 4.0
+  (Lin et al., "Microsoft COCO: Common Objects in Context", 2014).
+- MIDV-500 (Arlazarov et al., "MIDV-500: a dataset for identity document analysis and recognition on mobile
+  devices in video stream", 2019), whose document pictures come from Wikimedia Commons under open licences.

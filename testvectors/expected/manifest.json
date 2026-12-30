@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "generation": 1,
+  "items": [
+    {
+      "id": "bc2c7756ad095c9ac2d90f5f70586f25",
+      "thumb_id": "770324bb4121e664eab3c6c3b5649788",
+      "media_type": 1,
+      "mime_type": "image/jpeg",
+      "plaintext_size": 40000,
+      "created_at": 1700000000000,
+      "added_at": 1762000000000,
+      "width": 4032,
+      "height": 3024,
+      "duration_ms": 0,
+      "album_ids": ["2b7453a057f011857464fdeadb9a7a06"],
+      "modified_on_import": false
+    },
+    {
+      "id": "57196f3f88f17b6e400df04936b5ada1",
+      "thumb_id": null,
+      "media_type": 1,
+      "mime_type": "image/heic",
+      "plaintext_size": 65536,
+      "created_at": -86400000,
+      "added_at": 1762000100000,
+      "width": 3024,
+      "height": 4032,
+      "duration_ms": 0,
+      "album_ids": [],
+      "modified_on_import": true
+    },
+    {
+      "id": "f88ac1af6c8faa6df3fb190bbdeeaac0",
+      "thumb_id": "239123ed6f18e07ff86599b43fa7ca43",
+      "media_type": 2,
+      "mime_type": "video/mp4",
+      "plaintext_size": 200000,
+      "created_at": 1750000000000,
+      "added_at": 1762000200000,
+      "width": 1920,
+      "height": 1080,
+      "duration_ms": 4000,
+      "album_ids": ["2b7453a057f011857464fdeadb9a7a06"],
+      "modified_on_import": false
+    }
+  ],
+  "albums": [
+    {
+      "id": "2b7453a057f011857464fdeadb9a7a06",
+      "name": "Été 🌅 2026",
+      "created_at": 1762000300000,
+      "cover_item_id": "f88ac1af6c8faa6df3fb190bbdeeaac0"
+    }
+  ]
+}

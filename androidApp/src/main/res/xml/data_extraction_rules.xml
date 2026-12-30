@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  CLAUDE.md security rule 7: Android backup is off for vault data.
+
+  allowBackup="false" already stops both of these on its own. These rules are the
+  second layer, so that if allowBackup is ever flipped by a merged library
+  manifest or by a careless edit, nothing is still carried off the device.
+
+  Applies on API 31+. The API 23-30 equivalent is backup_rules.xml.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" />
+        <exclude domain="file" />
+        <exclude domain="database" />
+        <exclude domain="sharedpref" />
+        <exclude domain="external" />
+        <exclude domain="device_root" />
+        <exclude domain="device_file" />
+        <exclude domain="device_database" />
+        <exclude domain="device_sharedpref" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" />
+        <exclude domain="file" />
+        <exclude domain="database" />
+        <exclude domain="sharedpref" />
+        <exclude domain="external" />
+        <exclude domain="device_root" />
+        <exclude domain="device_file" />
+        <exclude domain="device_database" />
+        <exclude domain="device_sharedpref" />
+    </device-transfer>
+
+    <!--
+      Android 16 QPR2 (API 36.1) phone-to-iPhone transfer (P12-11). Every domain is
+      excluded here too. platform-specific-params is required by the schema; the
+      ids are placeholders until an iOS app exists (nothing is transferred, as
+      every domain is excluded).
+    -->
+    <cross-platform-transfer platform="ios">
+        <exclude domain="root" />
+        <exclude domain="file" />
+        <exclude domain="database" />
+        <exclude domain="sharedpref" />
+        <exclude domain="external" />
+        <exclude domain="device_root" />
+        <exclude domain="device_file" />
+        <exclude domain="device_database" />
+        <exclude domain="device_sharedpref" />
+        <platform-specific-params bundleId="com.cairnlabs.app" teamId="UNSET" contentVersion="1" />
+    </cross-platform-transfer>
+</data-extraction-rules>

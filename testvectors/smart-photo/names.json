@@ -1,0 +1,31 @@
+{
+ "images": [
+  "astronaut",
+  "coco1",
+  "coco2",
+  "dog1",
+  "dog2",
+  "tower",
+  "person1",
+  "pottery",
+  "hopper"
+ ],
+ "queries": [
+  "a photo of dog",
+  "a photo of person",
+  "a photo of tower",
+  "a photo of beach"
+ ],
+ "background": [
+  "a photo of an object",
+  "a photo of a place",
+  "a photo of an animal",
+  "a photo of a thing",
+  "a photo of a room",
+  "a photo of text",
+  "a photo of a person",
+  "a photo of food",
+  "a photo of a building",
+  "a photo of nature"
+ ]
+}

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The status bar form of the cat face (docs/brand/cairn/notification.svg, P21.1): white, eyes cut out.
+  No notification uses it yet: the one the app shows keeps Android's sync icon, so a disguised install
+  shows no cat (docs/DESIGN.md, "Name and icon").
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="72"
+    android:viewportHeight="72"
+    tools:ignore="UnusedResources">
+    <path
+        android:pathData="M13.92,34.79L14.88,7.91Q15.84,4.07 19.68,6.95L33.12,21.35Z"
+        android:fillColor="#FFFFFFFF"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.88"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M58.08,34.79L57.12,7.91Q56.16,4.07 52.32,6.95L38.88,21.35Z"
+        android:fillColor="#FFFFFFFF"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.88"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M9.12,44.39A26.88,23.04 0,1 1,62.88,44.39A26.88,23.04 0,1 1,9.12,44.39ZM19.1,44.39A7.3,7.3 0,1 1,33.7,44.39A7.3,7.3 0,1 1,19.1,44.39ZM38.3,44.39A7.3,7.3 0,1 1,52.9,44.39A7.3,7.3 0,1 1,38.3,44.39Z"
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd" />
+</vector>

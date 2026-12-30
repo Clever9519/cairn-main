@@ -156,9 +156,6 @@ class IosBackupSourceTest {
         assertTrue("host.onWorker({ Attachments.added(was, vault.items) })" in attach, "read behind the camera's own saves")
         val editor = code(root.resolve("iosApp/Cairn/Notes/NoteEditorScreen.swift"))
         assertTrue(".onChange(of: gallery.cameraShown)" in editor && "if was && !now { note.attachNew() }" in editor)
-        assertTrue(".toolbar(hidesTabs ? .hidden : .visible, for: .tabBar)" in editor)
-        val list = code(root.resolve("iosApp/Cairn/Notes/NotesScreen.swift"))
-        assertTrue("hidesTabs: editor != nil" in list, "the tab bar comes back while the note slides out")
         val page = code(root.resolve("iosApp/Cairn/Vault/BackupPage.swift"))
         assertFalse("Text(V.RESTORE_BODY)" in page, "the long restore text lives on How Backups Work")
         assertTrue("NavigationLink(value: VaultPage.backupHelp)" in page && "struct BackupHelpPage" in page)
@@ -167,5 +164,22 @@ class IosBackupSourceTest {
         val lock = code(root.resolve("iosApp/Cairn/Vault/SettingsPages.swift")).substringAfter("struct LockPage").substringBefore("struct PrivacyPage")
         assertTrue("TwoLines(title: V.changeRow(pattern: tab.pattern), line: V.changeNote(pattern: tab.pattern))" in lock)
         assertTrue("TwoLines(title: V.LOCK_AFTER, line: V.LOCK_AFTER_NOTE)" in lock && "V.LOCKDOWN_TIP" in lock)
+    }
+
+    @Test
+    fun build25TabBarStaysThroughTheSlideHome() {
+        // Owner's build 24 recording: back from a note, the tab bar came 0.4 s after the slide and New Note jumped. A pushed
+        // page that hides the bar gets it back only after the slide, so pushed pages keep it.
+        val editor = code(root.resolve("iosApp/Cairn/Notes/NoteEditorScreen.swift"))
+        assertFalse("for: .tabBar)" in editor, "the note page (notes and Journal) leaves the tab bar alone")
+        assertFalse("hidesTabs" in editor)
+        val list = code(root.resolve("iosApp/Cairn/Notes/NotesScreen.swift"))
+        assertTrue("NoteEditorScreen(gallery: gallery, box: shown) { closeEditor() }" in list)
+        assertTrue(".toolbar(selecting ? .hidden : .automatic, for: .tabBar)" in list, "picking still hides it, in place")
+        val deleted = code(root.resolve("iosApp/Cairn/Photos/DeletedScreen.swift"))
+        assertFalse(".toolbar(.hidden, for: .tabBar)" in deleted, "Recently Deleted keeps the bar on its slide back")
+        assertTrue(".toolbar(selecting ? .hidden : .automatic, for: .tabBar)" in deleted, "and hides it only while picking")
+        val project = code(root.resolve("iosApp/project.yml"))
+        assertTrue("CURRENT_PROJECT_VERSION: \"25\"" in project)
     }
 }

@@ -9,9 +9,6 @@ import SwiftUI
 struct NoteEditorScreen: View {
     let gallery: IosGallery
     let box: SessionBox<IosNoteEditor>
-    /// Build 24 (Owner: the tab bar vanished for a second after leaving a note): false as soon as the page is leaving,
-    /// so the tab bar comes back during the slide, not after the page has gone.
-    var hidesTabs = true
     let onClosed: () -> Void
     /// Items just ticked or cleared stay where they are for a moment, so the tick is seen: their state before it.
     @State private var held: [String: Bool] = [:]
@@ -61,7 +58,11 @@ struct NoteEditorScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         // Back saves first, so the system's own Back (and its swipe) is not used.
         .navigationBarBackButtonHidden()
-        .toolbar(hidesTabs ? .hidden : .visible, for: .tabBar)
+        // Build 25 (Owner, build 24 recording: the tab bar came back about 0.4 s after the slide home ended, and New Note
+        // jumped up over it). A pushed page that hides the tab bar gets it back only once the slide has finished, whatever
+        // the page does as it leaves. So the note page keeps the tab bar, as Apple's guidance asks (the bar stays while
+        // people move within a section; the keyboard covers it while typing). PDF, Recorder and photos never had the fault
+        // because they open over the tabs and hide nothing.
         .toolbar { barItems }
         .modifier(OriginalsQuestion(adding: note.files, watch: box.watch))
         .onChange(of: note.photos.running) { was, now in if was && !now { note.photos.ended() } }

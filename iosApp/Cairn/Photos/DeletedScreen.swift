@@ -39,7 +39,6 @@ struct DeletedScreen: View {
         Group {
             if let box {
                 DeletedGrid(deleted: box.deleted, watch: box.watch, gallery: gallery)
-                    .toolbar(.hidden, for: .tabBar)
             } else {
                 Color.clear
             }
@@ -124,7 +123,9 @@ private struct DeletedGrid: View {
         }
         .navigationTitle(selecting ? W.selected(count: deleted.selectedCount) : W.RECENTLY_DELETED)
         .navigationBarTitleDisplayMode(selecting ? .inline : .large)
-        .toolbar(.hidden, for: .tabBar)
+        // Build 25: the tab bar stays on Recently Deleted and goes only while picking, as on Photos, so it is in place the
+        // moment the page slides back (a pushed page that hides it gets it back late).
+        .toolbar(selecting ? .hidden : .automatic, for: .tabBar)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if selecting {

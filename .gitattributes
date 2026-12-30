@@ -1,0 +1,49 @@
+# Test vectors are compared byte for byte (docs/VAULT_FORMAT.md §12). Git must
+# never rewrite their line endings, or a Windows checkout would fail the test.
+testvectors/*.vault binary
+testvectors/expected/*.bin binary
+testvectors/expected/*.json -text
+testvectors/schema2/*.vault binary
+testvectors/schema2/expected/*.bin binary
+testvectors/schema2/expected/*.json -text
+testvectors/schema3/*.vault binary
+testvectors/schema3/expected/*.bin binary
+testvectors/schema3/expected/*.json -text
+testvectors/schema4/*.vault binary
+testvectors/schema4/expected/* -text
+# P16.5: PDF fixtures for the device tests are binary.
+*.pdf binary
+# P14.4: format v2's vectors (testvectors/v2/). Every file but the README is
+# compared byte for byte, and many have no extension (index, vault.hdr).
+testvectors/v2/** binary
+testvectors/v2/**/*.json -text
+testvectors/v2/padme.txt -text
+testvectors/v2/README.md text
+testvectors/backuponly/** binary
+testvectors/backuponly/README.md text
+tools/check.sh text eol=lf
+# The scanner's corner model is checked against its SHA-256 (P34): never touch its bytes.
+androidApp/src/main/assets/scan/*.onnx binary
+# The same model for the iPhone (P33.23, tools/make_corners_mlmodel.py).
+iosApp/Cairn/Models/*.mlmodel binary
+# §27's vectors: every file but the README is compared byte for byte.
+testvectors/smart/** binary
+testvectors/smart/README.md text
+# Text search models (private gallery 2b), checked against their SHA-256.
+androidApp/src/main/assets/smart/*.onnx binary
+# §27.2.1's vector: compared byte for byte.
+testvectors/smart-text/*.bin binary
+# §26.10.1 vectors: every file but the README is compared byte for byte.
+testvectors/sync-avif/** binary
+testvectors/sync-avif/README.md text
+# Speech to text (2026-12-25): the token table and §27.2.4's vectors, compared byte for byte.
+androidApp/src/main/assets/smart/*.gz binary
+testvectors/smart-speech/*.bin binary
+testvectors/smart-speech/*.f32 binary
+testvectors/smart-speech/tokens.txt text eol=lf
+
+# Faces (2026-12-25): §27.2.5 vectors, compared byte for byte (the models are downloaded since 2026-12-25).
+testvectors/smart-faces/*.bin binary
+testvectors/smart-faces/*.txt text eol=lf
+# Model downloads (2026-12-25): two small model files kept for tests.
+testvectors/smart-models/*.gz binary

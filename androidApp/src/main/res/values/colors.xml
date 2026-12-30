@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Window colour before Compose draws its first frame. Matches VaultLight's background. -->
+    <color name="vault_window">#FFFBF5F0</color>
+    <!-- Android 12+ launch screen: Ember's dark background in both themes. Dark and plain, so it suits a disguised icon too. -->
+    <color name="vault_splash">#FF0E0B0A</color>
+
+    <!-- P15.4: the disguise icons' backgrounds (DisguiseArt in :shared draws the same colours in Settings). -->
+    <color name="disguise_notes_background">#FF2E5E5A</color>
+    <color name="disguise_tools_background">#FF39455C</color>
+    <color name="disguise_files_background">#FF5A4636</color>
+</resources>

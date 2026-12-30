@@ -1,0 +1,4 @@
+# SwiftPM and Xcode output for this package
+.build/
+.swiftpm/
+*.xcresult

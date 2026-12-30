@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The themed icon (Android 13+): the cat face in one colour, with the eyes cut out.
+  DisguiseArt.Cat's geometry; BrandResourcesTest keeps them equal.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M39.43,54.03L40.06,36.29Q40.69,33.75 43.23,35.65L52.1,45.16Z"
+        android:fillColor="#FFFFFFFF"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.9"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M68.57,54.03L67.94,36.29Q67.31,33.75 64.77,35.65L55.9,45.16Z"
+        android:fillColor="#FFFFFFFF"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.9"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M36.26,60.36A17.74,15.21 0,1 1,71.74,60.36A17.74,15.21 0,1 1,36.26,60.36ZM42.85,60.36A4.82,4.82 0,1 1,52.48,60.36A4.82,4.82 0,1 1,42.85,60.36ZM55.52,60.36A4.82,4.82 0,1 1,65.15,60.36A4.82,4.82 0,1 1,55.52,60.36Z"
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd" />
+</vector>
